@@ -1,7 +1,7 @@
 namespace Snitch.Search;
 
 /// <summary>
-/// The solution's full-text index: every source, document and decompiled file, one row per line, so a
+/// The solution's full-text index: every source and document, one row per line, so a
 /// question about its contents is one query instead of a directory walk and a series of file reads.
 /// </summary>
 public interface IFullTextIndexService
@@ -24,9 +24,6 @@ public interface IFullTextIndexService
 
     /// <summary>The indexed documents, largest first.</summary>
     object Documents(string? kind = null, int limit = 200);
-
-    /// <summary>Indexes one file that was just written (a decompiled type), without a full build.</summary>
-    void IndexFile(string path, string kind = "decompiled");
 
     /// <summary>Indexes text that is about to be written, so a search right after sees it.</summary>
     void IndexText(string path, string kind, string text);

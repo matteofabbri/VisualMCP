@@ -313,15 +313,16 @@ public sealed class DiskUsageService : IDiskUsageService
     {
         var store = Path.Combine(workspaceRoot, ".visualMCP");
         Add(targets, "workspace-store", ".visualMCP (solution store)", "solution-store", store, false, "derived", null,
-            "Profiling traces, binlogs, decompiled code, the symbol cache and the SQLite store. The subfolders below have their own targets.");
+            "Profiling traces, binlogs, the symbol cache and the SQLite store. The subfolders below have their own targets.");
         Add(targets, "workspace-profiling", ".visualMCP/profiling (traces, dumps, reports)", "solution-store",
             Path.Combine(store, "profiling"), false, "safe", "workspace-profiling", "Profiling artifacts; re-collected when needed.");
         Add(targets, "workspace-binlogs", ".visualMCP/binlogs", "solution-store",
             Path.Combine(store, "binlogs"), false, "safe", "workspace-binlogs", "MSBuild binary logs; recomputed on request.");
         Add(targets, "workspace-temp", ".visualMCP/tmp", "solution-store",
             Path.Combine(store, "tmp"), false, "safe", "workspace-temp", "Repository-local scratch files.");
-        Add(targets, "workspace-decompiled", ".visualMCP/decompiled", "solution-store",
-            Path.Combine(store, "decompiled"), false, "derived", "workspace-decompiled", "Decompiled assemblies; re-decompiled on demand.");
+        Add(targets, "workspace-decompiled", ".visualMCP/decompiled (legacy, older builds)", "solution-store",
+            Path.Combine(store, "decompiled"), false, "derived", "workspace-decompiled",
+            "Legacy decompiled assemblies from older builds; no longer produced, safe to remove.");
         Add(targets, "workspace-symbols", ".visualMCP/profiling/symbols", "solution-store",
             Path.Combine(store, "profiling", "symbols"), false, "reinstall", "workspace-symbols", "Downloaded PDBs; fetched again when profiling needs them.");
 
@@ -541,7 +542,7 @@ public sealed class DiskUsageService : IDiskUsageService
         if (byId.TryGetValue("workspace-store", out var store) && store.Exists && store.Bytes > 1L * 1024 * 1024 * 1024)
         {
             Add("solution-store-large", "info",
-                $"The solution store is {RoundGb(store.Bytes)} GB (profiling traces, decompiled code, the SQLite database).",
+                $"The solution store is {RoundGb(store.Bytes)} GB (profiling traces, legacy decompiled output, the SQLite database).",
                 "disk_usage action=clean targets=[\"workspace-profiling\",\"workspace-binlogs\",\"workspace-decompiled\"] dryRun=false confirm=true",
                 store.Bytes, store.Target.Path);
         }
@@ -742,7 +743,7 @@ public sealed class DiskUsageService : IDiskUsageService
         map["workspace-temp"] = new("workspace-temp", "contents", Path.Combine(store, "tmp"), null,
             "Repository-local scratch.", "safe");
         map["workspace-decompiled"] = new("workspace-decompiled", "contents", Path.Combine(store, "decompiled"), null,
-            "Decompiled assemblies; re-decompiled on demand.", "derived");
+            "Legacy decompiled assemblies from older builds; no longer produced.", "derived");
         map["workspace-symbols"] = new("workspace-symbols", "contents", Path.Combine(store, "profiling", "symbols"), null,
             "Downloaded PDBs; fetched again when profiling needs them.", "reinstall");
         map["test-results"] = new("test-results", "contents", Path.Combine(workspaceRoot, "TestResults"), null,

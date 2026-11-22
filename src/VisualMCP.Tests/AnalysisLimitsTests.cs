@@ -180,8 +180,8 @@ public sealed class AnalysisLimitsTests
         Assert.Contains(withFramework.GetProperty("usages").EnumerateArray(), usage =>
             usage.GetProperty("Type").GetString()!.Contains("StringBuilder", StringComparison.Ordinal));
 
-        // The path and version are the handoff to decompile_type / assembly_workspace: without them the
-        // internals of the assembly are reachable only by finding the DLL first.
+        // The path and version are what a caller hands to REA's decompiler: without them the internals
+        // of the assembly are reachable only by finding the DLL first.
         var row = Assert.Single(withFramework.GetProperty("byAssembly").EnumerateArray(), entry =>
             entry.GetProperty("topTypes").EnumerateArray()
                 .Any(type => type.GetProperty("type").GetString()!.Contains("StringBuilder", StringComparison.Ordinal)));

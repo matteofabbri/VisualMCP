@@ -10,7 +10,7 @@ statements, not a second backlog, and it has no revision log of its own.
 | what each language and file kind proves, and where it stops | [Other languages and file kinds](resharper-codemaid-coverage.md#other-languages-and-file-kinds) |
 | the properties every result shares | [Cross-cutting boundaries](resharper-codemaid-coverage.md#cross-cutting-boundaries) |
 | the debugger adapter's own surface | [Debugger](resharper-codemaid-coverage.md#debugger) |
-| the decompiled-code surface | [Decompilation & profiling](resharper-codemaid-coverage.md#decompilation--profiling) |
+| the binary-inspection surface | [Binary inspection & profiling](resharper-codemaid-coverage.md#binary-inspection--profiling) |
 | the project kinds (WinForms, WPF/MAUI, gRPC, SignalR, Unity, legacy SDK) | [Project kinds](resharper-codemaid-coverage.md#project-kinds) |
 | requirements, what a result proves and the scope of the product | [Requirements and guarantees](reference/limits.md) |
 | the history of the batches | [the coverage revision log](resharper-codemaid-coverage.md#revision-log) and [CAPABILITY_MAP](../CAPABILITY_MAP.md) |

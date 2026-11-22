@@ -1,6 +1,6 @@
 using Snitch.Languages.CSharp.Reflection;
 
-namespace Snitch.Metacode.Inspection;
+namespace Snitch.Languages.CSharp.Packages;
 
 /// <summary>
 /// Chains "locate the package DLL in the NuGet cache" with "inspect its public API", so a

@@ -52,8 +52,8 @@ public static class SnitchServiceCollectionExtensions
         services.AddSingleton<Kubernetes.IKubernetesService, Kubernetes.KubernetesService>();
         services.AddSingleton<Node.INodeService, Node.NodeService>();
         services.AddSingleton<Search.ISearchTextService, Search.SearchTextService>();
-        // Full-text index: FTS5 tables in the same solution store, one row per line of every source,
-        // document and decompiled file, so a content question is a query and not a walk.
+        // Full-text index: FTS5 tables in the same solution store, one row per line of every source and
+        // document, so a content question is a query and not a walk.
         services.AddSingleton<Search.IFullTextIndexService, Search.FullTextIndexService>();
         // Structural search: an AST pattern with $holes$, evaluated against the loaded solution and,
         // with a replacement, rewritten with the same compiler gate every refactoring uses.
@@ -71,6 +71,8 @@ public static class SnitchServiceCollectionExtensions
         // belongs to REA (the visualmcp skill installs it and routes there).
         services.AddSingleton<Languages.CSharp.Reflection.IInspectAssemblyService, Languages.CSharp.Reflection.InspectAssemblyService>();
         services.AddSingleton<Languages.CSharp.Packages.INuGetPackagesService, Languages.CSharp.Packages.NuGetPackagesService>();
+        // "Locate the package's DLL in the NuGet cache, then inspect its public API": metadata only.
+        services.AddSingleton<Languages.CSharp.Packages.IPackageInspectionService, Languages.CSharp.Packages.PackageInspectionService>();
         services.AddSingleton<Languages.CSharp.Navigation.INavigationService, Languages.CSharp.Navigation.NavigationService>();
         services.AddSingleton<Languages.CSharp.Analysis.IRunCodeAnalysisService, Languages.CSharp.Analysis.RunCodeAnalysisService>();
         // The boundaries of a static call graph, made explicit: reflective lookups, generated trees, the

@@ -1,4 +1,4 @@
-namespace Snitch.Metacode.Inspection;
+namespace Snitch.Languages.CSharp.Reflection;
 
 /// <summary>
 /// Tells a managed assembly (a PE with a CLI header) from a native image, so the metadata and IL readers

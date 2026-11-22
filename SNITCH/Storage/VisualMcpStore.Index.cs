@@ -7,9 +7,9 @@ namespace Snitch.Storage;
 
 /// <summary>
 /// The parts of the store that carry derived facts about the solution outside the source itself: the
-/// resolved NuGet package facts and the decompiled artifacts kept under <c>.visualMCP</c>. Everything
-/// here is rebuildable; the files on disk stay the only truth. The symbol index — which is derived from
-/// the source, not from a build — lives in Snitch.Metacode and owns its own tables in the same database.
+/// resolved NuGet package facts. Everything here is rebuildable; the files on disk stay the only truth.
+/// The symbol index — which is derived from the source, not from a build — lives in Snitch.Metacode and
+/// owns its own tables in the same database.
 /// </summary>
 public sealed partial class VisualMcpStore
 {

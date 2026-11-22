@@ -20,7 +20,6 @@ becomes `RAW[lang] …` plus a diagnostic (`MC0001`–`MC0008`) instead of silen
 |---|---|
 | root | the model (`MetacodeModel`, `MetacodeExpressions`, `MetacodeStatements`), the translator, the rewriter, diagnostics |
 | `Frontends/` | C# (Roslyn syntax only), Visual Basic, Java, Razor pages/components, JavaScript, Rust, canonical pseudocode; Python and C++ readers read the AST dump |
-| `Inspection/` | IL disassembly (metadata only) and the package inspection composite; decompilation itself belongs to REA |
 | `Indexing/` | the persisted metacode index (`mc_document` / `mc_tree`, plus the complete AST in `mc_node`) that `metacode_index` builds |
 | `Symbols/` | the symbol index (`si_symbol`, `si_usage`, `si_metacode`, `si_document`) behind `reference_index` |
 | `Coding/` | `IMetacodeCodingService`: rewrite a declaration, insert a member |

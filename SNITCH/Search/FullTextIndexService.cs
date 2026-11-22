@@ -174,7 +174,7 @@ public sealed class FullTextIndexService : IFullTextIndexService, IDisposable
                 lines = status.Lines,
                 elapsedMs = started.ElapsedMilliseconds,
                 note = status.Documents == 0
-                    ? "Nothing was indexed: no source, documentation or decompiled file was found under this root."
+                    ? "Nothing was indexed: no source or documentation file was found under this root."
                     : null,
             };
         }
@@ -304,25 +304,6 @@ public sealed class FullTextIndexService : IFullTextIndexService, IDisposable
     }
 
     // ── single-document writes ──────────────────────────────────────────────
-
-    public void IndexFile(string path, string kind = "decompiled")
-    {
-        var root = Root(null);
-        if (root is null || string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-        if (!_index.Open(Database(root))) return;
-
-        try
-        {
-            var info = new FileInfo(path);
-            if (info.Length > MaxFileBytes) return;
-
-            var text = File.ReadAllText(path);
-            IndexText(path, kind, text);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
 
     public void IndexText(string path, string kind, string text)
     {

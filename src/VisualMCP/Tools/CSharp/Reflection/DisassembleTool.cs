@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
-using Snitch.Metacode.Inspection;
+using Snitch.Languages.CSharp.Reflection;
 
-namespace VisualMCP.Tools.CSharp.Inspection;
+namespace VisualMCP.Tools.CSharp.Reflection;
 
 [McpServerToolType]
 public static class DisassembleTool

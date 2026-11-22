@@ -554,8 +554,8 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
                                   Snitch.Languages.CSharp.Analysis.RegexValidationService>();
 
             // The IL view of a compiled assembly: metadata only, no decompiler.
-            services.AddSingleton<Snitch.Metacode.Inspection.IDisassemblyService,
-                                  Snitch.Metacode.Inspection.DisassemblyService>();
+            services.AddSingleton<Snitch.Languages.CSharp.Reflection.IDisassemblyService,
+                                  Snitch.Languages.CSharp.Reflection.DisassemblyService>();
 
             // The refactoring added with the last batch: the inverse of add_params.
             services.AddSingleton<Snitch.Languages.CSharp.Refactoring.IRemoveParamsModifierService,

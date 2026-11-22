@@ -224,7 +224,6 @@ internal sealed class DashboardPages
             ("Board", ["board_item", "board_comment", "board_history"]),
             ("Indexes", ["si_symbol", "si_usage", "si_document", "ti_document", "ti_line"]),
             ("Packages", ["package_fact", "package_dependency"]),
-            ("Native", ["native_artifact", "native_function", "native_call"]),
         };
 
         var builder = new StringBuilder("<div class=\"cards\" style=\"margin:0\">");

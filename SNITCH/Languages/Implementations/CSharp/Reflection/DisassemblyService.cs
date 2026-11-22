@@ -5,7 +5,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
 
-namespace Snitch.Metacode.Inspection;
+namespace Snitch.Languages.CSharp.Reflection;
 
 /// <summary>
 /// The IL view of a compiled assembly: the bytes of each method body, decoded into

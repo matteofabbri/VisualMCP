@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
-using Snitch.Metacode.Inspection;
+using Snitch.Languages.CSharp.Packages;
 
 namespace VisualMCP.Tools.CSharp.Packages;
 
