@@ -21,22 +21,22 @@ public interface IGitService
     Task<GitRemotesResult> RemotesAsync(string? repoPath);
 
     // staging and history
-    Task<object> StageAsync(string[]? paths, bool all, string? repoPath);
+    Task<GitStageResult> StageAsync(string[]? paths, bool all, string? repoPath);
 
     /// <summary>
     /// Commit the staged changes. <paramref name="paths"/> stages exactly those files first and
     /// <paramref name="stageAll"/> stages everything first, so staging is never a separate call;
     /// <paramref name="paths"/> wins when both are given. With neither, what is staged is what commits.
     /// </summary>
-    Task<object> CommitAsync(string message, bool stageAll, bool allowEmpty, string? repoPath, string[]? paths = null);
-    Task<object> SquashAsync(int count, string message, string? repoPath);
-    Task<object> AmendAsync(string message, string? repoPath);
+    Task<GitCommitResult> CommitAsync(string message, bool stageAll, bool allowEmpty, string? repoPath, string[]? paths = null);
+    Task<GitSquashResult> SquashAsync(int count, string message, string? repoPath);
+    Task<GitCommitResult> AmendAsync(string message, string? repoPath);
 
     // branches
-    Task<object> CreateBranchAsync(string name, bool checkout, string? startPoint, string? repoPath);
-    Task<object> DeleteBranchAsync(string name, bool force, string? repoPath);
-    Task<object> RenameBranchAsync(string from, string name, string? repoPath);
-    Task<object> CheckoutAsync(string reference, bool create, string? repoPath);
+    Task<GitBranchWriteResult> CreateBranchAsync(string name, bool checkout, string? startPoint, string? repoPath);
+    Task<GitBranchWriteResult> DeleteBranchAsync(string name, bool force, string? repoPath);
+    Task<GitBranchWriteResult> RenameBranchAsync(string from, string name, string? repoPath);
+    Task<GitBranchWriteResult> CheckoutAsync(string reference, bool create, string? repoPath);
 
     // integration
     Task<object> MergeAsync(string branch, string strategy, string? message, bool abort, string? repoPath);
@@ -328,69 +328,73 @@ public sealed class GitService : IGitService
     }
 
     // ── stage ────────────────────────────────────────────────────────────────
-    public async Task<object> StageAsync(string[]? paths, bool all, string? repoPath)
+    public async Task<GitStageResult> StageAsync(string[]? paths, bool all, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitStageResult.FromError(error.Message);
 
         string addArgs;
         if (all) addArgs = "add -A";
         else if (paths is { Length: > 0 })
             addArgs = "add -- " + string.Join(" ", paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Q));
-        else return new { error = "Provide one or more paths, or set all=true." };
+        else return new GitStageResult { Error = "Provide one or more paths, or set all=true." };
 
         var (exitCode, timedOut, _, stderr, _) = await GitCli.RunAsync(repoDir!, addArgs, 30);
-        if (timedOut) return new { error = "git add timed out." };
-        if (exitCode != 0) return new { error = $"git add failed: {stderr.Trim()}", command = $"git {addArgs}" };
+        if (timedOut) return new GitStageResult { Error = "git add timed out." };
+        if (exitCode != 0) return new GitStageResult { Error = $"git add failed: {stderr.Trim()}", Command = $"git {addArgs}" };
 
         var (_, _, names, _, _) = await GitCli.RunAsync(repoDir!, "diff --cached --name-only", 30);
         var staged = names.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(s => s.TrimEnd('\r')).ToList();
 
-        return new { repoDir, command = $"git {addArgs}", stagedCount = staged.Count, staged };
+        return new GitStageResult
+        {
+            RepoDir = repoDir, Command = $"git {addArgs}", StagedCount = staged.Count, Staged = staged,
+        };
     }
 
     // ── commit / amend / squash ──────────────────────────────────────────────
-    public async Task<object> CommitAsync(string message, bool stageAll, bool allowEmpty, string? repoPath,
+    public async Task<GitCommitResult> CommitAsync(string message, bool stageAll, bool allowEmpty, string? repoPath,
         string[]? paths = null)
     {
-        if (string.IsNullOrWhiteSpace(message)) return new { error = "A commit message is required." };
+        if (string.IsNullOrWhiteSpace(message)) return new GitCommitResult { Error = "A commit message is required." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitCommitResult.FromError(error.Message);
 
         var selected = paths?.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray() ?? [];
         if (selected.Length > 0)
         {
             var addArgs = "add -- " + string.Join(" ", selected.Select(Q));
             var (addExit, addTimedOut, _, addErr, _) = await GitCli.RunAsync(repoDir!, addArgs, 30);
-            if (addTimedOut) return new { error = "git add timed out." };
-            if (addExit != 0) return new { error = $"git add failed: {addErr.Trim()}", command = $"git {addArgs}" };
+            if (addTimedOut) return new GitCommitResult { Error = "git add timed out." };
+            if (addExit != 0) return new GitCommitResult { Error = $"git add failed: {addErr.Trim()}", Command = $"git {addArgs}" };
         }
         else if (stageAll)
         {
             var (addExit, _, _, addErr, _) = await GitCli.RunAsync(repoDir!, "add -A", 30);
-            if (addExit != 0) return new { error = $"git add -A failed: {addErr.Trim()}" };
+            if (addExit != 0) return new GitCommitResult { Error = $"git add -A failed: {addErr.Trim()}" };
         }
 
         var (stagedCheck, _, _, _, _) = await GitCli.RunAsync(repoDir!, "diff --cached --quiet", 30);
         if (stagedCheck == 0 && !allowEmpty)
-            return new
+            return new GitCommitResult
             {
-                error = "Nothing staged to commit. Stage changes first, or set paths=[...] / stageAll=true / allowEmpty=true.",
+                Error = "Nothing staged to commit. Stage changes first, or set paths=[...] / stageAll=true / allowEmpty=true.",
             };
 
         return await CommitWithMessageAsync(repoDir!, message, allowEmpty, amend: false);
     }
 
     /// <summary>Reword the last commit: the message changes, the tree does not.</summary>
-    public async Task<object> AmendAsync(string message, string? repoPath)
+    public async Task<GitCommitResult> AmendAsync(string message, string? repoPath)
     {
-        if (string.IsNullOrWhiteSpace(message)) return new { error = "A commit message is required." };
+        if (string.IsNullOrWhiteSpace(message)) return new GitCommitResult { Error = "A commit message is required." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitCommitResult.FromError(error.Message);
 
-        if (await CountAsync(repoDir!, "HEAD") == 0) return new { error = "The repository has no commits yet: nothing to amend." };
+        if (await CountAsync(repoDir!, "HEAD") == 0)
+            return new GitCommitResult { Error = "The repository has no commits yet: nothing to amend." };
 
         return await CommitWithMessageAsync(repoDir!, message, allowEmpty: false, amend: true);
     }
@@ -399,31 +403,31 @@ public sealed class GitService : IGitService
     /// Fold the last <paramref name="count"/> commits into one with a new message. Refused on a dirty
     /// tree: with staged changes present they would be swallowed by the new commit.
     /// </summary>
-    public async Task<object> SquashAsync(int count, string message, string? repoPath)
+    public async Task<GitSquashResult> SquashAsync(int count, string message, string? repoPath)
     {
-        if (count < 2) return new { error = "count must be at least 2: squashing one commit would only reword it (use git_amend)." };
-        if (string.IsNullOrWhiteSpace(message)) return new { error = "A commit message is required." };
+        if (count < 2) return new GitSquashResult { Error = "count must be at least 2: squashing one commit would only reword it (use git_amend)." };
+        if (string.IsNullOrWhiteSpace(message)) return new GitSquashResult { Error = "A commit message is required." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitSquashResult.FromError(error.Message);
 
         var (statusExit, _, status, statusErr, _) = await GitCli.RunAsync(repoDir!, "status --porcelain", 30);
-        if (statusExit != 0) return new { error = $"Could not read the working tree state: {statusErr.Trim()}" };
+        if (statusExit != 0) return new GitSquashResult { Error = $"Could not read the working tree state: {statusErr.Trim()}" };
 
         if (!string.IsNullOrWhiteSpace(status))
-            return new
+            return new GitSquashResult
             {
-                error = "The working tree is not clean; its changes would be folded into the squashed commit. " +
+                Error = "The working tree is not clean; its changes would be folded into the squashed commit. " +
                         "Commit or stash them first.",
-                changes = status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(10).Select(l => l.TrimEnd('\r')).ToList(),
+                Changes = status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(10).Select(l => l.TrimEnd('\r')).ToList(),
             };
 
         var total = await CountAsync(repoDir!, "HEAD");
         if (total < count)
-            return new { error = $"Only {total} commit(s) on this branch; cannot squash the last {count}." };
+            return new GitSquashResult { Error = $"Only {total} commit(s) on this branch; cannot squash the last {count}." };
 
         var (treeExit, _, treeOut, treeErr, _) = await GitCli.RunAsync(repoDir!, "rev-parse HEAD^{tree}", 20);
-        if (treeExit != 0) return new { error = $"Could not read the HEAD tree: {treeErr.Trim()}" };
+        if (treeExit != 0) return new GitSquashResult { Error = $"Could not read the HEAD tree: {treeErr.Trim()}" };
 
         // The new commit is built from HEAD's tree, so the content is exactly the current one. Its
         // parent is the commit before the squashed range — or nothing when the whole branch is
@@ -437,32 +441,32 @@ public sealed class GitService : IGitService
             var (commitExit, timedOut, commitOut, commitErr, _) =
                 await GitCli.RunAsync(repoDir!, $"commit-tree {treeOut.Trim()} {parent} -F \"{msgFile}\"", 45);
 
-            if (timedOut) return new { error = "git commit-tree timed out." };
-            if (commitExit != 0) return new { error = $"git commit-tree failed: {commitErr.Trim()}" };
+            if (timedOut) return new GitSquashResult { Error = "git commit-tree timed out." };
+            if (commitExit != 0) return new GitSquashResult { Error = $"git commit-tree failed: {commitErr.Trim()}" };
 
             var squashed = commitOut.Trim();
             var (resetExit, _, _, resetErr, _) = await GitCli.RunAsync(repoDir!, $"reset --soft {squashed}", 30);
-            if (resetExit != 0) return new { error = $"git reset --soft {squashed} failed: {resetErr.Trim()}" };
+            if (resetExit != 0) return new GitSquashResult { Error = $"git reset --soft {squashed} failed: {resetErr.Trim()}" };
 
             var (_, _, shortHash, _, _) = await GitCli.RunAsync(repoDir!, "rev-parse --short HEAD", 20);
             var (_, _, branch, _, _) = await GitCli.RunAsync(repoDir!, "rev-parse --abbrev-ref HEAD", 20);
 
-            return new
+            return new GitSquashResult
             {
-                repoDir,
-                squashed = count,
-                becameRootCommit = total == count,
-                hash = squashed,
-                shortHash = shortHash.Trim(),
-                branch = branch.Trim(),
-                remainingCommits = await CountAsync(repoDir!, "HEAD"),
-                note = total == count ? "Every commit was squashed: the branch now has a single root commit." : null,
+                RepoDir = repoDir,
+                Squashed = count,
+                BecameRootCommit = total == count,
+                Hash = squashed,
+                ShortHash = shortHash.Trim(),
+                Branch = branch.Trim(),
+                RemainingCommits = await CountAsync(repoDir!, "HEAD"),
+                Note = total == count ? "Every commit was squashed: the branch now has a single root commit." : null,
             };
         }
         finally { try { File.Delete(msgFile); } catch { } }
     }
 
-    private async Task<object> CommitWithMessageAsync(string repoDir, string message, bool allowEmpty, bool amend)
+    private async Task<GitCommitResult> CommitWithMessageAsync(string repoDir, string message, bool allowEmpty, bool amend)
     {
         var msgFile = Path.Combine(Path.GetTempPath(), $"{_options.TempFilePrefix}-commit-{Guid.NewGuid():N}.txt");
         await File.WriteAllTextAsync(msgFile, message);
@@ -472,98 +476,106 @@ public sealed class GitService : IGitService
             var commitArgs = $"commit{(amend ? " --amend" : string.Empty)} -F \"{msgFile}\"" + (allowEmpty ? " --allow-empty" : "");
             var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir, commitArgs, 45);
 
-            if (timedOut) return new { error = "git commit timed out." };
+            if (timedOut) return new GitCommitResult { Error = "git commit timed out." };
             if (exitCode != 0)
-                return new { error = $"git commit failed: {stderr.Trim()}", output = ProcessRunner.Truncate(stdout + "\n" + stderr, 2000) };
+                return new GitCommitResult
+                {
+                    Error = $"git commit failed: {stderr.Trim()}",
+                    Output = ProcessRunner.Truncate(stdout + "\n" + stderr, 2000),
+                };
 
             var (_, _, hash, _, _)      = await GitCli.RunAsync(repoDir, "rev-parse HEAD", 20);
             var (_, _, shortHash, _, _) = await GitCli.RunAsync(repoDir, "rev-parse --short HEAD", 20);
             var (_, _, branch, _, _)    = await GitCli.RunAsync(repoDir, "rev-parse --abbrev-ref HEAD", 20);
 
-            return new
+            return new GitCommitResult
             {
-                repoDir, committed = true, amended = amend, hash = hash.Trim(), shortHash = shortHash.Trim(),
-                branch = branch.Trim(), output = ProcessRunner.Truncate(stdout.Trim(), 2000),
+                RepoDir = repoDir, Committed = true, Amended = amend, Hash = hash.Trim(), ShortHash = shortHash.Trim(),
+                Branch = branch.Trim(), Output = ProcessRunner.Truncate(stdout.Trim(), 2000),
             };
         }
         finally { try { File.Delete(msgFile); } catch { } }
     }
 
     // ── branches ─────────────────────────────────────────────────────────────
-    public async Task<object> CreateBranchAsync(string name, bool checkout, string? startPoint, string? repoPath)
+    public async Task<GitBranchWriteResult> CreateBranchAsync(string name, bool checkout, string? startPoint, string? repoPath)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A branch name is required." };
-        if (LooksLikeFlag(name)) return new { error = $"'{name}' is not a branch name." };
+        if (string.IsNullOrWhiteSpace(name)) return new GitBranchWriteResult { Error = "A branch name is required." };
+        if (LooksLikeFlag(name)) return new GitBranchWriteResult { Error = $"'{name}' is not a branch name." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitBranchWriteResult.FromError(error.Message);
 
         var sp = string.IsNullOrWhiteSpace(startPoint) ? "" : $" {Q(startPoint!)}";
         var args = checkout ? $"checkout -b {Q(name)}{sp}" : $"branch {Q(name)}{sp}";
 
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 30);
-        if (timedOut) return new { error = "git branch creation timed out." };
-        if (exitCode != 0) return new { error = $"Failed to create branch: {stderr.Trim()}", command = $"git {args}" };
+        if (timedOut) return new GitBranchWriteResult { Error = "git branch creation timed out." };
+        if (exitCode != 0)
+            return new GitBranchWriteResult { Error = $"Failed to create branch: {stderr.Trim()}", Command = $"git {args}" };
 
         var (_, _, current, _, _) = await GitCli.RunAsync(repoDir!, "rev-parse --abbrev-ref HEAD", 20);
 
-        return new
+        return new GitBranchWriteResult
         {
-            repoDir, branch = name, checkedOut = checkout, currentBranch = current.Trim(),
-            startPoint, command = $"git {args}", output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
+            RepoDir = repoDir, Branch = name, CheckedOut = checkout, CurrentBranch = current.Trim(),
+            StartPoint = startPoint, Command = $"git {args}", Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
         };
     }
 
-    public async Task<object> DeleteBranchAsync(string name, bool force, string? repoPath)
+    public async Task<GitBranchWriteResult> DeleteBranchAsync(string name, bool force, string? repoPath)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A branch name is required." };
-        if (LooksLikeFlag(name)) return new { error = $"'{name}' is not a branch name." };
+        if (string.IsNullOrWhiteSpace(name)) return new GitBranchWriteResult { Error = "A branch name is required." };
+        if (LooksLikeFlag(name)) return new GitBranchWriteResult { Error = $"'{name}' is not a branch name." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitBranchWriteResult.FromError(error.Message);
 
         var args = $"branch {(force ? "-D" : "-d")} {Q(name)}";
         var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 30);
         if (exitCode != 0)
-            return new
+            return new GitBranchWriteResult
             {
-                error = $"Could not delete '{name}': {stderr.Trim()}",
-                hint = force ? null : "The branch may hold unmerged commits; pass force=true to delete it anyway.",
-                command = $"git {args}",
+                Error = $"Could not delete '{name}': {stderr.Trim()}",
+                Hint = force ? null : "The branch may hold unmerged commits; pass force=true to delete it anyway.",
+                Command = $"git {args}",
             };
 
-        return new { repoDir, deleted = name, force, output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000) };
-    }
-
-    public async Task<object> RenameBranchAsync(string from, string name, string? repoPath)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "The new branch name is required." };
-        if (LooksLikeFlag(name) || (from is not null && LooksLikeFlag(from)))
-            return new { error = "Branch names never start with '-'." };
-
-        var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
-
-        var args = string.IsNullOrWhiteSpace(from) ? $"branch -m {Q(name)}" : $"branch -m {Q(from)} {Q(name)}";
-        var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 30);
-        if (exitCode != 0) return new { error = $"git branch -m failed: {stderr.Trim()}", command = $"git {args}" };
-
-        return new
+        return new GitBranchWriteResult
         {
-            repoDir,
-            from = string.IsNullOrWhiteSpace(from) ? null : from,
-            to = name,
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
+            RepoDir = repoDir, Deleted = name, Force = force, Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
         };
     }
 
-    public async Task<object> CheckoutAsync(string reference, bool create, string? repoPath)
+    public async Task<GitBranchWriteResult> RenameBranchAsync(string from, string name, string? repoPath)
     {
-        if (string.IsNullOrWhiteSpace(reference)) return new { error = "A branch, tag or commit is required." };
-        if (LooksLikeFlag(reference)) return new { error = $"'{reference}' is not a revision." };
+        if (string.IsNullOrWhiteSpace(name)) return new GitBranchWriteResult { Error = "The new branch name is required." };
+        if (LooksLikeFlag(name) || (from is not null && LooksLikeFlag(from)))
+            return new GitBranchWriteResult { Error = "Branch names never start with '-'." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitBranchWriteResult.FromError(error.Message);
+
+        var args = string.IsNullOrWhiteSpace(from) ? $"branch -m {Q(name)}" : $"branch -m {Q(from)} {Q(name)}";
+        var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 30);
+        if (exitCode != 0) return new GitBranchWriteResult { Error = $"git branch -m failed: {stderr.Trim()}", Command = $"git {args}" };
+
+        return new GitBranchWriteResult
+        {
+            RepoDir = repoDir,
+            From = string.IsNullOrWhiteSpace(from) ? null : from,
+            To = name,
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
+        };
+    }
+
+    public async Task<GitBranchWriteResult> CheckoutAsync(string reference, bool create, string? repoPath)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return new GitBranchWriteResult { Error = "A branch, tag or commit is required." };
+        if (LooksLikeFlag(reference)) return new GitBranchWriteResult { Error = $"'{reference}' is not a revision." };
+
+        var (repoDir, error) = await ResolveAsync(repoPath);
+        if (error is not null) return GitBranchWriteResult.FromError(error.Message);
 
         var args = create ? $"switch -c {Q(reference)}" : $"switch {Q(reference)}";
         var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 60);
@@ -575,14 +587,23 @@ public sealed class GitService : IGitService
         {
             var fallback = create ? $"checkout -b {Q(reference)}" : $"checkout {Q(reference)}";
             var (fallbackExit, _, fallbackOut, fallbackErr, _) = await GitCli.RunAsync(repoDir!, fallback, 60);
-            if (fallbackExit != 0) return new { error = $"git checkout {reference} failed: {fallbackErr.Trim()}" };
-            return new { repoDir, current = reference, created = create, output = ProcessRunner.Truncate((fallbackOut + fallbackErr).Trim(), 2000) };
+            if (fallbackExit != 0)
+                return new GitBranchWriteResult { Error = $"git checkout {reference} failed: {fallbackErr.Trim()}" };
+            return new GitBranchWriteResult
+            {
+                RepoDir = repoDir, Current = reference, Created = create,
+                Output = ProcessRunner.Truncate((fallbackOut + fallbackErr).Trim(), 2000),
+            };
         }
 
-        if (exitCode != 0) return new { error = $"git switch {reference} failed: {stderr.Trim()}" };
+        if (exitCode != 0) return new GitBranchWriteResult { Error = $"git switch {reference} failed: {stderr.Trim()}" };
 
         var (_, _, current, _, _) = await GitCli.RunAsync(repoDir!, "rev-parse --abbrev-ref HEAD", 20);
-        return new { repoDir, current = current.Trim(), created = create, output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000) };
+        return new GitBranchWriteResult
+        {
+            RepoDir = repoDir, Current = current.Trim(), Created = create,
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+        };
     }
 
     // ── merge / rebase / cherry-pick / revert ────────────────────────────────

@@ -15,7 +15,7 @@ public static class GitCommitTool
         "Conventional Commits ('<type>(<scope>): <description>'; the same rules as commit_lint) or the commit " +
         "is refused with the violations. Targets the loaded solution's repo unless repoPath is given. Returns " +
         "the new commit hash. Does NOT push and does NOT amend. Fails if nothing is staged unless allowEmpty=true.")]
-    public static Task<object> GitCommit(
+    public static Task<GitCommitResult> GitCommit(
         IGitService git,
         ICommitConventionService conventions,
         [Description("The commit message. May span multiple lines; no length limit.")] string message,
@@ -29,12 +29,12 @@ public static class GitCommitTool
         {
             var lint = conventions.Check(message);
             if (!lint.Conforming)
-                return Task.FromResult<object>(new
+                return Task.FromResult(new GitCommitResult
                 {
-                    error = "The commit message does not follow Conventional Commits; nothing was committed.",
-                    violations = lint.Violations,
-                    types = CommitConvention.DefaultTypes,
-                    hint = "Fix the message, or pass conventional=false to commit anyway.",
+                    Error = "The commit message does not follow Conventional Commits; nothing was committed.",
+                    Violations = lint.Violations,
+                    Types = CommitConvention.DefaultTypes,
+                    Hint = "Fix the message, or pass conventional=false to commit anyway.",
                 });
         }
 

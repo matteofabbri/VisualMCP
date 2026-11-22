@@ -11,7 +11,7 @@ public static class GitCreateBranchTool
         "Create a new git branch in a repository and (by default) switch to it. Optionally branch from a " +
         "specific start point. Targets the loaded solution's repo unless repoPath is given. Does NOT push. " +
         "Fails if the branch already exists.")]
-    public static Task<object> GitCreateBranch(
+    public static Task<GitBranchWriteResult> GitCreateBranch(
         IGitService git,
         [Description("Name of the new branch.")] string name,
         [Description("Switch to the new branch after creating it (default: true).")] bool checkout = true,

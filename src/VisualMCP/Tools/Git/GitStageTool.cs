@@ -11,7 +11,7 @@ public static class GitStageTool
         "Stage changes for commit (git add) in a repository. Pass specific paths, or set all=true to stage " +
         "everything. Targets the loaded solution's repo unless repoPath is given. Follow with git_commit. " +
         "Does NOT push. Returns the staged files.")]
-    public static Task<object> GitStage(
+    public static Task<GitStageResult> GitStage(
         IGitService git,
         [Description("Paths (files or directories) to stage. Omit and set all=true to stage everything.")] string[]? paths = null,
         [Description("Stage all changes in the repo (git add -A). Default: false.")] bool all = false,
