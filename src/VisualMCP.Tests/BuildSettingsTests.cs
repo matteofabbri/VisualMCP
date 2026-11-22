@@ -407,7 +407,7 @@ public sealed class ProjectPropertiesTests
         var result = await service.GetAsync("Probe", null, ["TargetFramework", "Nullable"], null, null, null, 120);
 
         ResultAssert.Succeeded(result);
-        var properties = ResultAssert.Json(result).GetProperty("properties");
+        var properties = ResultAssert.Wire(result).GetProperty("properties");
         Assert.Equal("net10.0", properties.GetProperty("TargetFramework").GetString());
     }
 
@@ -431,7 +431,7 @@ public sealed class ProjectPropertiesTests
 
         var result = await service.SetAsync("Probe", null, "LangVersion", "latest", false, "project", dryRun: true, buildGate: false, 120);
 
-        var json = ResultAssert.Json(result);
+        var json = ResultAssert.Wire(result);
         Assert.True(json.GetProperty("dryRun").GetBoolean());
         Assert.Equal("latest", json.GetProperty("to").GetString());
         Assert.Equal(before, await File.ReadAllTextAsync(workspace.PathOf("Probe.csproj")));
@@ -459,7 +459,7 @@ public sealed class ProjectPropertiesTests
 
         var result = await service.SetAsync("Probe", null, "Nullable", "enable", false, "project", false, false, 120);
 
-        Assert.False(ResultAssert.Json(result).GetProperty("changed").GetBoolean());
+        Assert.False(ResultAssert.Wire(result).GetProperty("changed").GetBoolean());
     }
 
     [Fact]

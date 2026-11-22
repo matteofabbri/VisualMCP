@@ -17,7 +17,7 @@ public static class ProjectPropertiesTool
         "Directory.Build.props (scope=props), with a build gate that restores the file when the solution stops " +
         "compiling; dryRun defaults to true and every write is recorded in the edit history. Use this instead of " +
         "reading the csproj by hand when the answer depends on conditions or imports.")]
-    public static Task<object> ProjectProperties(
+    public static async Task<ProjectPropertyResult> ProjectProperties(
         IProjectPropertiesService svc,
         [Description("get (default) | set | unset.")] string action = "get",
         [Description("Project name from the loaded solution. Omit when the solution has one project.")] string? projectName = null,
@@ -32,17 +32,24 @@ public static class ProjectPropertiesTool
         [Description("For set/unset: preview only. Default true.")] bool dryRun = true,
         [Description("For set/unset: build the solution afterwards and restore the file if it stops compiling. Default true.")] bool buildGate = true,
         [Description("Timeout in seconds (default 120; the build gate uses it too).")] int timeoutSeconds = 120)
-        => action.Trim().ToLowerInvariant() switch
+    {
+        switch (action.Trim().ToLowerInvariant())
         {
-            "get" => svc.GetAsync(projectName, projectPath, properties, items, configuration, platform, timeoutSeconds),
-            "set" => string.IsNullOrWhiteSpace(property)
-                ? Task.FromResult<object>(new { error = "A property name is required for action=set." })
-                : svc.SetAsync(projectName, projectPath, property, value, remove: false, scope, dryRun, buildGate, timeoutSeconds),
-            "unset" => string.IsNullOrWhiteSpace(property)
-                ? Task.FromResult<object>(new { error = "A property name is required for action=unset." })
-                : svc.SetAsync(projectName, projectPath, property, null, remove: true, scope, dryRun, buildGate, timeoutSeconds),
-            _ => Task.FromResult<object>(new { error = $"Unknown action '{action}'. Use get, set or unset." }),
-        };
+            case "get":
+                return await svc.GetAsync(projectName, projectPath, properties, items, configuration, platform,
+                    timeoutSeconds);
+            case "set" when !string.IsNullOrWhiteSpace(property):
+                return await svc.SetAsync(projectName, projectPath, property, value, remove: false, scope, dryRun,
+                    buildGate, timeoutSeconds);
+            case "unset" when !string.IsNullOrWhiteSpace(property):
+                return await svc.SetAsync(projectName, projectPath, property, null, remove: true, scope, dryRun,
+                    buildGate, timeoutSeconds);
+            case "set" or "unset":
+                return new ProjectPropertyFailure { Error = $"A property name is required for action={action}." };
+            default:
+                return new ProjectPropertyFailure { Error = $"Unknown action '{action}'. Use get, set or unset." };
+        }
+    }
 }
 
 [McpServerToolType]

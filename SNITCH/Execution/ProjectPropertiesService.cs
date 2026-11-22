@@ -13,11 +13,11 @@ namespace Snitch.Execution;
 /// </summary>
 public interface IProjectPropertiesService
 {
-    Task<object> GetAsync(
+    Task<ProjectPropertyGetResult> GetAsync(
         string? projectName, string? projectPath, string[]? properties, string[]? items,
         string? configuration, string? platform, int timeoutSeconds);
 
-    Task<object> SetAsync(
+    Task<ProjectPropertySetResult> SetAsync(
         string? projectName, string? projectPath, string propertyName, string? value, bool remove,
         string scope, bool dryRun, bool buildGate, int timeoutSeconds);
 }
@@ -49,23 +49,24 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
     }
 
     // ── read: the evaluated view ─────────────────────────────────────────────
-    public async Task<object> GetAsync(
+    public async Task<ProjectPropertyGetResult> GetAsync(
         string? projectName, string? projectPath, string[]? properties, string[]? items,
         string? configuration, string? platform, int timeoutSeconds)
     {
         var (project, error) = await ResolveAsync(projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new ProjectPropertyGetResult { Error = error.Error, KnownProjects = error.KnownProjects };
 
         var names = (properties ?? []).Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()).ToList();
         if (names.Count == 0) names = [.. DefaultProperties];
 
         foreach (var name in names)
             if (!MsBuildPropertyFile.IsValidName(name))
-                return new { error = $"'{name}' is not a valid MSBuild property name." };
+                return new ProjectPropertyGetResult { Error = $"'{name}' is not a valid MSBuild property name." };
 
         foreach (var item in items ?? [])
             if (!MsBuildPropertyFile.IsValidName(item))
-                return new { error = $"'{item}' is not a valid MSBuild item name." };
+                return new ProjectPropertyGetResult { Error = $"'{item}' is not a valid MSBuild item name." };
 
         var parts = new List<string> { "msbuild", Quote(project!), "-nologo", "-getProperty:" + string.Join(";", names) };
         if (items is { Length: > 0 }) parts.Add("-getItem:" + string.Join(";", items));
@@ -77,51 +78,59 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
             "dotnet", string.Join(" ", parts), Path.GetDirectoryName(project!)!, Clamp(timeoutSeconds));
 
         if (timedOut)
-            return new { error = $"dotnet msbuild timed out after {Clamp(timeoutSeconds)}s.", command };
+            return new ProjectPropertyGetResult
+            {
+                Error = $"dotnet msbuild timed out after {Clamp(timeoutSeconds)}s.",
+                Command = command,
+            };
 
         if (exitCode != 0)
-            return new
+            return new ProjectPropertyGetResult
             {
-                error = $"dotnet msbuild failed (exit {exitCode}).",
-                command,
-                output = ProcessRunner.Truncate((stdout + "\n" + stderr).Trim(), 4000),
+                Error = $"dotnet msbuild failed (exit {exitCode}).",
+                Command = command,
+                Output = ProcessRunner.Truncate((stdout + "\n" + stderr).Trim(), 4000),
             };
 
         if (!TryParseEvaluation(stdout, out var values, out var itemValues))
-            return new
+            return new ProjectPropertyGetResult
             {
-                error = "dotnet msbuild returned output that is not the expected evaluation JSON.",
-                command,
-                output = ProcessRunner.Truncate(stdout.Trim(), 4000),
+                Error = "dotnet msbuild returned output that is not the expected evaluation JSON.",
+                Command = command,
+                Output = ProcessRunner.Truncate(stdout.Trim(), 4000),
             };
 
-        return new
+        return new ProjectPropertyGetResult
         {
-            project = Path.GetFileNameWithoutExtension(project),
-            projectPath = project,
-            command,
-            durationMs = (long)elapsed.TotalMilliseconds,
-            properties = values,
-            items = itemValues,
-            note = "These are the evaluated values MSBuild computes with the given Configuration/Platform " +
+            Project = Path.GetFileNameWithoutExtension(project),
+            ProjectPath = project,
+            Command = command,
+            DurationMs = (long)elapsed.TotalMilliseconds,
+            Properties = values,
+            Items = itemValues,
+            Note = "These are the evaluated values MSBuild computes with the given Configuration/Platform " +
                    "(including what Directory.Build.props and the SDK contribute), not the literal file text. " +
                    "Property names that were not evaluated come back empty.",
         };
     }
 
     // ── write: one property, gated ───────────────────────────────────────────
-    public async Task<object> SetAsync(
+    public async Task<ProjectPropertySetResult> SetAsync(
         string? projectName, string? projectPath, string propertyName, string? value, bool remove,
         string scope, bool dryRun, bool buildGate, int timeoutSeconds)
     {
         if (!MsBuildPropertyFile.IsValidName(propertyName))
-            return new { error = $"'{propertyName}' is not a valid MSBuild property name." };
+            return new ProjectPropertySetResult { Error = $"'{propertyName}' is not a valid MSBuild property name." };
 
         if (!remove && value is null)
-            return new { error = "A value is required for action=set; pass remove=true (action=unset) to delete the property." };
+            return new ProjectPropertySetResult
+            {
+                Error = "A value is required for action=set; pass remove=true (action=unset) to delete the property.",
+            };
 
         var (project, error) = await ResolveAsync(projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new ProjectPropertySetResult { Error = error.Error, KnownProjects = error.KnownProjects };
 
         var normalizedScope = (scope ?? "project").Trim().ToLowerInvariant();
         string file;
@@ -131,9 +140,9 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
             file = ProjectFiles.FindUpwards(directory, "Directory.Build.props")
                    ?? "";
             if (file.Length == 0)
-                return new
+                return new ProjectPropertySetResult
                 {
-                    error = $"No Directory.Build.props found walking up from '{directory}'. " +
+                    Error = $"No Directory.Build.props found walking up from '{directory}'. " +
                             "Create it first (or use scope='project') rather than having this tool invent a shared file.",
                 };
         }
@@ -143,7 +152,10 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
         }
         else
         {
-            return new { error = $"Unknown scope '{scope}'. Use 'project' (the .csproj) or 'props' (the nearest Directory.Build.props)." };
+            return new ProjectPropertySetResult
+            {
+                Error = $"Unknown scope '{scope}'. Use 'project' (the .csproj) or 'props' (the nearest Directory.Build.props).",
+            };
         }
 
         var original = await File.ReadAllTextAsync(file);
@@ -164,35 +176,49 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
         }
 
         if (!applied)
-            return new { file, property = propertyName, changed = false, note };
+            return new ProjectPropertySetResult
+            {
+                File = file,
+                Property = propertyName,
+                Changed = false,
+                Note = note,
+            };
 
         var changed = !string.Equals(original, updated, StringComparison.Ordinal);
-        var plan = new
-        {
-            file,
-            property = propertyName,
-            from = remove ? removedValue : previous,
-            to = remove ? null : value,
-            inserted = !remove && previous is null,
-            changed,
-            dryRun,
-        };
+        var from = remove ? removedValue : previous;
+        var to = remove ? null : value;
+        var inserted = !remove && previous is null;
 
         if (!changed)
-            return new { plan.file, plan.property, plan.from, plan.to, plan.inserted, changed = false, note = "Nothing to change: the file already holds this value." };
+            return new ProjectPropertySetResult
+            {
+                File = file,
+                Property = propertyName,
+                From = from,
+                To = to,
+                Inserted = inserted,
+                Changed = false,
+                Note = "Nothing to change: the file already holds this value.",
+            };
 
         if (dryRun)
-            return new
+            return new ProjectPropertySetResult
             {
-                plan.file, plan.property, plan.from, plan.to, plan.inserted, plan.changed, dryRun = true,
-                note = "Nothing was written. Call again with dryRun=false to apply" +
+                File = file,
+                Property = propertyName,
+                From = from,
+                To = to,
+                Inserted = inserted,
+                Changed = changed,
+                DryRun = true,
+                Note = "Nothing was written. Call again with dryRun=false to apply" +
                        (buildGate ? " (the build gate restores the file when the solution stops compiling)." : "; the build gate is off."),
             };
 
         await FileText.WriteAsync(file, updated);
         Record(remove ? "project_properties (unset)" : "project_properties", file, propertyName, original, updated);
 
-        object? build = null;
+        JsonElement? build = null;
         if (buildGate)
         {
             var (ok, result) = await GateAsync(timeoutSeconds);
@@ -201,45 +227,61 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
             {
                 await FileText.WriteAsync(file, original);
                 await ReloadAsync();
-                return new
+                return new ProjectPropertySetResult
                 {
-                    error = $"The solution does not build with {propertyName} set that way; {Path.GetFileName(file)} was restored.",
-                    reverted = true,
-                    plan.file, plan.property, plan.from, plan.to, build,
+                    Error = $"The solution does not build with {propertyName} set that way; {Path.GetFileName(file)} was restored.",
+                    Reverted = true,
+                    File = file,
+                    Property = propertyName,
+                    From = from,
+                    To = to,
+                    Build = build,
                 };
             }
         }
 
         await ReloadAsync();
-        return new
+        return new ProjectPropertySetResult
         {
-            plan.file, plan.property, plan.from, plan.to, plan.inserted, succeeded = true,
-            build,
-            next = "Call project_properties action=get to read the evaluated value MSBuild now computes.",
+            File = file,
+            Property = propertyName,
+            From = from,
+            To = to,
+            Inserted = inserted,
+            Succeeded = true,
+            Build = build,
+            Next = "Call project_properties action=get to read the evaluated value MSBuild now computes.",
         };
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
-    private async Task<(string? Project, object? Error)> ResolveAsync(string? projectName, string? projectPath)
+    private async Task<(string? Project, ProjectPropertyFailure? Error)> ResolveAsync(string? projectName, string? projectPath)
     {
         if (!string.IsNullOrWhiteSpace(projectPath))
         {
             var full = Path.GetFullPath(projectPath);
             return File.Exists(full)
                 ? (full, null)
-                : (null, new { error = $"Project file '{projectPath}' does not exist." });
+                : (null, new ProjectPropertyFailure { Error = $"Project file '{projectPath}' does not exist." });
         }
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return (null, new { error = "No C# solution could be auto-located. Call load_solution with an explicit path, or pass projectPath." });
+            return (null, new ProjectPropertyFailure
+            {
+                Error = "No C# solution could be auto-located. Call load_solution with an explicit path, or pass projectPath.",
+            });
 
         if (!string.IsNullOrWhiteSpace(projectName))
         {
             var named = solution.Projects.FirstOrDefault(project =>
                 string.Equals(project.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (named?.FilePath is null)
-                return (null, new { error = $"Project '{projectName}' not found in the solution.", knownProjects = solution.Projects.Select(project => project.Name) });
+                return (null, new ProjectPropertyFailure
+                {
+                    Error = $"Project '{projectName}' not found in the solution.",
+                    KnownProjects = solution.Projects.Select(project => project.Name),
+                });
 
             return (named.FilePath, null);
         }
@@ -247,7 +289,11 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
         var withPath = solution.Projects.Where(project => project.FilePath is not null).ToList();
         return withPath.Count == 1
             ? (withPath[0].FilePath, null)
-            : (null, new { error = "The solution has more than one project; pass projectName (or projectPath).", knownProjects = withPath.Select(project => project.Name) });
+            : (null, new ProjectPropertyFailure
+            {
+                Error = "The solution has more than one project; pass projectName (or projectPath).",
+                KnownProjects = withPath.Select(project => project.Name),
+            });
     }
 
     private static bool TryParseEvaluation(string output, out Dictionary<string, string?> properties, out Dictionary<string, JsonElement> items)
@@ -281,7 +327,7 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
         }
     }
 
-    private async Task<(bool Ok, object? Build)> GateAsync(int timeoutSeconds)
+    private async Task<(bool Ok, JsonElement? Build)> GateAsync(int timeoutSeconds)
     {
         var result = await _build.RunAsync(null, "Debug", noCopyOutput: false, restore: true, Clamp(timeoutSeconds), runAnalyzers: false);
 
@@ -289,11 +335,11 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
         {
             var json = JsonSerializer.SerializeToElement(result);
             var succeeded = json.TryGetProperty("succeeded", out var property) && property.ValueKind == JsonValueKind.True;
-            return (succeeded, result);
+            return (succeeded, json);
         }
         catch (Exception)
         {
-            return (false, result);
+            return (false, null);
         }
     }
 

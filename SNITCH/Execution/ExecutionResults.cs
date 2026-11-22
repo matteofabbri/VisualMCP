@@ -94,3 +94,45 @@ public sealed record RunConfigurationProblem
     public string? ConfigsPath { get; init; }
     public List<string>? KnownConfigs { get; init; }
 }
+
+/// <summary>
+/// The typed results of the evaluated-MSBuild view and its write side. A refusal is the record with
+/// only <see cref="Error"/> (plus the names that exist, when the project itself was the problem) set.
+/// </summary>
+public abstract record ProjectPropertyResult
+{
+    public string? Error { get; init; }
+    public IEnumerable<string>? KnownProjects { get; init; }
+    public string? Command { get; init; }
+    public string? Output { get; init; }
+}
+
+/// <summary>A refusal that belongs to no single action (an unknown action, a missing argument).</summary>
+public sealed record ProjectPropertyFailure : ProjectPropertyResult;
+
+public sealed record ProjectPropertyGetResult : ProjectPropertyResult
+{
+    public string? Project { get; init; }
+    public string? ProjectPath { get; init; }
+    public long? DurationMs { get; init; }
+    public Dictionary<string, string?>? Properties { get; init; }
+    public Dictionary<string, System.Text.Json.JsonElement>? Items { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed record ProjectPropertySetResult : ProjectPropertyResult
+{
+    public string? File { get; init; }
+    public string? Property { get; init; }
+    public string? From { get; init; }
+    public string? To { get; init; }
+    public bool? Inserted { get; init; }
+    public bool? Changed { get; init; }
+    public bool? DryRun { get; init; }
+    public bool? Succeeded { get; init; }
+    public bool? Reverted { get; init; }
+    public System.Text.Json.JsonElement? Build { get; init; }
+    public string? Note { get; init; }
+    public string? Next { get; init; }
+}
+
