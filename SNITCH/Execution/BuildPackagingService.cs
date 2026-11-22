@@ -10,14 +10,14 @@ namespace Snitch.Execution;
 /// </summary>
 public interface IBuildPackagingService
 {
-    Task<object> PublishAsync(string? projectName, string configuration, string? runtime, bool selfContained,
+    Task<BuildPackagingResult> PublishAsync(string? projectName, string configuration, string? runtime, bool selfContained,
         bool singleFile, string? output, bool noBuild, int timeoutSeconds);
 
-    Task<object> AddProjectReferenceAsync(string projectName, string reference, int timeoutSeconds);
-    Task<object> RemoveProjectReferenceAsync(string projectName, string reference, int timeoutSeconds);
-    Task<object> PackAsync(string? projectName, string configuration, string? output, string? version, bool noBuild,
+    Task<BuildPackagingResult> AddProjectReferenceAsync(string projectName, string reference, int timeoutSeconds);
+    Task<BuildPackagingResult> RemoveProjectReferenceAsync(string projectName, string reference, int timeoutSeconds);
+    Task<BuildPackagingResult> PackAsync(string? projectName, string configuration, string? output, string? version, bool noBuild,
         int timeoutSeconds);
-    Task<object> PushAsync(string packagePath, string? source, string? apiKey, int timeoutSeconds);
+    Task<BuildPackagingResult> PushAsync(string packagePath, string? source, string? apiKey, int timeoutSeconds);
 }
 
 public sealed class BuildPackagingService : IBuildPackagingService
@@ -25,7 +25,7 @@ public sealed class BuildPackagingService : IBuildPackagingService
     private readonly IRoslynWorkspace _workspace;
     public BuildPackagingService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public Task<object> PublishAsync(string? projectName = null, string configuration = "Release",
+    public Task<BuildPackagingResult> PublishAsync(string? projectName = null, string configuration = "Release",
         string? runtime = null, bool selfContained = false, bool singleFile = false, string? output = null,
         bool noBuild = false, int timeoutSeconds = 300)
     {
@@ -52,13 +52,13 @@ public sealed class BuildPackagingService : IBuildPackagingService
         }, directory: null, timeoutSeconds, "published");
     }
 
-    public Task<object> AddProjectReferenceAsync(string projectName, string reference, int timeoutSeconds = 120)
+    public Task<BuildPackagingResult> AddProjectReferenceAsync(string projectName, string reference, int timeoutSeconds = 120)
         => ReferenceAsync(projectName, reference, add: true, timeoutSeconds);
 
-    public Task<object> RemoveProjectReferenceAsync(string projectName, string reference, int timeoutSeconds = 120)
+    public Task<BuildPackagingResult> RemoveProjectReferenceAsync(string projectName, string reference, int timeoutSeconds = 120)
         => ReferenceAsync(projectName, reference, add: false, timeoutSeconds);
 
-    public Task<object> PackAsync(string? projectName = null, string configuration = "Release", string? output = null,
+    public Task<BuildPackagingResult> PackAsync(string? projectName = null, string configuration = "Release", string? output = null,
         string? version = null, bool noBuild = false, int timeoutSeconds = 300)
     {
         return RunAsync(projectName, project =>
@@ -71,13 +71,14 @@ public sealed class BuildPackagingService : IBuildPackagingService
         }, directory: null, timeoutSeconds, "packed");
     }
 
-    public async Task<object> PushAsync(string packagePath, string? source = null, string? apiKey = null,
+    public async Task<BuildPackagingResult> PushAsync(string packagePath, string? source = null, string? apiKey = null,
         int timeoutSeconds = 180)
     {
-        if (string.IsNullOrWhiteSpace(packagePath)) return new { error = "A package path is required." };
+        if (string.IsNullOrWhiteSpace(packagePath))
+            return new BuildPackagingResult { Error = "A package path is required." };
 
         var full = Path.GetFullPath(packagePath);
-        if (!File.Exists(full)) return new { error = $"Package not found: {full}" };
+        if (!File.Exists(full)) return new BuildPackagingResult { Error = $"Package not found: {full}" };
 
         var arguments = new List<string> { "nuget", "push", Quote(full) };
         if (!string.IsNullOrWhiteSpace(source)) arguments.AddRange(["--source", source!]);
@@ -88,45 +89,49 @@ public sealed class BuildPackagingService : IBuildPackagingService
         var (exitCode, timedOut, stdout, stderr, elapsed) =
             await ProcessRunner.RunAsync("dotnet", string.Join(" ", arguments), directory, timeout);
 
-        return new
+        return new BuildPackagingResult
         {
-            action = "nuget push",
-            package = full,
-            source = source ?? "the configured default",
-            apiKey = apiKey is null ? null : "(supplied, not echoed)",
-            command = "dotnet " + string.Join(" ", arguments.Where(argument => argument != apiKey)),
-            timedOut,
-            exitCode = timedOut ? (int?)null : exitCode,
-            succeeded = !timedOut && exitCode == 0,
-            durationMs = (long)elapsed.TotalMilliseconds,
-            stdout = ProcessRunner.Truncate(stdout),
-            stderr = ProcessRunner.Truncate(stderr),
-            note = "A push publishes the package to the feed: there is no preview.",
+            Action = "nuget push",
+            Package = full,
+            Source = source ?? "the configured default",
+            ApiKey = apiKey is null ? null : "(supplied, not echoed)",
+            Command = "dotnet " + string.Join(" ", arguments.Where(argument => argument != apiKey)),
+            TimedOut = timedOut,
+            ExitCode = timedOut ? null : exitCode,
+            Succeeded = !timedOut && exitCode == 0,
+            DurationMs = (long)elapsed.TotalMilliseconds,
+            Stdout = ProcessRunner.Truncate(stdout),
+            Stderr = ProcessRunner.Truncate(stderr),
+            Note = "A push publishes the package to the feed: there is no preview.",
         };
     }
 
     // ── plumbing ────────────────────────────────────────────────────────────
-    private async Task<object> ReferenceAsync(string projectName, string reference, bool add, int timeoutSeconds)
+    private async Task<BuildPackagingResult> ReferenceAsync(string projectName, string reference, bool add, int timeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(projectName)) return new { error = "A project name is required." };
-        if (string.IsNullOrWhiteSpace(reference)) return new { error = "A reference (project name or .csproj path) is required." };
+        if (string.IsNullOrWhiteSpace(projectName))
+            return new BuildPackagingResult { Error = "A project name is required." };
+        if (string.IsNullOrWhiteSpace(reference))
+            return new BuildPackagingResult { Error = "A reference (project name or .csproj path) is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new BuildPackagingResult { Error = "No C# solution could be auto-located from the working directory." };
 
         var project = solution.Projects.FirstOrDefault(candidate =>
             candidate.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase));
-        if (project?.FilePath is null) return new { error = $"Project '{projectName}' not found in the solution." };
+        if (project?.FilePath is null)
+            return new BuildPackagingResult { Error = $"Project '{projectName}' not found in the solution." };
 
         var target = solution.Projects.FirstOrDefault(candidate =>
                          candidate.Name.Equals(reference, StringComparison.OrdinalIgnoreCase))?.FilePath
                      ?? (File.Exists(reference) ? Path.GetFullPath(reference) : null);
 
         if (target is null)
-            return new
+            return new BuildPackagingResult
             {
-                error = $"'{reference}' is neither a project of the solution nor an existing file.",
-                projects = solution.Projects.Select(candidate => candidate.Name).ToList(),
+                Error = $"'{reference}' is neither a project of the solution nor an existing file.",
+                Candidates = solution.Projects.Select(candidate => candidate.Name).ToList(),
             };
 
         var verb = add ? "add" : "remove";
@@ -136,48 +141,51 @@ public sealed class BuildPackagingService : IBuildPackagingService
         var (exitCode, timedOut, stdout, stderr, elapsed) =
             await ProcessRunner.RunAsync("dotnet", arguments, directory, timeout);
 
-        return new
+        return new BuildPackagingResult
         {
-            action = $"project reference {verb}",
-            project = project.Name,
-            reference = Path.GetFileName(target),
-            command = $"dotnet {arguments}",
-            timedOut,
-            exitCode = timedOut ? (int?)null : exitCode,
-            succeeded = !timedOut && exitCode == 0,
-            durationMs = (long)elapsed.TotalMilliseconds,
-            stdout = ProcessRunner.Truncate(stdout),
-            stderr = ProcessRunner.Truncate(stderr),
+            Action = $"project reference {verb}",
+            Project = project.Name,
+            Reference = Path.GetFileName(target),
+            Command = $"dotnet {arguments}",
+            TimedOut = timedOut,
+            ExitCode = timedOut ? null : exitCode,
+            Succeeded = !timedOut && exitCode == 0,
+            DurationMs = (long)elapsed.TotalMilliseconds,
+            Stdout = ProcessRunner.Truncate(stdout),
+            Stderr = ProcessRunner.Truncate(stderr),
         };
     }
 
-    private async Task<object> RunAsync(string? projectName, Func<Project, List<string>> arguments,
+    private async Task<BuildPackagingResult> RunAsync(string? projectName, Func<Project, List<string>> arguments,
         string? directory, int timeoutSeconds, string verb)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new BuildPackagingResult { Error = "No C# solution could be auto-located from the working directory." };
 
         Project? project;
         if (!string.IsNullOrWhiteSpace(projectName))
         {
             project = solution.Projects.FirstOrDefault(candidate =>
                 candidate.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase));
-            if (project is null) return new { error = $"Project '{projectName}' not found in the solution." };
+            if (project is null)
+                return new BuildPackagingResult { Error = $"Project '{projectName}' not found in the solution." };
         }
         else
         {
             var candidates = solution.Projects.Where(candidate => candidate.FilePath is not null).ToList();
             if (candidates.Count != 1)
-                return new
+                return new BuildPackagingResult
                 {
-                    error = "Several projects; pass projectName.",
-                    candidates = candidates.Select(candidate => candidate.Name).ToList(),
+                    Error = "Several projects; pass projectName.",
+                    Candidates = candidates.Select(candidate => candidate.Name).ToList(),
                 };
 
             project = candidates[0];
         }
 
-        if (project.FilePath is null) return new { error = $"Project '{project.Name}' has no file on disk." };
+        if (project.FilePath is null)
+            return new BuildPackagingResult { Error = $"Project '{project.Name}' has no file on disk." };
 
         var args = arguments(project);
         var workingDirectory = directory ?? Path.GetDirectoryName(project.FilePath)!;
@@ -185,19 +193,19 @@ public sealed class BuildPackagingService : IBuildPackagingService
         var (exitCode, timedOut, stdout, stderr, elapsed) =
             await ProcessRunner.RunAsync("dotnet", string.Join(" ", args), workingDirectory, timeout);
 
-        return new
+        return new BuildPackagingResult
         {
-            action = verb,
-            project = project.Name,
-            command = "dotnet " + string.Join(" ", args),
-            workingDirectory,
-            timedOut,
-            exitCode = timedOut ? (int?)null : exitCode,
-            succeeded = !timedOut && exitCode == 0,
-            durationMs = (long)elapsed.TotalMilliseconds,
-            stdout = ProcessRunner.Truncate(stdout),
-            stderr = ProcessRunner.Truncate(stderr),
-            note = exitCode == 0
+            Action = verb,
+            Project = project.Name,
+            Command = "dotnet " + string.Join(" ", args),
+            WorkingDirectory = workingDirectory,
+            TimedOut = timedOut,
+            ExitCode = timedOut ? null : exitCode,
+            Succeeded = !timedOut && exitCode == 0,
+            DurationMs = (long)elapsed.TotalMilliseconds,
+            Stdout = ProcessRunner.Truncate(stdout),
+            Stderr = ProcessRunner.Truncate(stderr),
+            Note = exitCode == 0
                 ? null
                 : "A failing publish/pack is usually a missing workload (e.g. a RID-specific runtime pack) " +
                   "or a project that does not produce that artifact.",

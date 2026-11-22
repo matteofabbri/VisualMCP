@@ -101,7 +101,7 @@ public sealed class ProductSurfaceTests
 
         Assert.Contains("not found", ResultAssert.Error(await service.PublishAsync("Nope")));
 
-        var reference = ResultAssert.Json(await service.AddProjectReferenceAsync("Probe", "Missing"));
+        var reference = ResultAssert.Wire(await service.AddProjectReferenceAsync("Probe", "Missing"));
         Assert.Contains("neither a project", reference.GetProperty("error").GetString());
 
         Assert.Contains("required", ResultAssert.Error(await service.PushAsync(string.Empty)));

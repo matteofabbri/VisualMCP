@@ -43,7 +43,7 @@ public static class BuildPackagingTools
         "Publish a project (self-contained / framework-dependent, RID-specific, single-file, to an output " +
         "folder) and return the command, exit code and output as structured data. Read-only on sources: it " +
         "writes only the publish output.")]
-    public static Task<object> DotnetPublish(
+    public static Task<BuildPackagingResult> DotnetPublish(
         IBuildPackagingService svc,
         [Description("The project (exact name from the solution). Omit when the solution has one.")] string? projectName = null,
         [Description("Release (default) or Debug.")] string configuration = "Release",
@@ -58,7 +58,7 @@ public static class BuildPackagingTools
     [McpServerTool(Name = "add_project_reference"), Description(
         "Add a <ProjectReference> from one project to another (or to a .csproj path) with 'dotnet add " +
         "reference', then the workspace reloads. Structured result.")]
-    public static Task<object> AddProjectReference(
+    public static Task<BuildPackagingResult> AddProjectReference(
         IBuildPackagingService svc,
         [Description("The project that gains the reference.")] string projectName,
         [Description("Target: a project name from the solution, or a .csproj path.")] string reference,
@@ -67,7 +67,7 @@ public static class BuildPackagingTools
 
     [McpServerTool(Name = "remove_project_reference"), Description(
         "Remove a <ProjectReference> with 'dotnet remove reference'. Structured result.")]
-    public static Task<object> RemoveProjectReference(
+    public static Task<BuildPackagingResult> RemoveProjectReference(
         IBuildPackagingService svc,
         [Description("The project that loses the reference.")] string projectName,
         [Description("Target: a project name from the solution, or a .csproj path.")] string reference,
@@ -77,7 +77,7 @@ public static class BuildPackagingTools
     [McpServerTool(Name = "nuget_pack"), Description(
         "Pack a project into a NuGet package ('dotnet pack'), optionally with a version and an output folder. " +
         "Structured result: the package path is in the output.")]
-    public static Task<object> NugetPack(
+    public static Task<BuildPackagingResult> NugetPack(
         IBuildPackagingService svc,
         [Description("The project (exact name). Omit when the solution has one.")] string? projectName = null,
         [Description("Release (default) or Debug.")] string configuration = "Release",
@@ -90,7 +90,7 @@ public static class BuildPackagingTools
     [McpServerTool(Name = "nuget_push"), Description(
         "Push a .nupkg to a feed ('dotnet nuget push'). The API key is used but never echoed back. This " +
         "publishes the package: there is no preview.")]
-    public static Task<object> NugetPush(
+    public static Task<BuildPackagingResult> NugetPush(
         IBuildPackagingService svc,
         [Description("Path to the .nupkg.")] string packagePath,
         [Description("Feed URL or configured source name (default: the configured one).")] string? source = null,

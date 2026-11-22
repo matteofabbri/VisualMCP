@@ -235,4 +235,30 @@ public sealed record PublishProfileDeleteResult : PublishProfileResult
     public string? Note { get; init; }
 }
 
+/// <summary>
+/// One packaging command's outcome — publish, pack, project reference or nuget push: what ran, where,
+/// how it ended and the truncated streams. A refusal is the record with only <see cref="Error"/> set.
+/// </summary>
+public sealed record BuildPackagingResult
+{
+    public string? Error { get; init; }
+    public IEnumerable<string>? Candidates { get; init; }
+    public string? Action { get; init; }
+    public string? Project { get; init; }
+    public string? Reference { get; init; }
+    public string? Package { get; init; }
+    public string? Source { get; init; }
+    public string? ApiKey { get; init; }
+    public string? Command { get; init; }
+    public string? WorkingDirectory { get; init; }
+    public bool? TimedOut { get; init; }
+    public int? ExitCode { get; init; }
+    public bool? Succeeded { get; init; }
+    public long? DurationMs { get; init; }
+    public string? Stdout { get; init; }
+    public string? Stderr { get; init; }
+    public string? Note { get; init; }
+}
+
+
 
