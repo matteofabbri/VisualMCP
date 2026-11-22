@@ -32,8 +32,13 @@ Restart your client, open any folder with a `.sln`, and say:
 One installer run installs the server **and** the `visualmcp` skill (plus the routing hook and the
 AGENTS.md block). The skill is the product's front door, the way REA ships: it carries the routing
 rules and the connection ladder, so on a machine where only the skill is present the agent connects
-the MCP server itself — run the installer, restart, use the tools. A marketplace plugin
-(`.claude-plugin/plugin.json`) bundles the same skill with the server registration in one move.
+the MCP server itself — run the installer, restart, use the tools. The same run installs **REA**
+(`rea-agents`), which the skill uses for binary and .NET decompilation: when no runnable `rea` is on
+PATH it fetches Node.js v24.22.1 (SHA-256 verified) into the VisualMCP tools folder, installs REA
+privately beside it and registers `rea mcp`; `-NoRea` / `--no-rea` opts out. Nothing goes into a global
+npm prefix and nothing is added to PATH. A marketplace plugin
+(`.claude-plugin/plugin.json`) bundles the same skill with the server registration in one move; a
+plugin install cannot install npm packages, so it names the one REA command to run.
 
 ## What it does
 

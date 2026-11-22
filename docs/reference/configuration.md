@@ -15,7 +15,9 @@ registrations and dashboard.
 | Claude Code configuration | `%USERPROFILE%\.claude.json`, or `.mcp.json` in the project |
 | Client routing rules | `%USERPROFILE%\.zcode\AGENTS.md`, and `CLAUDE.md`/`AGENTS.md` in a project |
 | Log | `%USERPROFILE%\.claude\mcp-servers\VisualMCP\debug.log` |
-| Solution store | `<workspace>\.visualMCP\visualmcp.db` — next to the workspace's primary solution, resolved once per process |
+| Solution store | `<workspace>\.visualMCP\` — next to the workspace's primary solution, resolved once per process: `visualmcp.db` (facts, logs, history, packages, text index), `board.db` (the plan), `metacode.db` (metacode, symbol and native indexes) |
+| REA (the skill's other half) | A runnable `rea` on PATH, else the private install `%LOCALAPPDATA%\VisualMCP\tools\rea\` (`~/.local/share/visualmcp/tools/rea` on Linux, `~/Library/Application Support/VisualMCP/tools/rea` on macOS) |
+| Private Node.js for REA | `%LOCALAPPDATA%\VisualMCP\tools\node-v24.22.1-win-x64\` — downloaded from nodejs.org and SHA-256 verified, used only by the private REA install and never added to PATH |
 | Disk policy | `<solution>\.visualMCP\disk-policy.json` (written by `disk_usage action=guard`; read at startup) |
 | Profiling artifacts | `<solution>\.visualMCP\profiling\` (traces, dumps, reports, symbols) |
 | Project memory | `%USERPROFILE%\.claude\projects\<slug>\memory\` |

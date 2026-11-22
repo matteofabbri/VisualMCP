@@ -45,6 +45,18 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ./scripts/install.sh            # or: sh scripts/install.sh
 ```
 
+Both installers also install **REA** (`rea-agents`), because the `visualmcp` skill routes
+binary and .NET decompilation to it. When no runnable `rea` is on PATH, the step downloads
+Node.js v24.22.1 from nodejs.org (SHA-256 verified) into the VisualMCP tools folder —
+`%LOCALAPPDATA%\VisualMCP\tools`, `~/.local/share/visualmcp/tools` or
+`~/Library/Application Support/VisualMCP/tools` — installs `rea-agents` privately beside
+it, registers REA with each detected Claude client (REA's own `rea setup`) and registers
+`rea mcp` in ZCode. Nothing is installed globally and nothing is added to PATH. Skip it
+with `-NoRea` / `--no-rea`; an offline machine is a warning, never a failed install.
+`-Uninstall` leaves REA in place — pass `-RemoveRea` (or `--uninstall --remove-rea`) to
+remove the ZCode entry and the two private folders with it. A named `-ReaVersion` that
+differs from the installed one reinstalls, so the same flag is the upgrade path.
+
 ### Choose a scope
 
 | Scope | Availability | Configuration written | Use when |

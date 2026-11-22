@@ -6,6 +6,14 @@ loads the solution under the working directory automatically: call its tools dir
 `load_solution` is needed only when a tool reports that no solution was found, or to
 target a specific `.sln`/`.slnx` by path.
 
+`REA` (`mcp__rea__*`, the `rea-agents` MCP server) is installed alongside VisualMCP and
+owns binary and .NET decompilation: `inspect_managed_artifact`, `inspect_managed_members`,
+`compare_managed_members`, `import_managed_reconstruction` for managed assemblies;
+`decompile_all` and `batch_decompile` for native binaries. REA's decompiler is the
+operator's own `ilspycmd` (`REA_ILSPY_CMD_PATH`), never installed by setup. If the
+`mcp__rea__*` tools are absent, restart the client; if REA is missing, run
+`scripts\install-rea.ps1` (or `scripts/install-rea.sh`).
+
 In a .NET repository, use these tools instead of shell probes or reading files by hand:
 
 | Instead of | Call |
@@ -18,7 +26,7 @@ In a .NET repository, use these tools instead of shell probes or reading files b
 | reading several files whose paths you already know | `read_files{paths[]}` — one round-trip, budgeted, per-file errors |
 | `grep` for arbitrary text in any file | `search_text{pattern, path, glob}` |
 | `grep` and then reading the file to see the code | `search_code{pattern, path}` — every hit comes back as the whole declaration, one call instead of `search_text` + `read_file` |
-| several DLLs, NuGet packages or decompiled types | `inspect_assemblies`, `inspect_packages`, `decompile_types` — one call each instead of a plural loop |
+| several DLLs, NuGet packages or decompiled types | `inspect_assemblies`, `inspect_packages`, `decompile_types` — one call each instead of a plural loop; evidence-grade decompilation of a third-party binary is REA's `import_managed_reconstruction` |
 | keeping a decompilation, or writing code through the pseudocode model | `metacoding{action: decompile / rewrite / insert}` (mechanical style fixes stay in `simplify_code`) |
 | `ls`, `dir`, `find` | `list_directory{path}` |
 | `ls -R`, `dir /s`, "walk down this tree to see the shape" | `read_tree{path, depth, pattern}` — one call instead of one `list_directory` per level |

@@ -6,6 +6,7 @@
 # Usage:
 #   ./scripts/install.sh [--scope all|zcode|user|project|local] [--project-dir DIR]
 #                        [--uninstall] [--stop-running] [--no-hooks] [--hooks-only]
+#                        [--no-rea]
 #
 # Scopes:
 #   all      ZCode (user) + Claude Code (user) + the Claude desktop app. Default.
@@ -14,6 +15,11 @@
 #   user     Claude Code, global (every folder on this machine)
 #   project  Claude Code, a .mcp.json in the target project (shareable/committable)
 #   local    Claude Code, private to you, tied to the target project folder
+#
+# The visualmcp skill routes binary and .NET decompilation to REA, so installing
+# VisualMCP installs REA too (scripts/install-rea.sh); --no-rea keeps a machine
+# untouched. REA brings its own MCP server and needs Node.js; a machine without
+# it keeps a working VisualMCP and gets a warning, never a failure.
 #
 # Nothing here needs an interpreter of its own: the published binary edits the client
 # configuration (`--config`) and answers the routing guard (`--hook pre-tool-use`), so the
@@ -31,6 +37,8 @@ UNINSTALL=0
 STOP_RUNNING=0
 NO_HOOKS=0
 HOOKS_ONLY=0
+NO_REA=0
+REMOVE_REA=0
 
 usage() {
     cat <<'USAGE'
@@ -45,6 +53,8 @@ Usage: scripts/install.sh [options]
       --stop-running    Stop running VisualMCP instances before publishing
       --no-hooks        Skip the routing guard (hook + AGENTS.md block + skill)
       --hooks-only      Refresh the routing guard and the skill without publishing
+      --no-rea          Do not install REA (the skill's decompilation engine)
+      --remove-rea      With --uninstall, undo the rea entry, the private rea and its Node
   -h, --help            This text
 
 After installing, RESTART ZCode / Claude Code so it reloads the configuration.
@@ -59,6 +69,8 @@ while [ $# -gt 0 ]; do
         --stop-running)  STOP_RUNNING=1; shift ;;
         --no-hooks)      NO_HOOKS=1; shift ;;
         --hooks-only)    HOOKS_ONLY=1; shift ;;
+        --no-rea)        NO_REA=1; shift ;;
+        --remove-rea)    REMOVE_REA=1; shift ;;
         -h|--help)       usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -74,6 +86,7 @@ REPO_ROOT=$(dirname -- "$SCRIPT_DIR")
 CSPROJ="$REPO_ROOT/src/VisualMCP/VisualMCP.csproj"
 BLOCK_SOURCE="$REPO_ROOT/hooks/agents-block.md"
 SKILL_SOURCE="$REPO_ROOT/skills/visualmcp"
+REA_SCRIPT="$SCRIPT_DIR/install-rea.sh"
 
 HOME_DIR=${HOME:?HOME is not set}
 ZCODE_APP="$HOME_DIR/.zcode/mcp-servers/VisualMCP/app"
@@ -354,6 +367,16 @@ if [ "$UNINSTALL" -eq 1 ]; then
 
     remove_hooks
 
+    if [ "$REMOVE_REA" -eq 1 ]; then
+        if [ -f "$REA_SCRIPT" ]; then
+            sh "$REA_SCRIPT" --remove || warn "REA     ~ removal failed; run scripts/install-rea.sh --remove"
+        else
+            warn "REA     ~ not removed: $REA_SCRIPT not found"
+        fi
+    else
+        say "REA was left in place (visualmcp depends on it): pass --remove-rea to undo it, or remove a global install with 'npm uninstall --global rea-agents'."
+    fi
+
     say ""
     say "Done. Restart ZCode / Claude Code to apply."
     exit 0
@@ -362,6 +385,10 @@ fi
 if [ "$HOOKS_ONLY" -eq 1 ]; then
     step "Installing VisualMCP routing guard ($SCOPE)..."
     install_hooks
+    # The block this just installed names REA; say when REA is not there.
+    if [ -f "$REA_SCRIPT" ] && ! sh "$REA_SCRIPT" --check >/dev/null 2>&1; then
+        warn "REA     ~ not installed: the AGENTS block routes binary work to it. Run scripts/install-rea.sh."
+    fi
     say ""
     say "Hook denies read-only shell probes on .NET repos and names the MCP tool instead."
     say "Escape hatch: include 'vmcp-allow' in a command to keep Bash deliberately."
@@ -474,8 +501,25 @@ if [ "$WANTS_CLAUDE" -eq 1 ]; then
     fi
 fi
 
+# --- Install-time dependencies ---------------------------------------------
+# The visualmcp skill routes binary and .NET decompilation to REA, so installing
+# VisualMCP installs REA too (--no-rea opts out). REA brings its own MCP server.
+install_rea() {
+    [ "$NO_REA" -eq 1 ] && { skip "REA     ~ skipped (--no-rea)"; return 0; }
+    if [ ! -f "$REA_SCRIPT" ]; then
+        skip "REA     ~ skipped: $REA_SCRIPT not found"
+        return 0
+    fi
+    if sh "$REA_SCRIPT"; then
+        return 0
+    fi
+    warn "REA     ~ not installed; re-run scripts/install-rea.sh to retry (VisualMCP works without it)."
+}
+
 # --- Routing guard: hook + AGENTS.md block ---------------------------------
 install_hooks
+
+install_rea
 
 say ""
 say "Done ($SCOPE scope)."

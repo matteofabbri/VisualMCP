@@ -29,6 +29,17 @@
     denies read-only shell probes on .NET repos, and the instruction block in
     %USERPROFILE%\.zcode\AGENTS.md. The server is installed either way.
 
+.PARAMETER NoRea
+    Skip installing REA (scripts\install-rea.ps1). The visualmcp skill delegates
+    binary and .NET decompilation to REA, so installing VisualMCP installs REA
+    too; pass -NoRea to keep a machine untouched.
+
+.PARAMETER RemoveRea
+    On -Uninstall, also undo what the REA step created: the mcp.servers.rea entry
+    in ZCode, the private rea-agents folder and the private Node.js it downloaded.
+    REA's registrations in other clients and a globally installed rea are left
+    alone (REA's own `rea uninstall` owns those).
+
 .EXAMPLE
     # ZCode + Claude Code on this machine
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -61,7 +72,9 @@ param(
     [string]$ProjectDir = (Get-Location).Path,
     [switch]$Uninstall,
     [switch]$StopRunning,
-    [switch]$NoHooks
+    [switch]$NoHooks,
+    [switch]$NoRea,
+    [switch]$RemoveRea
 )
 
 $ErrorActionPreference = 'Stop'
@@ -100,6 +113,31 @@ function Invoke-Hooks([switch]$Remove) {
     } catch {
         Write-Host "    hooks   ~ failed: $($_.Exception.Message)" -ForegroundColor DarkYellow
         Write-Host "              re-run scripts\install-hooks.ps1 manually to retry." -ForegroundColor DarkYellow
+    }
+}
+
+# The skill depends on REA (binary and .NET decompilation). Its script is separate so
+# it can be re-run alone, and a machine without Node.js is a warning, never a failure:
+# VisualMCP works without REA, the skill just cannot hand the binary work over.
+$ReaScript = Join-Path $PSScriptRoot 'install-rea.ps1'
+
+function Invoke-Rea {
+    if ($NoRea) {
+        Write-Host "    REA     ~ skipped (-NoRea)" -ForegroundColor DarkYellow
+        return
+    }
+    if (-not (Test-Path $ReaScript)) {
+        Write-Host "    REA     ~ skipped: $ReaScript not found" -ForegroundColor DarkYellow
+        return
+    }
+    try {
+        & $ReaScript
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "              re-run scripts\install-rea.ps1 to retry." -ForegroundColor DarkYellow
+        }
+    } catch {
+        Write-Host "    REA     ~ failed: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        Write-Host "              re-run scripts\install-rea.ps1 manually to retry." -ForegroundColor DarkYellow
     }
 }
 
@@ -232,6 +270,14 @@ if ($Uninstall) {
 
     Invoke-Hooks -Remove
 
+    if ($RemoveRea) {
+        if (Test-Path $ReaScript) { try { & $ReaScript -Remove } catch { Write-Host "    REA     ~ removal failed: $($_.Exception.Message)" -ForegroundColor DarkYellow } }
+        else { Write-Host "    REA     ~ not removed: $ReaScript not found" -ForegroundColor DarkYellow }
+    } else {
+        Write-Host ""
+        Write-Host "REA was left in place (visualmcp depends on it): pass -RemoveRea to undo it, or remove a global install with 'npm uninstall --global rea-agents'." -ForegroundColor DarkYellow
+    }
+
     Write-Host ""
     Write-Host "Done. Restart ZCode / Claude Code to apply." -ForegroundColor Green
     return
@@ -304,6 +350,11 @@ if ($wantsClaude) {
         }
     }
 }
+
+# --- Install-time dependencies ---------------------------------------------
+# The visualmcp skill routes binary and .NET decompilation to REA, so installing
+# VisualMCP installs REA too (-NoRea opts out). REA brings its own MCP server.
+Invoke-Rea
 
 # --- Routing guard: hook + AGENTS.md block ---------------------------------
 Invoke-Hooks

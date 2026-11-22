@@ -1,6 +1,6 @@
 ---
 name: visualmcp
-description: Use VisualMCP for C#/.NET repository work — semantic code search and reads (find_symbol, read_symbol, search_code), compiler diagnostics, builds, tests, git, refactoring, decompilation, Razor/XAML analysis, profiling, and the planning board. Installing this skill supplies instructions only; it does not register the VisualMCP MCP server or add its tools to a running client — when the tools are absent, connect them first. Skip it outside .NET repositories (no .sln/.slnx in the working tree).
+description: Use VisualMCP for C#/.NET repository work — semantic code search and reads (find_symbol, read_symbol, search_code), compiler diagnostics, builds, tests, git, refactoring, Razor/XAML analysis, profiling, and the planning board. It depends on REA (rea-agents) for binary and .NET decompilation, and the installer installs both together. Installing this skill supplies instructions only; it does not register either MCP server or add tools to a running client — when the tools are absent, connect them first. Skip it outside .NET repositories (no .sln/.slnx in the working tree).
 metadata:
   version: "1"
 ---
@@ -9,12 +9,57 @@ metadata:
 
 VisualMCP is a Roslyn-based MCP server. It discovers and loads the solution under the
 working directory automatically and answers code questions semantically: symbol search and
-reads, compiler diagnostics, builds and tests, git, mechanical refactoring, decompilation,
-Razor and XAML analysis, profiling, plus the planning board that holds the project's plan.
+reads, compiler diagnostics, builds and tests, git, mechanical refactoring, Razor and XAML
+analysis, profiling, plus the planning board that holds the project's plan.
 When its tools are connected, route all C# work through them instead of shell probes and
 hand-read files: C# semantics (overloads, overrides, generics, partial types, interface
 dispatch) are invisible to text search, and the tools return structured results instead of
 a log tail to read again.
+
+## Requires REA
+
+This skill does not stand alone. Binary work and .NET decompilation belong to **REA**
+(the `rea-agents` npm package, MCP server `rea`), and the script installers install it
+together with VisualMCP — `scripts/install.ps1` / `scripts/install.sh` call
+`scripts/install-rea.ps1` / `scripts/install-rea.sh`. That step uses a `rea` already on
+PATH when it runs; otherwise it prepares a **private, per-user install** under the
+VisualMCP tools directory (`%LOCALAPPDATA%\VisualMCP\tools` on Windows,
+`~/.local/share/visualmcp/tools` on Linux, `~/Library/Application Support/VisualMCP/tools`
+on macOS): Node.js at a pinned version (24.22.1, within REA's floor), downloaded from
+nodejs.org and verified against its published SHA-256, with `rea-agents` installed beside
+it by that Node's npm. Nothing global, nothing added to PATH. REA's own `rea setup --yes`
+then registers it with each detected Claude client, and `rea mcp` is registered in ZCode
+(ZCode is outside REA's own client list). `-NoRea` / `--no-rea` opts out.
+
+A plugin (marketplace) install cannot install anything: after it, run once
+`npx -y rea-agents@latest setup --yes --client claude_code` (or `--all-detected`, which
+configures every client REA detects), then restart the client — that path needs a Node.js
+within REA's floor already on PATH.
+
+When `mcp__rea__*` tools are absent while REA is installed, restart the client; when REA
+itself is missing, the exact remediation is the command above. Do not reimplement binary
+analysis with shell probes.
+
+A download that cannot happen (no network, a blocked host) is reported and does not fail
+the VisualMCP install: say what failed and stop, do not fetch a Node.js from anywhere but
+nodejs.org.
+
+REA's .NET decompilation follows REA's own policy: the engine is the operator's
+`ilspycmd` (absolute path in `REA_ILSPY_CMD_PATH`), it is never installed or upgraded by
+setup, and the C# it produces is imported as a non-canonical reconstruction
+(`import_managed_reconstruction`). Do not install a decompiler to work around a missing
+one; report the missing path instead.
+
+| Instead of | Call |
+|---|---|
+| inspecting an assembly's metadata, strings or references by hand | `inspect_managed_artifact`, `inspect_managed_members` |
+| comparing two builds of the same assembly | `compare_managed_members` |
+| recording decompiled C# as evidence | `import_managed_reconstruction` (REA verifies it against member Evidence) |
+| decompiling a native binary or scripting Ghidra read-only | `decompile_all`, `batch_decompile` |
+| capturing native UI or call behaviour | `observe_native_calls`, `observe_native_ui` |
+
+REA is stateless: it inspects binaries and returns evidence; it never writes VisualMCP's
+store.
 
 ## Connect only when needed
 
@@ -47,9 +92,11 @@ do not appear mid-session no matter how often the call is retried. Tell the user
 restart instead of repeating a call. Verify with `check_solution` in a folder that holds a
 solution — it reports the loaded solution, the project count, and the workspace root.
 
-Connecting never installs the .NET SDK, Node.js, a JDK, Ghidra or any other engine:
-VisualMCP needs a .NET 10 SDK to build and run, and everything else (Docker, the GitHub
-CLI, a JDK for native analysis) lights up only when already present. If a prerequisite is
+Connecting never installs the .NET SDK, a JDK, Ghidra or any other engine: VisualMCP needs
+a .NET 10 SDK to build and run, and everything else (Docker, the GitHub CLI, a JDK for
+native analysis) lights up only when already present. The one exception is REA, which the
+installer does install (its own section above); REA needs Node.js, and on a machine
+without it the install warns and VisualMCP still works. If any other prerequisite is
 missing, say so and stop; do not install unrelated software to repair registration.
 
 For every observed blocker — a call the hook denies, a tool that reports no solution, a
@@ -71,7 +118,7 @@ In a .NET repository, use these instead of shell probes or reading files by hand
 | reading several files whose paths you already know | `read_files{paths[]}` — one round-trip, budgeted, per-file errors |
 | `grep` for arbitrary text in any file | `search_text{pattern, path, glob}` |
 | `grep` and then reading the file to see the code | `search_code{pattern, path}` — every hit comes back as the whole declaration, one call instead of `search_text` + `read_file` |
-| several DLLs, NuGet packages or decompiled types | `inspect_assemblies`, `inspect_packages`, `decompile_types` — one call each instead of a plural loop |
+| several DLLs, NuGet packages or types to read | `inspect_assemblies`, `inspect_packages`, `decompile_types` — one call each instead of a plural loop; for evidence-grade decompilation of a third-party binary, REA's `import_managed_reconstruction` |
 | keeping a decompilation, or writing code through the pseudocode model | `metacoding{action: decompile / rewrite / insert}` (mechanical style fixes stay in `simplify_code`) |
 | `ls`, `dir`, `find` | `list_directory{path}` |
 | `ls -R`, `dir /s`, "walk down this tree to see the shape" | `read_tree{path, depth, pattern}` — one call instead of one `list_directory` per level |
@@ -131,7 +178,7 @@ genuinely required (binary files, counting, complex pipes), call the MCP tool
 
 ## What is installed on this machine
 
-The script installers (`scripts/install.ps1` / `scripts/install.sh`) manage four
+The script installers (`scripts/install.ps1` / `scripts/install.sh`) manage five
 independent pieces; any of them can be present without the others:
 
 | Piece | Where | What it does |
@@ -140,7 +187,9 @@ independent pieces; any of them can be present without the others:
 | the routing hook | the client's hooks configuration | denies the shell probes above at the moment they happen |
 | the AGENTS.md block | `~/.zcode/AGENTS.md`, managed `VisualMCP:begin/end` block | the same routing, stated up front in every ZCode session |
 | this skill | `~/.zcode/skills/visualmcp/` (and `~/.claude/skills/visualmcp/`) | this document |
+| REA | `rea-agents` on PATH, registered as the `rea` MCP server (+ its own skill) | the binary and .NET decompilation work this skill routes to it |
 
-A skill-only install (copying this folder by hand) is legitimate: it carries the routing
-and the connection instructions, and the agent connects the server itself on first use —
-exactly what the "Connect only when needed" section describes.
+A skill-only install (copying this folder by hand) is legitimate: it carries the routing,
+the REA requirement and the connection instructions, and the agent connects both servers
+itself on first use — exactly what the "Requires REA" and "Connect only when needed"
+sections describe.

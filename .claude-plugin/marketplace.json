@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "visualmcp",
-  "description": "Roslyn-based C#/.NET analysis, builds, tests, refactoring, decompilation, profiling and the planning board, as MCP tools for coding agents.",
+  "description": "Roslyn-based C#/.NET analysis, builds, tests, refactoring, profiling and the planning board, as MCP tools for coding agents. The bundled skill depends on REA (rea-agents) for binary and .NET decompilation.",
   "owner": {
     "name": "Matteo Fabbri",
     "url": "https://github.com/matteofabbri"
@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "visualmcp",
-      "description": "Roslyn-based C#/.NET analysis, builds, tests, refactoring, decompilation, profiling and the planning board, as MCP tools for coding agents.",
+      "description": "Roslyn-based C#/.NET analysis, builds, tests, refactoring, profiling and the planning board, as MCP tools for coding agents. Requires REA (rea-agents) for binary and .NET decompilation: run `npx -y rea-agents@latest setup --yes` once after installing.",
       "source": {
         "source": "github",
         "repo": "matteofabbri/VisualMCP"
