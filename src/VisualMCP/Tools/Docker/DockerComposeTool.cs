@@ -11,7 +11,7 @@ public static class DockerComposeTool
         "Manage a compose stack: up (detached), down, ps, logs, restart, stop, start, pull, build. Pass file for a " +
         "specific compose file, projectName to keep stacks apart, service to target one service. Returns the " +
         "command's output. Use this INSTEAD OF shell 'docker compose ...'.")]
-    public static Task<object> DockerCompose(
+    public static Task<DockerComposeResult> DockerCompose(
         IDockerService docker,
         [Description("up | down | ps | logs | restart | stop | start | pull | build")] string action,
         [Description("Path to the compose file (default: docker-compose.yml in the working directory).")] string? file = null,

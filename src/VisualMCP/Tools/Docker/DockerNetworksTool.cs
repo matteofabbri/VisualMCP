@@ -9,5 +9,5 @@ public static class DockerNetworksTool
 {
     [McpServerTool(Name = "docker_networks"), Description(
         "List the Docker networks (name, id, driver, scope). Read-only.")]
-    public static Task<object> DockerNetworks(IDockerService docker) => docker.NetworksAsync();
+    public static Task<DockerNetworksResult> DockerNetworks(IDockerService docker) => docker.NetworksAsync();
 }

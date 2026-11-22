@@ -212,7 +212,7 @@ public sealed class GitServiceTests
     {
         var service = new DockerService();
 
-        var status = ResultAssert.Json(await service.RunAsync(includeStopped: true));
+        var status = ResultAssert.Wire(await service.RunAsync(includeStopped: true));
         if (status.GetProperty("available").GetBoolean())
         {
             Assert.True(status.TryGetProperty("containers", out _));
@@ -222,7 +222,7 @@ public sealed class GitServiceTests
             Assert.False(string.IsNullOrWhiteSpace(status.GetProperty("reason").GetString()));
         }
 
-        var ps = ResultAssert.Json(await service.PsAsync(all: false, filter: null));
+        var ps = ResultAssert.Wire(await service.PsAsync(all: false, filter: null));
         Assert.True(ps.TryGetProperty("containers", out _) || ps.TryGetProperty("error", out _));
     }
 }

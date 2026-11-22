@@ -11,7 +11,7 @@ public static class DockerStatusTool
         "Check Docker availability and list containers: reports whether the Docker engine is reachable, " +
         "the client/server versions, and the running containers (name, image, status, ports). Use this " +
         "INSTEAD OF shell 'docker version' / 'docker ps'. Read-only.")]
-    public static Task<object> DockerStatus(
+    public static Task<DockerEngineResult> DockerStatus(
         IDockerService docker,
         [Description("Include stopped containers too (docker ps -a). Default: false.")] bool includeStopped = false)
         => docker.RunAsync(includeStopped);

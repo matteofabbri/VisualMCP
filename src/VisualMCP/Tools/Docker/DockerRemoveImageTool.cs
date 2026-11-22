@@ -10,7 +10,7 @@ public static class DockerRemoveImageTool
     [McpServerTool(Name = "docker_image_rm"), Description(
         "Delete a local image. It fails while a container (running or stopped) still uses it, unless force=true. " +
         "Use this INSTEAD OF shell 'docker rmi'.")]
-    public static Task<object> DockerRemoveImage(
+    public static Task<DockerRemoveImageResult> DockerRemoveImage(
         IDockerService docker,
         [Description("Image reference or id.")] string image,
         [Description("Remove even if containers reference it. Default: false.")] bool force = false)

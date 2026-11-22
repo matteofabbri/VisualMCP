@@ -9,5 +9,5 @@ public static class DockerVolumesTool
 {
     [McpServerTool(Name = "docker_volumes"), Description(
         "List the Docker volumes (name, driver, mountpoint). Read-only.")]
-    public static Task<object> DockerVolumes(IDockerService docker) => docker.VolumesAsync();
+    public static Task<DockerVolumesResult> DockerVolumes(IDockerService docker) => docker.VolumesAsync();
 }

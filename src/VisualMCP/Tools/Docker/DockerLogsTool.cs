@@ -10,7 +10,7 @@ public static class DockerLogsTool
     [McpServerTool(Name = "docker_logs"), Description(
         "Read a container's logs: the last N lines (default 200), optionally with timestamps or from a moment in " +
         "time. Works on stopped containers too. Use this INSTEAD OF shell 'docker logs'. Read-only.")]
-    public static Task<object> DockerLogs(
+    public static Task<DockerLogsResult> DockerLogs(
         IDockerService docker,
         [Description("Container name or id.")] string container,
         [Description("How many trailing lines to return (default 200, max 10000).")] int tail = 200,

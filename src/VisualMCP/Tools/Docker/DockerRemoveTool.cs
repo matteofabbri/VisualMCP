@@ -11,7 +11,7 @@ public static class DockerRemoveTool
         "Delete a container. A running container needs force=true; volumes=true also removes the anonymous volumes " +
         "it created (named volumes are never touched). Irreversible: the container's writable layer is lost. " +
         "Use this INSTEAD OF shell 'docker rm'.")]
-    public static Task<object> DockerRemove(
+    public static Task<DockerRemoveResult> DockerRemove(
         IDockerService docker,
         [Description("Container name or id.")] string container,
         [Description("Kill it first if it is running. Default: false.")] bool force = false,

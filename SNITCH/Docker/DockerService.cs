@@ -11,24 +11,24 @@ namespace Snitch.Docker;
 public interface IDockerService
 {
     /// <summary>Engine availability plus the running (or all) containers.</summary>
-    Task<object> RunAsync(bool includeStopped);
+    Task<DockerEngineResult> RunAsync(bool includeStopped);
 
-    Task<object> PsAsync(bool all, string? filter);
-    Task<object> InspectAsync(string container);
-    Task<object> LogsAsync(string container, int tail, bool timestamps, string? since);
-    Task<object> ControlAsync(string action, string container);
-    Task<object> RemoveAsync(string container, bool force, bool volumes);
-    Task<object> RunContainerAsync(
+    Task<DockerPsResult> PsAsync(bool all, string? filter);
+    Task<DockerInspectResult> InspectAsync(string container);
+    Task<DockerLogsResult> LogsAsync(string container, int tail, bool timestamps, string? since);
+    Task<DockerControlResult> ControlAsync(string action, string container);
+    Task<DockerRemoveResult> RemoveAsync(string container, bool force, bool volumes);
+    Task<DockerRunResult> RunContainerAsync(
         string image, string? name, string[]? ports, string[]? env, string[]? volumes,
         string? command, string? network, bool detach, bool removeWhenStopped);
-    Task<object> ImagesAsync(string? reference);
-    Task<object> PullAsync(string image);
-    Task<object> RemoveImageAsync(string image, bool force);
-    Task<object> NetworksAsync();
-    Task<object> VolumesAsync();
-    Task<object> StatsAsync();
-    Task<object> ComposeAsync(string action, string? file, string? projectName, string? service);
-    Task<object> PruneAsync(string target, bool confirm);
+    Task<DockerImagesResult> ImagesAsync(string? reference);
+    Task<DockerPullResult> PullAsync(string image);
+    Task<DockerRemoveImageResult> RemoveImageAsync(string image, bool force);
+    Task<DockerNetworksResult> NetworksAsync();
+    Task<DockerVolumesResult> VolumesAsync();
+    Task<DockerStatsResult> StatsAsync();
+    Task<DockerComposeResult> ComposeAsync(string action, string? file, string? projectName, string? service);
+    Task<DockerPruneResult> PruneAsync(string target, bool confirm);
 }
 
 public sealed class DockerService : IDockerService
@@ -36,67 +36,69 @@ public sealed class DockerService : IDockerService
     private static readonly string[] LifecycleActions = ["start", "stop", "restart", "pause", "unpause", "kill"];
     private static readonly string[] ComposeActions = ["up", "down", "ps", "logs", "restart", "stop", "start", "pull", "build"];
 
-    private sealed record ContainerInfo(
-        string? Id, string? Name, string? Image, string State, string? Status, string? Ports, string? CreatedAt, string? Labels);
-
     // ── status ───────────────────────────────────────────────────────────────
-    public async Task<object> RunAsync(bool includeStopped)
+    public async Task<DockerEngineResult> RunAsync(bool includeStopped)
     {
         var (client, server, error) = await EngineAsync();
         if (server is null)
-            return new { available = false, clientVersion = client, reason = error };
+            return new DockerEngineResult { Available = false, ClientVersion = client, Reason = error };
 
         var containers = await ContainersAsync(includeStopped, filter: null);
 
-        return new
+        return new DockerEngineResult
         {
-            available = true,
-            clientVersion = client,
-            serverVersion = server,
-            includeStopped,
-            containerCount = containers.Count,
-            containers,
+            Available = true,
+            ClientVersion = client,
+            ServerVersion = server,
+            IncludeStopped = includeStopped,
+            ContainerCount = containers.Count,
+            Containers = containers,
         };
     }
 
     // ── containers ───────────────────────────────────────────────────────────
-    public async Task<object> PsAsync(bool all, string? filter)
+    public async Task<DockerPsResult> PsAsync(bool all, string? filter)
     {
-        if (await EngineErrorAsync() is { } error) return error;
+        if (await EngineErrorAsync() is { } error) return new DockerPsResult { Available = false, Error = error };
 
         var containers = await ContainersAsync(all, filter);
-        return new
+        return new DockerPsResult
         {
-            all,
-            filter,
-            count = containers.Count,
-            running = containers.Count(container => container.State == "running"),
-            containers,
+            All = all,
+            Filter = filter,
+            Count = containers.Count,
+            Running = containers.Count(container => container.State == "running"),
+            Containers = containers,
         };
     }
 
-    public async Task<object> InspectAsync(string container)
+    public async Task<DockerInspectResult> InspectAsync(string container)
     {
-        if (string.IsNullOrWhiteSpace(container)) return new { error = "A container name or id is required." };
-        if (LooksLikeFlag(container)) return new { error = $"'{container}' is not a container name." };
-        if (await EngineErrorAsync() is { } error) return error;
+        if (string.IsNullOrWhiteSpace(container)) return new DockerInspectResult { Error = "A container name or id is required." };
+        if (LooksLikeFlag(container)) return new DockerInspectResult { Error = $"'{container}' is not a container name." };
+        if (await EngineErrorAsync() is { } error) return new DockerInspectResult { Available = false, Error = error };
 
         var (exitCode, _, stdout, stderr, _) = await RunAsync($"inspect {Quote(container)}", 30);
-        if (exitCode != 0) return new { error = $"docker inspect failed: {stderr.Trim()}", container };
+        if (exitCode != 0)
+            return new DockerInspectResult
+            {
+                Error = $"docker inspect failed: {stderr.Trim()}",
+                Container = container,
+            };
 
-        return new
+        return new DockerInspectResult
         {
-            container,
-            json = Pretty(stdout),
-            note = "Full engine configuration: env, mounts, ports, network, healthcheck, restart policy.",
+            Container = container,
+            Json = Pretty(stdout),
+            Note = "Full engine configuration: env, mounts, ports, network, healthcheck, restart policy.",
         };
     }
 
-    public async Task<object> LogsAsync(string container, int tail, bool timestamps, string? since)
+    public async Task<DockerLogsResult> LogsAsync(string container, int tail, bool timestamps, string? since)
     {
-        if (string.IsNullOrWhiteSpace(container)) return new { error = "A container name or id is required." };
-        if (LooksLikeFlag(container)) return new { error = $"'{container}' is not a container name." };
-        if (await EngineErrorAsync() is { } error) return error;
+        if (string.IsNullOrWhiteSpace(container)) return new DockerLogsResult { Error = "A container name or id is required." };
+        if (LooksLikeFlag(container)) return new DockerLogsResult { Error = $"'{container}' is not a container name." };
+        if (await EngineErrorAsync() is { } error) return new DockerLogsResult { Available = false, Error = error };
 
         if (tail < 1) tail = 200;
         if (tail > 10_000) tail = 10_000;
@@ -107,51 +109,56 @@ public sealed class DockerService : IDockerService
         args += $" {Quote(container)}";
 
         var (exitCode, timedOut, stdout, stderr, _) = await RunAsync(args, 45);
-        if (timedOut) return new { error = "docker logs timed out." };
+        if (timedOut) return new DockerLogsResult { Error = "docker logs timed out." };
 
         // docker writes container logs on stdout and its own diagnostics on stderr; a stopped
         // container still exits 0, so an error is only reported when there is no output at all.
         var text = string.Concat(stdout, stderr);
-        return new
+        return new DockerLogsResult
         {
-            container,
-            tail,
-            timestamps,
-            since,
-            empty = string.IsNullOrWhiteSpace(text),
-            logs = ProcessRunner.Truncate(text, 32_000),
-            error = exitCode != 0 && string.IsNullOrWhiteSpace(text) ? $"docker logs failed: {stderr.Trim()}" : null,
+            Container = container,
+            Tail = tail,
+            Timestamps = timestamps,
+            Since = since,
+            Empty = string.IsNullOrWhiteSpace(text),
+            Logs = ProcessRunner.Truncate(text, 32_000),
+            Error = exitCode != 0 && string.IsNullOrWhiteSpace(text) ? $"docker logs failed: {stderr.Trim()}" : null,
         };
     }
 
-    public async Task<object> ControlAsync(string action, string container)
+    public async Task<DockerControlResult> ControlAsync(string action, string container)
     {
         var verb = (action ?? string.Empty).Trim().ToLowerInvariant();
         if (!LifecycleActions.Contains(verb))
-            return new { error = $"Unknown action '{action}'. Use one of: {string.Join(", ", LifecycleActions)}." };
-        if (string.IsNullOrWhiteSpace(container)) return new { error = "A container name or id is required." };
-        if (LooksLikeFlag(container)) return new { error = $"'{container}' is not a container name." };
-        if (await EngineErrorAsync() is { } error) return error;
+            return new DockerControlResult
+            {
+                Error = $"Unknown action '{action}'. Use one of: {string.Join(", ", LifecycleActions)}.",
+            };
+        if (string.IsNullOrWhiteSpace(container)) return new DockerControlResult { Error = "A container name or id is required." };
+        if (LooksLikeFlag(container)) return new DockerControlResult { Error = $"'{container}' is not a container name." };
+        if (await EngineErrorAsync() is { } error) return new DockerControlResult { Available = false, Error = error };
 
         var (exitCode, timedOut, stdout, stderr, _) = await RunAsync($"{verb} {Quote(container)}", 60);
-        if (timedOut) return new { error = $"docker {verb} timed out (the container may not answer signals)." };
-        if (exitCode != 0) return new { error = $"docker {verb} failed: {stderr.Trim()}", container };
+        if (timedOut)
+            return new DockerControlResult { Error = $"docker {verb} timed out (the container may not answer signals)." };
+        if (exitCode != 0)
+            return new DockerControlResult { Error = $"docker {verb} failed: {stderr.Trim()}", Container = container };
 
-        return new
+        return new DockerControlResult
         {
-            container,
-            action = verb,
-            done = true,
-            state = await StateOfAsync(container),
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
+            Container = container,
+            Action = verb,
+            Done = true,
+            State = await StateOfAsync(container),
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
         };
     }
 
-    public async Task<object> RemoveAsync(string container, bool force, bool volumes)
+    public async Task<DockerRemoveResult> RemoveAsync(string container, bool force, bool volumes)
     {
-        if (string.IsNullOrWhiteSpace(container)) return new { error = "A container name or id is required." };
-        if (LooksLikeFlag(container)) return new { error = $"'{container}' is not a container name." };
-        if (await EngineErrorAsync() is { } error) return error;
+        if (string.IsNullOrWhiteSpace(container)) return new DockerRemoveResult { Error = "A container name or id is required." };
+        if (LooksLikeFlag(container)) return new DockerRemoveResult { Error = $"'{container}' is not a container name." };
+        if (await EngineErrorAsync() is { } error) return new DockerRemoveResult { Available = false, Error = error };
 
         var args = "rm";
         if (force) args += " --force";
@@ -159,27 +166,29 @@ public sealed class DockerService : IDockerService
         args += $" {Quote(container)}";
 
         var (exitCode, timedOut, stdout, stderr, _) = await RunAsync(args, 60);
-        if (timedOut) return new { error = "docker rm timed out." };
-        if (exitCode != 0) return new { error = $"docker rm failed: {stderr.Trim()}", container };
+        if (timedOut) return new DockerRemoveResult { Error = "docker rm timed out." };
+        if (exitCode != 0)
+            return new DockerRemoveResult { Error = $"docker rm failed: {stderr.Trim()}", Container = container };
 
-        return new
+        return new DockerRemoveResult
         {
-            container,
-            removed = true,
-            force,
-            anonymousVolumesRemoved = volumes,
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
+            Container = container,
+            Removed = true,
+            Force = force,
+            AnonymousVolumesRemoved = volumes,
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
         };
     }
 
-    public async Task<object> RunContainerAsync(
+    public async Task<DockerRunResult> RunContainerAsync(
         string image, string? name, string[]? ports, string[]? env, string[]? volumes,
         string? command, string? network, bool detach, bool removeWhenStopped)
     {
-        if (string.IsNullOrWhiteSpace(image)) return new { error = "An image is required, e.g. 'nginx:latest'." };
-        if (LooksLikeFlag(image)) return new { error = $"'{image}' is not an image reference." };
-        if (name is not null && LooksLikeFlag(name)) return new { error = $"'{name}' is not a container name." };
-        if (await EngineErrorAsync() is { } error) return error;
+        if (string.IsNullOrWhiteSpace(image))
+            return new DockerRunResult { Error = "An image is required, e.g. 'nginx:latest'." };
+        if (LooksLikeFlag(image)) return new DockerRunResult { Error = $"'{image}' is not an image reference." };
+        if (name is not null && LooksLikeFlag(name)) return new DockerRunResult { Error = $"'{name}' is not a container name." };
+        if (await EngineErrorAsync() is { } error) return new DockerRunResult { Available = false, Error = error };
 
         var args = "run";
         if (detach) args += " -d";
@@ -200,161 +209,177 @@ public sealed class DockerService : IDockerService
         if (!string.IsNullOrWhiteSpace(command)) args += $" {command!.Trim()}";
 
         var (exitCode, timedOut, stdout, stderr, _) = await RunAsync(args, 180);
-        if (timedOut) return new { error = "docker run timed out.", command = $"docker {args}" };
+        if (timedOut)
+            return new DockerRunResult { Error = "docker run timed out.", Command = $"docker {args}" };
         if (exitCode != 0)
-            return new { error = $"docker run failed: {stderr.Trim()}", command = $"docker {args}" };
+            return new DockerRunResult { Error = $"docker run failed: {stderr.Trim()}", Command = $"docker {args}" };
 
         var id = stdout.Trim().Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
 
-        return new
+        return new DockerRunResult
         {
-            started = true,
-            container = name ?? id,
-            containerId = detach ? id : null,
-            image,
-            detached = detach,
-            removeWhenStopped,
-            ports = ports ?? [],
-            env = env ?? [],
-            volumes = volumes ?? [],
-            state = id is null ? null : await StateOfAsync(id),
-            command = $"docker {args}",
-            note = detach ? null : "The command ran to completion (detach=false).",
+            Started = true,
+            Container = name ?? id,
+            ContainerId = detach ? id : null,
+            Image = image,
+            Detached = detach,
+            RemoveWhenStopped = removeWhenStopped,
+            Ports = ports ?? [],
+            Env = env ?? [],
+            Volumes = volumes ?? [],
+            State = id is null ? null : await StateOfAsync(id),
+            Command = $"docker {args}",
+            Note = detach ? null : "The command ran to completion (detach=false).",
         };
     }
 
     // ── images ───────────────────────────────────────────────────────────────
-    public async Task<object> ImagesAsync(string? reference)
+    public async Task<DockerImagesResult> ImagesAsync(string? reference)
     {
-        if (await EngineErrorAsync() is { } error) return error;
+        if (await EngineErrorAsync() is { } error) return new DockerImagesResult { Available = false, Error = error };
 
         // With a reference this inspects one image instead of listing them all.
         if (!string.IsNullOrWhiteSpace(reference))
         {
-            if (LooksLikeFlag(reference)) return new { error = $"'{reference}' is not an image reference." };
+            if (LooksLikeFlag(reference))
+                return new DockerImageInspectResult { Error = $"'{reference}' is not an image reference." };
             var (inspectExit, _, inspectOut, inspectErr, _) = await RunAsync($"image inspect {Quote(reference!)}", 30);
-            if (inspectExit != 0) return new { error = $"docker image inspect failed: {inspectErr.Trim()}", image = reference };
-            return new { image = reference, json = Pretty(inspectOut) };
+            if (inspectExit != 0)
+                return new DockerImageInspectResult
+                {
+                    Error = $"docker image inspect failed: {inspectErr.Trim()}",
+                    Image = reference,
+                };
+            return new DockerImageInspectResult { Image = reference, Json = Pretty(inspectOut) };
         }
 
         var (exitCode, _, stdout, stderr, _) = await RunAsync($"images --format {Quote("{{json .}}")}", 30);
-        if (exitCode != 0) return new { error = $"docker images failed: {stderr.Trim()}" };
+        if (exitCode != 0) return new DockerImageListResult { Error = $"docker images failed: {stderr.Trim()}" };
 
-        var images = ReadJsonLines(stdout, element => new
-        {
-            repository = Get(element, "Repository"),
-            tag = Get(element, "Tag"),
-            id = Get(element, "ID"),
-            size = Get(element, "Size"),
-            createdSince = Get(element, "CreatedSince"),
-        });
+        var images = ReadJsonLines(stdout, element => new DockerImageRow(
+            Get(element, "Repository"),
+            Get(element, "Tag"),
+            Get(element, "ID"),
+            Get(element, "Size"),
+            Get(element, "CreatedSince")));
 
-        return new { count = images.Count, images };
+        return new DockerImageListResult { Count = images.Count, Images = images };
     }
 
-    public async Task<object> PullAsync(string image)
+    public async Task<DockerPullResult> PullAsync(string image)
     {
-        if (string.IsNullOrWhiteSpace(image)) return new { error = "An image is required, e.g. 'postgres:16'." };
-        if (LooksLikeFlag(image)) return new { error = $"'{image}' is not an image reference." };
-        if (await EngineErrorAsync() is { } error) return error;
+        if (string.IsNullOrWhiteSpace(image)) return new DockerPullResult { Error = "An image is required, e.g. 'postgres:16'." };
+        if (LooksLikeFlag(image)) return new DockerPullResult { Error = $"'{image}' is not an image reference." };
+        if (await EngineErrorAsync() is { } error) return new DockerPullResult { Available = false, Error = error };
 
         var (exitCode, timedOut, stdout, stderr, _) = await RunAsync($"pull {Quote(image)}", 600);
-        if (timedOut) return new { error = "docker pull timed out after 600s (slow network?).", image };
-        if (exitCode != 0) return new { error = $"docker pull failed: {stderr.Trim()}", image };
+        if (timedOut)
+            return new DockerPullResult { Error = "docker pull timed out after 600s (slow network?).", Image = image };
+        if (exitCode != 0)
+            return new DockerPullResult { Error = $"docker pull failed: {stderr.Trim()}", Image = image };
 
         var lines = string.Concat(stdout, stderr)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.TrimEnd('\r'))
             .ToList();
 
-        return new
+        return new DockerPullResult
         {
-            image,
-            pulled = true,
-            steps = lines.Count,
-            output = ProcessRunner.Truncate(string.Join('\n', lines.TakeLast(12)), 4000),
+            Image = image,
+            Pulled = true,
+            Steps = lines.Count,
+            Output = ProcessRunner.Truncate(string.Join('\n', lines.TakeLast(12)), 4000),
         };
     }
 
-    public async Task<object> RemoveImageAsync(string image, bool force)
+    public async Task<DockerRemoveImageResult> RemoveImageAsync(string image, bool force)
     {
-        if (string.IsNullOrWhiteSpace(image)) return new { error = "An image is required." };
-        if (LooksLikeFlag(image)) return new { error = $"'{image}' is not an image reference." };
-        if (await EngineErrorAsync() is { } error) return error;
+        if (string.IsNullOrWhiteSpace(image)) return new DockerRemoveImageResult { Error = "An image is required." };
+        if (LooksLikeFlag(image)) return new DockerRemoveImageResult { Error = $"'{image}' is not an image reference." };
+        if (await EngineErrorAsync() is { } error) return new DockerRemoveImageResult { Available = false, Error = error };
 
         var args = force ? $"rmi --force {Quote(image)}" : $"rmi {Quote(image)}";
         var (exitCode, _, stdout, stderr, _) = await RunAsync(args, 120);
-        if (exitCode != 0) return new { error = $"docker rmi failed: {stderr.Trim()}", image };
+        if (exitCode != 0)
+            return new DockerRemoveImageResult { Error = $"docker rmi failed: {stderr.Trim()}", Image = image };
 
-        return new { image, removed = true, force, output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000) };
+        return new DockerRemoveImageResult
+        {
+            Image = image,
+            Removed = true,
+            Force = force,
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 1000),
+        };
     }
 
     // ── networks / volumes / stats ───────────────────────────────────────────
-    public async Task<object> NetworksAsync()
+    public async Task<DockerNetworksResult> NetworksAsync()
     {
-        if (await EngineErrorAsync() is { } error) return error;
+        if (await EngineErrorAsync() is { } error) return new DockerNetworksResult { Available = false, Error = error };
 
         var (exitCode, _, stdout, stderr, _) = await RunAsync($"network ls --format {Quote("{{json .}}")}", 30);
-        if (exitCode != 0) return new { error = $"docker network ls failed: {stderr.Trim()}" };
+        if (exitCode != 0) return new DockerNetworksResult { Error = $"docker network ls failed: {stderr.Trim()}" };
 
-        var networks = ReadJsonLines(stdout, element => new
-        {
-            name = Get(element, "Name"),
-            id = Get(element, "ID"),
-            driver = Get(element, "Driver"),
-            scope = Get(element, "Scope"),
-        });
+        var networks = ReadJsonLines(stdout, element => new DockerNetworkRow(
+            Get(element, "Name"),
+            Get(element, "ID"),
+            Get(element, "Driver"),
+            Get(element, "Scope")));
 
-        return new { count = networks.Count, networks };
+        return new DockerNetworksResult { Count = networks.Count, Networks = networks };
     }
 
-    public async Task<object> VolumesAsync()
+    public async Task<DockerVolumesResult> VolumesAsync()
     {
-        if (await EngineErrorAsync() is { } error) return error;
+        if (await EngineErrorAsync() is { } error) return new DockerVolumesResult { Available = false, Error = error };
 
         var (exitCode, _, stdout, stderr, _) = await RunAsync($"volume ls --format {Quote("{{json .}}")}", 30);
-        if (exitCode != 0) return new { error = $"docker volume ls failed: {stderr.Trim()}" };
+        if (exitCode != 0) return new DockerVolumesResult { Error = $"docker volume ls failed: {stderr.Trim()}" };
 
-        var volumes = ReadJsonLines(stdout, element => new
-        {
-            name = Get(element, "Name"),
-            driver = Get(element, "Driver"),
-            mountpoint = Get(element, "Mountpoint"),
-        });
+        var volumes = ReadJsonLines(stdout, element => new DockerVolumeRow(
+            Get(element, "Name"),
+            Get(element, "Driver"),
+            Get(element, "Mountpoint")));
 
-        return new { count = volumes.Count, volumes };
+        return new DockerVolumesResult { Count = volumes.Count, Volumes = volumes };
     }
 
-    public async Task<object> StatsAsync()
+    public async Task<DockerStatsResult> StatsAsync()
     {
-        if (await EngineErrorAsync() is { } error) return error;
+        if (await EngineErrorAsync() is { } error) return new DockerStatsResult { Available = false, Error = error };
 
         var (exitCode, timedOut, stdout, stderr, _) =
             await RunAsync($"stats --no-stream --format {Quote("{{json .}}")}", 45);
-        if (timedOut) return new { error = "docker stats timed out." };
-        if (exitCode != 0) return new { error = $"docker stats failed: {stderr.Trim()}" };
+        if (timedOut) return new DockerStatsResult { Error = "docker stats timed out." };
+        if (exitCode != 0) return new DockerStatsResult { Error = $"docker stats failed: {stderr.Trim()}" };
 
-        var stats = ReadJsonLines(stdout, element => new
+        var stats = ReadJsonLines(stdout, element => new DockerStatRow(
+            Get(element, "Name"),
+            Get(element, "CPUPerc"),
+            Get(element, "MemUsage"),
+            Get(element, "MemPerc"),
+            Get(element, "NetIO"),
+            Get(element, "BlockIO"),
+            Get(element, "PIDs")));
+
+        return new DockerStatsResult
         {
-            container = Get(element, "Name"),
-            cpu = Get(element, "CPUPerc"),
-            memory = Get(element, "MemUsage"),
-            memoryPercent = Get(element, "MemPerc"),
-            network = Get(element, "NetIO"),
-            blockIo = Get(element, "BlockIO"),
-            pids = Get(element, "PIDs"),
-        });
-
-        return new { count = stats.Count, note = "One-shot sample (docker stats --no-stream).", stats };
+            Count = stats.Count,
+            Note = "One-shot sample (docker stats --no-stream).",
+            Stats = stats,
+        };
     }
 
     // ── compose ──────────────────────────────────────────────────────────────
-    public async Task<object> ComposeAsync(string action, string? file, string? projectName, string? service)
+    public async Task<DockerComposeResult> ComposeAsync(string action, string? file, string? projectName, string? service)
     {
         var verb = (action ?? string.Empty).Trim().ToLowerInvariant();
         if (!ComposeActions.Contains(verb))
-            return new { error = $"Unknown compose action '{action}'. Use one of: {string.Join(", ", ComposeActions)}." };
-        if (await EngineErrorAsync() is { } error) return error;
+            return new DockerComposeResult
+            {
+                Error = $"Unknown compose action '{action}'. Use one of: {string.Join(", ", ComposeActions)}.",
+            };
+        if (await EngineErrorAsync() is { } error) return new DockerComposeResult { Available = false, Error = error };
 
         var args = "compose";
         if (!string.IsNullOrWhiteSpace(file)) args += $" -f {Quote(file!)}";
@@ -365,32 +390,40 @@ public sealed class DockerService : IDockerService
 
         var timeout = verb is "up" or "build" or "pull" ? 600 : 120;
         var (exitCode, timedOut, stdout, stderr, _) = await RunAsync(args, timeout);
-        if (timedOut) return new { error = $"docker compose {verb} timed out after {timeout}s." };
+        if (timedOut)
+            return new DockerComposeResult { Error = $"docker compose {verb} timed out after {timeout}s." };
 
         var text = string.Concat(stdout, stderr);
-        return new
+        return new DockerComposeResult
         {
-            action = verb,
-            file,
-            project = projectName,
-            service,
-            succeeded = exitCode == 0,
-            command = $"docker {args}",
-            output = ProcessRunner.Truncate(text.Trim(), 12_000),
-            error = exitCode != 0 ? $"docker compose {verb} failed (exit {exitCode})." : null,
+            Action = verb,
+            File = file,
+            Project = projectName,
+            Service = service,
+            Succeeded = exitCode == 0,
+            Command = $"docker {args}",
+            Output = ProcessRunner.Truncate(text.Trim(), 12_000),
+            Error = exitCode != 0 ? $"docker compose {verb} failed (exit {exitCode})." : null,
         };
     }
 
     // ── prune ────────────────────────────────────────────────────────────────
-    public async Task<object> PruneAsync(string target, bool confirm)
+    public async Task<DockerPruneResult> PruneAsync(string target, bool confirm)
     {
         var what = (target ?? string.Empty).Trim().ToLowerInvariant();
         if (what is not ("containers" or "images" or "volumes" or "networks" or "system" or "builder"))
-            return new { error = "target must be one of: containers, images, volumes, networks, system, builder." };
+            return new DockerPruneResult
+            {
+                Error = "target must be one of: containers, images, volumes, networks, system, builder.",
+            };
         if (!confirm)
-            return new { error = "Prune deletes data that cannot be recovered. Pass confirm=true to proceed.", target = what };
+            return new DockerPruneResult
+            {
+                Error = "Prune deletes data that cannot be recovered. Pass confirm=true to proceed.",
+                Target = what,
+            };
 
-        if (await EngineErrorAsync() is { } error) return error;
+        if (await EngineErrorAsync() is { } error) return new DockerPruneResult { Available = false, Error = error };
 
         var args = what switch
         {
@@ -403,26 +436,26 @@ public sealed class DockerService : IDockerService
         };
 
         var (exitCode, timedOut, stdout, stderr, _) = await RunAsync(args, 180);
-        if (timedOut) return new { error = "docker prune timed out." };
-        if (exitCode != 0) return new { error = $"docker {args} failed: {stderr.Trim()}" };
+        if (timedOut) return new DockerPruneResult { Error = "docker prune timed out." };
+        if (exitCode != 0) return new DockerPruneResult { Error = $"docker {args} failed: {stderr.Trim()}" };
 
-        return new
+        return new DockerPruneResult
         {
-            target = what,
-            command = $"docker {args}",
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000),
+            Target = what,
+            Command = $"docker {args}",
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000),
         };
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
-    private async Task<List<ContainerInfo>> ContainersAsync(bool all, string? filter)
+    private async Task<List<DockerContainerRow>> ContainersAsync(bool all, string? filter)
     {
         var args = all ? "ps -a" : "ps";
         args += $" --format {Quote("{{json .}}")}";
         if (!string.IsNullOrWhiteSpace(filter)) args += $" --filter {Quote(filter!)}";
 
         var (_, _, stdout, _, _) = await RunAsync(args, 30);
-        return ReadJsonLines(stdout, element => new ContainerInfo(
+        return ReadJsonLines(stdout, element => new DockerContainerRow(
             Get(element, "ID"),
             Get(element, "Names"),
             Get(element, "Image"),
@@ -468,10 +501,10 @@ public sealed class DockerService : IDockerService
         return (client, server, error);
     }
 
-    private async Task<object?> EngineErrorAsync()
+    private async Task<string?> EngineErrorAsync()
     {
         var (_, server, error) = await EngineAsync();
-        return server is null ? new { available = false, error } : null;
+        return server is null ? error : null;
     }
 
     private static Task<(int exitCode, bool timedOut, string stdout, string stderr, TimeSpan elapsed)>

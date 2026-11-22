@@ -12,7 +12,7 @@ public static class DockerRunTool
         "variables, volume mounts, network and command. Detached by default (returns the container id). " +
         "Use this INSTEAD OF shell 'docker run'. The image must already exist locally — call docker_pull first " +
         "unless you know it is there.")]
-    public static Task<object> DockerRun(
+    public static Task<DockerRunResult> DockerRun(
         IDockerService docker,
         [Description("Image reference, e.g. 'postgres:16'.")] string image,
         [Description("Container name. Omit to let Docker generate one.")] string? name = null,
