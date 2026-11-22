@@ -32,20 +32,20 @@ public sealed class DebuggerService : IDebuggerService
     public Task<DebugInstallResult> InstallAsync(bool force) => _tool.InstallAsync(force);
 
     // ── starting a session ───────────────────────────────────────────────────
-    public async Task<object> LaunchAsync(string? program, string? projectName, string[]? programArgs,
+    public async Task<DebugDescription> LaunchAsync(string? program, string? projectName, string[]? programArgs,
         string? workingDirectory, string? environmentJson, bool stopAtEntry,
         BreakpointSpec[]? breakpoints, int waitForStopSeconds)
     {
         var adapter = _tool.Locate();
         if (adapter is null)
-            return new
+            return new DebugDescription
             {
-                error = "netcoredbg is not installed.",
-                hint = "Call debug_install (a few MB from the Samsung release), or set VISUALMCP_NETCOREDBG to its path.",
+                Error = "netcoredbg is not installed.",
+                Hint = "Call debug_install (a few MB from the Samsung release), or set VISUALMCP_NETCOREDBG to its path.",
             };
 
         var (target, resolveError) = await ResolveProgramAsync(program, projectName);
-        if (target is null) return new { error = resolveError };
+        if (target is null) return new DebugDescription { Error = resolveError };
 
         Dictionary<string, string>? environment = null;
         if (!string.IsNullOrWhiteSpace(environmentJson))
@@ -56,7 +56,7 @@ public sealed class DebuggerService : IDebuggerService
             }
             catch (JsonException ex)
             {
-                return new { error = $"environmentJson must be a JSON object of strings: {ex.Message}" };
+                return new DebugDescription { Error = $"environmentJson must be a JSON object of strings: {ex.Message}" };
             }
         }
 
@@ -68,7 +68,7 @@ public sealed class DebuggerService : IDebuggerService
             Launch = new LaunchSpec(target, programArgs, workingDirectory, environmentJson, stopAtEntry),
         };
         _sessions[session.Id] = session;
-        var breakpointReports = new List<object>();
+        var breakpointReports = new List<DebugBreakpointReport>();
 
         try
         {
@@ -112,29 +112,29 @@ public sealed class DebuggerService : IDebuggerService
         {
             await session.DisposeAsync();
             _sessions.TryRemove(session.Id, out _);
-            return new
+            return new DebugDescription
             {
-                error = $"The launch failed: {ex.Message}",
-                stderr = client.ReadStderr(30),
-                hint = "The adapter needs a built assembly (program: the .dll under bin/) and its runtimeconfig.json next to it.",
+                Error = $"The launch failed: {ex.Message}",
+                Stderr = client.ReadStderr(30),
+                Hint = "The adapter needs a built assembly (program: the .dll under bin/) and its runtimeconfig.json next to it.",
             };
         }
     }
 
-    public async Task<object> AttachAsync(int processId, int waitForStopSeconds)
+    public async Task<DebugDescription> AttachAsync(int processId, int waitForStopSeconds)
     {
         var adapter = _tool.Locate();
         if (adapter is null)
-            return new { error = "netcoredbg is not installed.", hint = "Call debug_install first." };
+            return new DebugDescription { Error = "netcoredbg is not installed.", Hint = "Call debug_install first." };
 
-        if (processId <= 0) return new { error = "A positive processId is required." };
+        if (processId <= 0) return new DebugDescription { Error = "A positive processId is required." };
         try
         {
             using var probe = System.Diagnostics.Process.GetProcessById(processId);
         }
         catch (ArgumentException)
         {
-            return new { error = $"No process with id {processId} is running." };
+            return new DebugDescription { Error = $"No process with id {processId} is running." };
         }
 
         var client = DapClient.StartProcess(adapter, ["--interpreter=vscode"], null);
@@ -165,19 +165,28 @@ public sealed class DebuggerService : IDebuggerService
         {
             await session.DisposeAsync();
             _sessions.TryRemove(session.Id, out _);
-            return new { error = $"The attach failed: {ex.Message}", stderr = client.ReadStderr(30) };
+            return new DebugDescription
+            {
+                Error = $"The attach failed: {ex.Message}",
+                Stderr = client.ReadStderr(30),
+            };
         }
     }
 
     // ── breakpoints ──────────────────────────────────────────────────────────
-    public async Task<object> SetBreakpointsAsync(string sessionId, string file, BreakpointSpec[]? breakpoints, bool clear)
+    public async Task<DebugBreakpointReport> SetBreakpointsAsync(string sessionId, string file, BreakpointSpec[]? breakpoints, bool clear)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
-        if (string.IsNullOrWhiteSpace(file)) return new { error = "A source file is required." };
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugBreakpointReport>(sessionId);
+        if (string.IsNullOrWhiteSpace(file)) return new DebugBreakpointReport { Error = "A source file is required." };
 
         var full = ResolveFile(file, BaseDirectory())!;
         if (!clear && !File.Exists(full) && !session.Breakpoints.ContainsKey(full))
-            return new { error = $"File not found: {full}", hint = "Pass an absolute path, or a path relative to the solution." };
+            return new DebugBreakpointReport
+            {
+                Error = $"File not found: {full}",
+                Hint = "Pass an absolute path, or a path relative to the solution.",
+                File = full,
+            };
 
         try
         {
@@ -191,14 +200,14 @@ public sealed class DebuggerService : IDebuggerService
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId, file = full };
+            return new DebugBreakpointReport { Error = ex.Message, SessionId = sessionId, File = full };
         }
     }
 
-    public async Task<object> SetFunctionBreakpointsAsync(string sessionId, FunctionBreakpointSpec[]? breakpoints,
-        bool clear)
+    public async Task<DebugFunctionBreakpointsResult> SetFunctionBreakpointsAsync(string sessionId,
+        FunctionBreakpointSpec[]? breakpoints, bool clear)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugFunctionBreakpointsResult>(sessionId);
 
         session.FunctionBreakpoints = clear
             ? []
@@ -216,33 +225,27 @@ public sealed class DebuggerService : IDebuggerService
             var body = await session.Client.RequestAsync("setFunctionBreakpoints",
                 new Dictionary<string, object?> { ["breakpoints"] = payload }, TimeSpan.FromSeconds(15));
 
-            var verified = new List<object>();
-            var unverified = new List<object>();
+            var verified = new List<DebugBreakpointRow>();
+            var unverified = new List<DebugBreakpointRow>();
             if (body.ValueKind == JsonValueKind.Object &&
                 body.TryGetProperty("breakpoints", out var array) && array.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in array.EnumerateArray())
                 {
                     var ok = item.TryGetProperty("verified", out var value) && value.ValueKind == JsonValueKind.True;
-                    var entry = new
-                    {
-                        id = Int(item, "id"),
-                        line = Int(item, "line"),
-                        file = SourcePath(item),
-                        verified = ok,
-                        message = Str(item, "message"),
-                    };
+                    var entry = new DebugBreakpointRow(
+                        Int(item, "id"), Int(item, "line"), SourcePath(item), ok, Str(item, "message"));
                     (ok ? verified : unverified).Add(entry);
                 }
             }
 
-            return new
+            return new DebugFunctionBreakpointsResult
             {
-                sessionId,
-                requested = payload.Count,
-                verified,
-                unverified,
-                note = payload.Count == 0
+                SessionId = sessionId,
+                Requested = payload.Count,
+                Verified = verified,
+                Unverified = unverified,
+                Note = payload.Count == 0
                     ? "The function-breakpoint set is now empty."
                     : "A function breakpoint is set before the method is loaded: an unverified one names a method the " +
                       "runtime has not reached yet, and it binds when the module loads.",
@@ -250,14 +253,14 @@ public sealed class DebuggerService : IDebuggerService
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId };
+            return new DebugFunctionBreakpointsResult { Error = ex.Message, SessionId = sessionId };
         }
     }
 
-    public async Task<object> SetDataBreakpointsAsync(string sessionId, string file, int line, string member,
+    public async Task<DebugDataBreakpointsResult> SetDataBreakpointsAsync(string sessionId, string file, int line, string member,
         bool clear)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugDataBreakpointsResult>(sessionId);
 
         if (clear)
         {
@@ -265,11 +268,12 @@ public sealed class DebuggerService : IDebuggerService
                 .Where(data => string.IsNullOrWhiteSpace(member) ||
                                string.Equals(data.Member, member.Trim(), StringComparison.OrdinalIgnoreCase))
                 .ToArray();
-            if (removed.Length == 0) return new { error = $"No data breakpoint is set on '{member}'.", sessionId };
+            if (removed.Length == 0)
+                return new DebugDataBreakpointsResult { Error = $"No data breakpoint is set on '{member}'.", SessionId = sessionId };
 
             foreach (var data in removed) session.DataBreakpoints.TryRemove(data.Member, out _);
 
-            var restored = new List<object>();
+            var restored = new List<DebugBreakpointReport>();
             foreach (var affected in removed.SelectMany(data => data.Sites)
                          .Select(site => site.File)
                          .Distinct(StringComparer.OrdinalIgnoreCase))
@@ -278,54 +282,59 @@ public sealed class DebuggerService : IDebuggerService
                 restored.Add(await SendOrReportAsync(session, affected));
             }
 
-            return new { sessionId, cleared = removed.Select(data => data.Member).ToArray(), breakpoints = restored };
+            return new DebugDataBreakpointsResult
+            {
+                SessionId = sessionId,
+                Cleared = removed.Select(data => data.Member).ToArray(),
+                Breakpoints = restored,
+            };
         }
 
-        if (string.IsNullOrWhiteSpace(file)) return new { error = "A source file is required." };
+        if (string.IsNullOrWhiteSpace(file)) return new DebugDataBreakpointsResult { Error = "A source file is required." };
         if (string.IsNullOrWhiteSpace(member))
-            return new { error = "A member (field or property) name is required." };
-        if (line <= 0) return new { error = "A 1-based line where the member appears is required." };
+            return new DebugDataBreakpointsResult { Error = "A member (field or property) name is required." };
+        if (line <= 0) return new DebugDataBreakpointsResult { Error = "A 1-based line where the member appears is required." };
 
         var full = ResolveFile(file, BaseDirectory())!;
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new
+            return new DebugDataBreakpointsResult
             {
-                error = "No solution is loaded, so the member's write sites cannot be resolved: pass a file that belongs to it.",
-                sessionId,
+                Error = "No solution is loaded, so the member's write sites cannot be resolved: pass a file that belongs to it.",
+                SessionId = sessionId,
             };
 
         var (breakpoint, error) = await DataBreakpointResolver.ResolveAsync(solution, full, line, member.Trim());
-        if (breakpoint is null) return new { error, sessionId };
+        if (breakpoint is null) return new DebugDataBreakpointsResult { Error = error, SessionId = sessionId };
 
         session.DataBreakpoints[breakpoint.Member] = breakpoint;
 
-        var reports = new List<object>();
+        var reports = new List<DebugBreakpointReport>();
         foreach (var affected in breakpoint.Sites.Select(site => site.File).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             ResetHitCounts(session, affected);
             reports.Add(await SendOrReportAsync(session, affected));
         }
 
-        return new
+        return new DebugDataBreakpointsResult
         {
-            sessionId,
-            member = breakpoint.Member,
-            symbol = breakpoint.Symbol,
-            sites = breakpoint.Sites.Select(site => new { file = site.File, line = site.Line, kind = site.Kind }),
-            count = breakpoint.Sites.Length,
-            breakpoints = reports,
-            note = "The adapter has no data-breakpoint request, so these are the solution's write sites for the member, " +
+            SessionId = sessionId,
+            Member = breakpoint.Member,
+            Symbol = breakpoint.Symbol,
+            Sites = breakpoint.Sites.Select(site => new DebugDataBreakpointSite(site.File, site.Line, site.Kind)).ToList(),
+            Count = breakpoint.Sites.Length,
+            Breakpoints = reports,
+            Note = "The adapter has no data-breakpoint request, so these are the solution's write sites for the member, " +
                    "installed as line breakpoints: a write from code outside the solution's source does not stop.",
         };
     }
 
     // ── running ──────────────────────────────────────────────────────────────
-    public Task<object> ContinueAsync(string sessionId, int? threadId, int timeoutSeconds)
+    public Task<DebugDescription> ContinueAsync(string sessionId, int? threadId, int timeoutSeconds)
         => ResumeAsync(sessionId, "continue", threadId, timeoutSeconds);
 
-    public Task<object> StepAsync(string sessionId, string kind, int? threadId, int timeoutSeconds)
+    public Task<DebugDescription> StepAsync(string sessionId, string kind, int? threadId, int timeoutSeconds)
     {
         var command = (kind ?? string.Empty).Trim().ToLowerInvariant() switch
         {
@@ -336,13 +345,13 @@ public sealed class DebuggerService : IDebuggerService
         };
 
         return command is null
-            ? Task.FromResult<object>(new { error = $"Unknown step kind '{kind}'. Use over, into or out." })
+            ? Task.FromResult(new DebugDescription { Error = $"Unknown step kind '{kind}'. Use over, into or out." })
             : ResumeAsync(sessionId, command, threadId, timeoutSeconds);
     }
 
-    public async Task<object> PauseAsync(string sessionId, int? threadId)
+    public async Task<DebugDescription> PauseAsync(string sessionId, int? threadId)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugDescription>(sessionId);
 
         try
         {
@@ -355,75 +364,84 @@ public sealed class DebuggerService : IDebuggerService
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId };
+            return new DebugDescription { Error = ex.Message, SessionId = sessionId };
         }
     }
 
     // ── inspecting ───────────────────────────────────────────────────────────
-    public async Task<object> ThreadsAsync(string sessionId)
+    public async Task<DebugThreadsResult> ThreadsAsync(string sessionId)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugThreadsResult>(sessionId);
 
         try
         {
             var body = await session.Client.RequestAsync("threads", null, Short);
-            var threads = new List<object>();
+            var threads = new List<DebugThreadRow>();
             if (body.ValueKind == JsonValueKind.Object &&
                 body.TryGetProperty("threads", out var array) && array.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in array.EnumerateArray())
                 {
                     var id = Int(item, "id") ?? 0;
-                    threads.Add(new { id, name = Str(item, "name"), stopped = id == session.StoppedThreadId });
+                    threads.Add(new DebugThreadRow(id, Str(item, "name"), id == session.StoppedThreadId));
                 }
             }
 
-            return new { sessionId, state = session.State, stoppedThreadId = session.StoppedThreadId, count = threads.Count, threads };
-        }
-        catch (Exception ex)
-        {
-            return new { error = ex.Message, sessionId };
-        }
-    }
-
-    public async Task<object> StackTraceAsync(string sessionId, int? threadId, int startFrame, int levels)
-    {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
-
-        try
-        {
-            var frames = await ReadFramesAsync(session, threadId, startFrame, levels);
-            return new
+            return new DebugThreadsResult
             {
-                sessionId,
-                threadId = threadId ?? session.StoppedThreadId,
-                count = frames.Count,
-                frames = frames.Select(frame => new
-                {
-                    id = frame.Id,
-                    name = frame.Name,
-                    file = frame.File,
-                    line = frame.Line,
-                    column = frame.Column,
-                    location = frame.File is null ? null : $"{frame.File}:{frame.Line}",
-                }),
+                SessionId = sessionId,
+                State = session.State,
+                StoppedThreadId = session.StoppedThreadId,
+                Count = threads.Count,
+                Threads = threads,
             };
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId };
+            return new DebugThreadsResult { Error = ex.Message, SessionId = sessionId };
         }
     }
 
-    public async Task<object> VariablesAsync(string sessionId, int? frameId, string? scope, int maxVariables, int depth)
+    public async Task<DebugStackResult> StackTraceAsync(string sessionId, int? threadId, int startFrame, int levels)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugStackResult>(sessionId);
+
+        try
+        {
+            var frames = await ReadFramesAsync(session, threadId, startFrame, levels);
+            return new DebugStackResult
+            {
+                SessionId = sessionId,
+                ThreadId = threadId ?? session.StoppedThreadId,
+                Count = frames.Count,
+                Frames = frames.Select(frame => new DebugFrameRow(
+                    frame.Id,
+                    frame.Name,
+                    frame.File,
+                    frame.Line,
+                    frame.Column,
+                    frame.File is null ? null : $"{frame.File}:{frame.Line}")).ToList(),
+            };
+        }
+        catch (Exception ex)
+        {
+            return new DebugStackResult { Error = ex.Message, SessionId = sessionId };
+        }
+    }
+
+    public async Task<DebugVariablesResult> VariablesAsync(string sessionId, int? frameId, string? scope, int maxVariables, int depth)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugVariablesResult>(sessionId);
 
         try
         {
             var frame = frameId ?? await TopFrameIdAsync(session);
             if (frame is null)
-                return new { error = "No stopped frame: the process must be stopped to read variables.", sessionId, state = session.State };
+                return new DebugVariablesResult
+                {
+                    Error = "No stopped frame: the process must be stopped to read variables.",
+                    SessionId = sessionId,
+                };
 
             var scopesBody = await session.Client.RequestAsync("scopes",
                 new Dictionary<string, object?> { ["frameId"] = frame }, Short);
@@ -441,7 +459,11 @@ public sealed class DebuggerService : IDebuggerService
             }
 
             if (scopes.Count == 0)
-                return new { error = "The adapter reported no variable scopes for that frame.", sessionId, frameId = frame };
+                return new DebugVariablesResult
+                {
+                    Error = "The adapter reported no variable scopes for that frame.",
+                    SessionId = sessionId,
+                };
 
             var wanted = string.IsNullOrWhiteSpace(scope) ? null : scope.Trim();
             var selected = wanted is null
@@ -452,27 +474,27 @@ public sealed class DebuggerService : IDebuggerService
             var variables = await ReadVariablesAsync(session, selected.Reference,
                 Math.Clamp(maxVariables, 1, 500), Math.Clamp(depth, 1, 3));
 
-            return new
+            return new DebugVariablesResult
             {
-                sessionId,
-                frameId = frame,
-                scope = selected.Name,
-                available = scopes.Select(s => s.Name),
-                count = variables.Count,
-                variables,
+                SessionId = sessionId,
+                FrameId = frame,
+                Scope = selected.Name,
+                Available = scopes.Select(s => s.Name).ToList(),
+                Count = variables.Count,
+                Variables = variables,
             };
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId };
+            return new DebugVariablesResult { Error = ex.Message, SessionId = sessionId };
         }
     }
 
-    public async Task<object> EvaluateAsync(string sessionId, string expression, int? frameId, string? context,
+    public async Task<DebugEvaluateResult> EvaluateAsync(string sessionId, string expression, int? frameId, string? context,
         string? newValue)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
-        if (string.IsNullOrWhiteSpace(expression)) return new { error = "An expression is required." };
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugEvaluateResult>(sessionId);
+        if (string.IsNullOrWhiteSpace(expression)) return new DebugEvaluateResult { Error = "An expression is required." };
 
         try
         {
@@ -502,32 +524,32 @@ public sealed class DebuggerService : IDebuggerService
             var body = await session.Client.RequestAsync("evaluate", arguments, Short);
             var reference = Int(body, "variablesReference") ?? 0;
 
-            return new
+            return new DebugEvaluateResult
             {
-                sessionId,
-                expression,
-                assigned = assignedValue is not null,
-                newValue = assignedValue,
-                result = Str(body, "result"),
-                type = Str(body, "type"),
-                frameId = frame,
-                expandable = reference > 0,
-                variables = reference > 0 ? await ReadVariablesAsync(session, reference, 50, 1) : null,
-                note = assignedValue is null
+                SessionId = sessionId,
+                Expression = expression,
+                Assigned = assignedValue is not null,
+                NewValue = assignedValue,
+                Result = Str(body, "result"),
+                Type = Str(body, "type"),
+                FrameId = frame,
+                Expandable = reference > 0,
+                Variables = reference > 0 ? await ReadVariablesAsync(session, reference, 50, 1) : null,
+                Note = assignedValue is null
                     ? null
                     : $"'{expression}' was written into the running process: the value above is what it holds now.",
             };
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId, expression };
+            return new DebugEvaluateResult { Error = ex.Message, SessionId = sessionId };
         }
     }
 
-    public async Task<object> SetExceptionBreakpointsAsync(string sessionId, string[]? filters,
+    public async Task<DebugExceptionBreakpointsResult> SetExceptionBreakpointsAsync(string sessionId, string[]? filters,
         string[]? exceptionTypes, bool details)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugExceptionBreakpointsResult>(sessionId);
 
         var wantedFilters = (filters ?? []).Where(filter => !string.IsNullOrWhiteSpace(filter)).ToArray();
         var wantedTypes = (exceptionTypes ?? []).Where(type => !string.IsNullOrWhiteSpace(type)).ToArray();
@@ -535,17 +557,17 @@ public sealed class DebuggerService : IDebuggerService
         {
             // Nothing to configure: answer the question a caller actually asks here — what was thrown.
             var current = await ReadExceptionInfoAsync(session);
-            return new
+            return new DebugExceptionBreakpointsResult
             {
-                sessionId,
-                state = session.State,
-                exception = current ?? (object)new
+                SessionId = sessionId,
+                State = session.State,
+                Exception = current ?? new DebugExceptionPayload
                 {
-                    available = false,
-                    reason = "The process is not stopped on an exception. Pass filters (\"all\", \"user-unhandled\") " +
+                    Available = false,
+                    Reason = "The process is not stopped on an exception. Pass filters (\"all\", \"user-unhandled\") " +
                              "or exceptionTypes to change the settings instead.",
                 },
-                configured = new { filters = session.ExceptionFilters, exceptionTypes = session.ExceptionTypes },
+                Configured = new DebugExceptionSettings(session.ExceptionFilters, session.ExceptionTypes),
             };
         }
 
@@ -570,19 +592,21 @@ public sealed class DebuggerService : IDebuggerService
 
             var exception = details ? await ReadExceptionInfoAsync(session) : null;
 
-            return new
+            return new DebugExceptionBreakpointsResult
             {
-                sessionId,
-                filters = wantedFilters,
-                exceptionTypes = wantedTypes,
-                breakpoints = body.ValueKind == JsonValueKind.Object &&
+                SessionId = sessionId,
+                Filters = wantedFilters,
+                ExceptionTypes = wantedTypes,
+                Breakpoints = body.ValueKind == JsonValueKind.Object &&
                               body.TryGetProperty("breakpoints", out var array) && array.ValueKind == JsonValueKind.Array
                     ? array.EnumerateArray()
-                        .Select(item => (object)new { verified = item.TryGetProperty("verified", out var v) && v.ValueKind == JsonValueKind.True, message = Str(item, "message") })
+                        .Select(item => new DebugExceptionBreakpointRow(
+                            item.TryGetProperty("verified", out var v) && v.ValueKind == JsonValueKind.True,
+                            Str(item, "message")))
                         .ToList()
-                    : new List<object>(),
-                exception,
-                note = wantedTypes.Length > 0
+                    : [],
+                Exception = exception,
+                Note = wantedTypes.Length > 0
                     ? "Type conditions are evaluated by this server against the thrown type's hierarchy, resolved through " +
                       "the loaded solution: naming a base class matches its derived types and prefix ! excludes them. " +
                       "The adapter breaks on every throw and the stops that do not match are resumed transparently " +
@@ -592,17 +616,17 @@ public sealed class DebuggerService : IDebuggerService
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId };
+            return new DebugExceptionBreakpointsResult { Error = ex.Message, SessionId = sessionId };
         }
     }
 
-    public Task<DebugSessionResult> OutputAsync(string sessionId, int lines)
+    public Task<DebugOutputResult> OutputAsync(string sessionId, int lines)
     {
         if (!_sessions.TryGetValue(sessionId, out var session))
-            return Task.FromResult<DebugSessionResult>(NoSession(sessionId));
+            return Task.FromResult(NoSession<DebugOutputResult>(sessionId));
 
         var count = Math.Clamp(lines, 1, 500);
-        return Task.FromResult<DebugSessionResult>(new DebugOutputResult
+        return Task.FromResult(new DebugOutputResult
         {
             SessionId = sessionId,
             State = session.State,
@@ -612,9 +636,9 @@ public sealed class DebuggerService : IDebuggerService
     }
 
     // ── ending ───────────────────────────────────────────────────────────────
-    public async Task<DebugSessionResult> TerminateAsync(string sessionId)
+    public async Task<DebugTerminateResult> TerminateAsync(string sessionId)
     {
-        if (!_sessions.TryRemove(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryRemove(sessionId, out var session)) return NoSession<DebugTerminateResult>(sessionId);
 
         await session.DisposeAsync();
         return new DebugTerminateResult
@@ -632,16 +656,16 @@ public sealed class DebuggerService : IDebuggerService
     /// function breakpoints and exception settings. The restart is the edit → build → run loop in the
     /// absence of edit-and-continue, which this adapter only offers over GDB/MI.
     /// </summary>
-    public async Task<object> RestartAsync(string sessionId, bool rebuild)
+    public async Task<DebugRestartResult> RestartAsync(string sessionId, bool rebuild)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugRestartResult>(sessionId);
 
         var launch = session.Launch;
         if (launch is null)
-            return new
+            return new DebugRestartResult
             {
-                error = $"Session '{sessionId}' attached to a running process: there is no launcher to repeat.",
-                hint = "Restart the process where it was started, then debug_attach again.",
+                Error = $"Session '{sessionId}' attached to a running process: there is no launcher to repeat.",
+                Hint = "Restart the process where it was started, then debug_attach again.",
             };
 
         var breakpoints = session.Breakpoints
@@ -657,14 +681,15 @@ public sealed class DebuggerService : IDebuggerService
         var exceptionFilters = session.ExceptionFilters;
         var exceptionTypes = session.ExceptionTypes;
 
-        object? build = null;
+        DebugBuildResult? build = null;
         if (rebuild)
         {
             build = await RebuildAsync(launch.Program);
-            if (build is not null &&
-                JsonSerializer.SerializeToElement(build).TryGetProperty("rebuilt", out var rebuilt) &&
-                rebuilt.ValueKind == JsonValueKind.False)
-                return new { error = "The rebuild failed, so the session was left running.", build };
+            if (build.Rebuilt == false)
+                return new DebugRestartResult
+                {
+                    Error = "The rebuild failed, so the session was left running.",
+                };
         }
 
         await TerminateAsync(sessionId);
@@ -672,27 +697,49 @@ public sealed class DebuggerService : IDebuggerService
         var relaunched = await LaunchAsync(launch.Program, null, launch.Args, launch.WorkingDirectory,
             launch.EnvironmentJson, launch.StopAtEntry, breakpoints, waitForStopSeconds: 15);
 
-        var relaunchedJson = JsonSerializer.SerializeToElement(relaunched);
-        var newSessionId = relaunchedJson.TryGetProperty("sessionId", out var idValue) ? idValue.GetString() : null;
+        var newSessionId = relaunched.SessionId;
 
-        var reapplied = new List<object>();
+        var reapplied = new List<DebugRestartStep>();
         if (newSessionId is not null)
         {
             if (functions.Length > 0)
-                reapplied.Add(await SetFunctionBreakpointsAsync(newSessionId, functions, clear: false));
+            {
+                var functionResult = await SetFunctionBreakpointsAsync(newSessionId, functions, clear: false);
+                reapplied.Add(new DebugRestartStep
+                {
+                    Kind = "function",
+                    Requested = functionResult.Requested,
+                    Verified = functionResult.Verified?.Count,
+                    Unverified = functionResult.Unverified?.Count,
+                    Note = functionResult.Note,
+                    Error = functionResult.Error,
+                });
+            }
+
             if (exceptionFilters.Length > 0 || exceptionTypes.Length > 0)
-                reapplied.Add(await SetExceptionBreakpointsAsync(newSessionId, exceptionFilters, exceptionTypes, details: false));
+            {
+                var exceptionResult = await SetExceptionBreakpointsAsync(newSessionId, exceptionFilters, exceptionTypes,
+                    details: false);
+                reapplied.Add(new DebugRestartStep
+                {
+                    Kind = "exception",
+                    Filters = exceptionResult.Filters,
+                    ExceptionTypes = exceptionResult.ExceptionTypes,
+                    Note = exceptionResult.Note,
+                    Error = exceptionResult.Error,
+                });
+            }
         }
 
-        return new
+        return new DebugRestartResult
         {
-            restarted = true,
-            previousSessionId = sessionId,
-            sessionId = newSessionId,
-            build,
-            reapplied,
-            session = relaunched,
-            note = newSessionId is null
+            Restarted = true,
+            PreviousSessionId = sessionId,
+            SessionId = newSessionId,
+            Build = build,
+            Reapplied = reapplied,
+            Session = relaunched,
+            Note = newSessionId is null
                 ? "The relaunch failed: the error is in 'session'."
                 : "The breakpoints, function breakpoints and exception settings carried over; the previous session is gone.",
         };
@@ -741,10 +788,10 @@ public sealed class DebuggerService : IDebuggerService
         await initialized; // null on timeout: configurationDone below reports the real failure
     }
 
-    private async Task<List<object>> ApplyInitialBreakpointsAsync(DebugSession session, BreakpointSpec[]? breakpoints,
+    private async Task<List<DebugBreakpointReport>> ApplyInitialBreakpointsAsync(DebugSession session, BreakpointSpec[]? breakpoints,
         string workingDirectory)
     {
-        var reports = new List<object>();
+        var reports = new List<DebugBreakpointReport>();
         if (breakpoints is null || breakpoints.Length == 0) return reports;
 
         foreach (var group in breakpoints
@@ -759,7 +806,7 @@ public sealed class DebuggerService : IDebuggerService
     }
 
     /// <summary>A failed re-send is reported in place: the write sites stay known, the adapter did not take them.</summary>
-    private static async Task<object> SendOrReportAsync(DebugSession session, string file)
+    private static async Task<DebugBreakpointReport> SendOrReportAsync(DebugSession session, string file)
     {
         try
         {
@@ -767,11 +814,11 @@ public sealed class DebuggerService : IDebuggerService
         }
         catch (Exception ex)
         {
-            return new { file, error = ex.Message };
+            return new DebugBreakpointReport { File = file, Error = ex.Message };
         }
     }
 
-    private static async Task<object> SendBreakpointsAsync(DebugSession session, string file)
+    private static async Task<DebugBreakpointReport> SendBreakpointsAsync(DebugSession session, string file)
     {
         var specs = session.Breakpoints.TryGetValue(file, out var current) ? current : [];
 
@@ -807,33 +854,33 @@ public sealed class DebuggerService : IDebuggerService
 
         var body = await session.Client.RequestAsync("setBreakpoints", arguments, TimeSpan.FromSeconds(15));
 
-        var verified = new List<object>();
-        var unverified = new List<object>();
+        var verified = new List<DebugBreakpointRow>();
+        var unverified = new List<DebugBreakpointRow>();
         if (body.ValueKind == JsonValueKind.Object &&
             body.TryGetProperty("breakpoints", out var array) && array.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in array.EnumerateArray())
             {
                 var ok = item.TryGetProperty("verified", out var value) && value.ValueKind == JsonValueKind.True;
-                var entry = new
-                {
-                    id = Int(item, "id"),
-                    line = Int(item, "line"),
-                    verified = ok,
-                    message = Str(item, "message"),
-                };
+                var entry = new DebugBreakpointRow(Int(item, "id"), Int(item, "line"), SourcePath(item), ok, Str(item, "message"));
                 (ok ? verified : unverified).Add(entry);
             }
         }
 
-        return dataLines.Count == 0
-            ? (object)new { file, requested = payload.Count, verified, unverified }
-            : new { file, requested = payload.Count, verified, unverified, dataBreakpointLines = dataLines };
+        var report = new DebugBreakpointSetResult
+        {
+            File = file,
+            Requested = payload.Count,
+            Verified = verified,
+            Unverified = unverified,
+        };
+        if (dataLines.Count > 0) report = report with { DataBreakpointLines = dataLines };
+        return report;
     }
 
-    private async Task<object> ResumeAsync(string sessionId, string command, int? threadId, int timeoutSeconds)
+    private async Task<DebugDescription> ResumeAsync(string sessionId, string command, int? threadId, int timeoutSeconds)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession(sessionId);
+        if (!_sessions.TryGetValue(sessionId, out var session)) return NoSession<DebugDescription>(sessionId);
 
         try
         {
@@ -858,7 +905,7 @@ public sealed class DebuggerService : IDebuggerService
         }
         catch (Exception ex)
         {
-            return new { error = ex.Message, sessionId };
+            return new DebugDescription { Error = ex.Message, SessionId = sessionId };
         }
     }
 
@@ -1106,7 +1153,7 @@ public sealed class DebuggerService : IDebuggerService
         return frames;
     }
 
-    private static async Task<List<object>> ReadVariablesAsync(DebugSession session, int reference, int max, int depth)
+    private static async Task<List<DebugVariableRow>> ReadVariablesAsync(DebugSession session, int reference, int max, int depth)
     {
         var arguments = new Dictionary<string, object?>
         {
@@ -1117,7 +1164,7 @@ public sealed class DebuggerService : IDebuggerService
 
         var body = await session.Client.RequestAsync("variables", arguments, Short);
 
-        var result = new List<object>();
+        var result = new List<DebugVariableRow>();
         if (body.ValueKind != JsonValueKind.Object ||
             !body.TryGetProperty("variables", out var array) || array.ValueKind != JsonValueKind.Array)
             return result;
@@ -1125,18 +1172,12 @@ public sealed class DebuggerService : IDebuggerService
         foreach (var item in array.EnumerateArray())
         {
             var childReference = Int(item, "variablesReference") ?? 0;
-            var entry = new Dictionary<string, object?>
-            {
-                ["name"] = Str(item, "name"),
-                ["value"] = Str(item, "value"),
-                ["type"] = Str(item, "type"),
-                ["expandable"] = childReference > 0,
-            };
+            var children = depth > 1 && childReference > 0 && result.Count < max
+                ? await ReadVariablesAsync(session, childReference, max, depth - 1)
+                : null;
 
-            if (depth > 1 && childReference > 0 && result.Count < max)
-                entry["children"] = await ReadVariablesAsync(session, childReference, max, depth - 1);
-
-            result.Add(entry);
+            result.Add(new DebugVariableRow(
+                Str(item, "name"), Str(item, "value"), Str(item, "type"), childReference > 0, children));
         }
 
         return result;
@@ -1161,7 +1202,7 @@ public sealed class DebuggerService : IDebuggerService
         throw new DebugAdapterException("The adapter reported no threads.");
     }
 
-    private async Task<object> DescribeAsync(DebugSession session, List<object>? breakpointReports)
+    private async Task<DebugDescription> DescribeAsync(DebugSession session, List<DebugBreakpointReport>? breakpointReports)
     {
         var processEvent = session.Client.LatestEvent("process");
         if (processEvent is not null && processEvent.Body.ValueKind == JsonValueKind.Object &&
@@ -1172,27 +1213,27 @@ public sealed class DebuggerService : IDebuggerService
             ? await ReadExceptionInfoAsync(session)
             : null;
 
-        return new
+        return new DebugDescription
         {
-            sessionId = session.Id,
-            mode = session.Mode,
-            program = session.Program,
-            processId = session.DebuggeeProcessId,
-            state = session.State,
-            stoppedThreadId = session.StoppedThreadId,
-            stopReason = session.StopReason,
-            stopLocation = session.StopLocation,
-            breakpoints = breakpointReports,
-            functionBreakpoints = session.FunctionBreakpoints.Select(spec => spec.Name).ToList(),
-            dataBreakpoints = session.DataBreakpoints.Values
-                .Select(data => new { member = data.Member, sites = data.Sites.Length })
+            SessionId = session.Id,
+            Mode = session.Mode,
+            Program = session.Program,
+            ProcessId = session.DebuggeeProcessId,
+            State = session.State,
+            StoppedThreadId = session.StoppedThreadId,
+            StopReason = session.StopReason,
+            StopLocation = session.StopLocation,
+            Breakpoints = breakpointReports,
+            FunctionBreakpoints = session.FunctionBreakpoints.Select(spec => spec.Name).ToList(),
+            DataBreakpoints = session.DataBreakpoints.Values
+                .Select(data => new DebugDataBreakpointSummary(data.Member, data.Sites.Length))
                 .ToList(),
-            exceptionBreakpoints = new { filters = session.ExceptionFilters, exceptionTypes = session.ExceptionTypes },
-            hitConditionSkips = session.HitConditionSkips,
-            exceptionTypeSkips = session.ExceptionTypeSkips,
-            exception,
-            output = session.Client.ReadOutput(40),
-            note = session.State switch
+            ExceptionBreakpoints = new DebugExceptionSettings(session.ExceptionFilters, session.ExceptionTypes),
+            HitConditionSkips = session.HitConditionSkips,
+            ExceptionTypeSkips = session.ExceptionTypeSkips,
+            Exception = exception,
+            Output = session.Client.ReadOutput(40),
+            Note = session.State switch
             {
                 "stopped" when session.StopReason == "exception" =>
                     "Stopped on an exception: the type, the stage and the details are in 'exception'. debug_stack walks " +
@@ -1209,7 +1250,7 @@ public sealed class DebuggerService : IDebuggerService
     }
 
     /// <summary>The stopped exception, as the adapter reports it: type, stage, message and the frames it carries.</summary>
-    private static async Task<object?> ReadExceptionInfoAsync(DebugSession session)
+    private static async Task<DebugExceptionPayload?> ReadExceptionInfoAsync(DebugSession session)
     {
         if (session.StoppedThreadId is not int threadId) return null;
 
@@ -1221,15 +1262,15 @@ public sealed class DebuggerService : IDebuggerService
             var hasDetails = body.ValueKind == JsonValueKind.Object &&
                              body.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Object;
 
-            return new
+            return new DebugExceptionPayload
             {
-                id = Str(body, "exceptionId"),
-                description = Str(body, "description"),
-                breakMode = Str(body, "breakMode"),
-                type = hasDetails ? Str(body.GetProperty("details"), "typeName") : null,
-                fullTypeName = hasDetails ? Str(body.GetProperty("details"), "fullTypeName") : null,
-                message = hasDetails ? Str(body.GetProperty("details"), "message") : null,
-                details = hasDetails ? body.GetProperty("details").Clone() : (JsonElement?)null,
+                Id = Str(body, "exceptionId"),
+                Description = Str(body, "description"),
+                BreakMode = Str(body, "breakMode"),
+                Type = hasDetails ? Str(body.GetProperty("details"), "typeName") : null,
+                FullTypeName = hasDetails ? Str(body.GetProperty("details"), "fullTypeName") : null,
+                Message = hasDetails ? Str(body.GetProperty("details"), "message") : null,
+                Details = hasDetails ? body.GetProperty("details").Clone() : null,
             };
         }
         catch
@@ -1240,13 +1281,13 @@ public sealed class DebuggerService : IDebuggerService
     }
 
     // ── restart ──────────────────────────────────────────────────────────────
-    private static async Task<object> RebuildAsync(string program)
+    private static async Task<DebugBuildResult> RebuildAsync(string program)
     {
         try
         {
             var project = FindProjectFile(program);
             if (project is null)
-                return new { rebuilt = false, error = $"No .csproj was found above '{Path.GetFileName(program)}' to rebuild." };
+                return new DebugBuildResult { Rebuilt = false, Error = $"No .csproj was found above '{Path.GetFileName(program)}' to rebuild." };
 
             var configuration = program.Contains(
                 $"{Path.DirectorySeparatorChar}Release{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
@@ -1269,7 +1310,8 @@ public sealed class DebuggerService : IDebuggerService
             start.ArgumentList.Add("--nologo");
 
             using var process = Process.Start(start);
-            if (process is null) return new { rebuilt = false, project, error = "'dotnet build' could not start." };
+            if (process is null)
+                return new DebugBuildResult { Rebuilt = false, Project = project, Error = "'dotnet build' could not start." };
 
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
@@ -1278,18 +1320,18 @@ public sealed class DebuggerService : IDebuggerService
             catch (OperationCanceledException) { try { process.Kill(entireProcessTree: true); } catch { /* already gone */ } }
 
             var output = await stdout + await stderr;
-            return new
+            return new DebugBuildResult
             {
-                rebuilt = process.HasExited && process.ExitCode == 0,
-                project,
-                configuration,
-                exitCode = process.HasExited ? process.ExitCode : (int?)null,
-                output = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(40).ToList(),
+                Rebuilt = process.HasExited && process.ExitCode == 0,
+                Project = project,
+                Configuration = configuration,
+                ExitCode = process.HasExited ? process.ExitCode : null,
+                Output = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(40).ToList(),
             };
         }
         catch (Exception ex)
         {
-            return new { rebuilt = false, error = $"The rebuild failed to run: {ex.Message}" };
+            return new DebugBuildResult { Rebuilt = false, Error = $"The rebuild failed to run: {ex.Message}" };
         }
     }
 
@@ -1421,7 +1463,7 @@ public sealed class DebuggerService : IDebuggerService
 
     private string NextSessionId() => $"dbg-{Interlocked.Increment(ref _counter)}";
 
-    private static DebugSessionResult NoSession(string sessionId) => new()
+    private static T NoSession<T>(string sessionId) where T : DebugSessionResult, new() => new()
     {
         Error = $"No debug session '{sessionId}'.",
         SessionId = sessionId,

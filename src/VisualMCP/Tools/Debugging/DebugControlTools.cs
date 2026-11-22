@@ -15,7 +15,7 @@ public static class DebugControlTools
         "resumed transparently and reported as hitConditionSkips. Returns which breakpoints the runtime VERIFIED " +
         "and which it could not bind, with the adapter's message — an unverified line (a blank line, a line with " +
         "no code) never stops and is reported here. Can be called on a running process.")]
-    public static Task<object> DebugBreakpoints(
+    public static Task<DebugBreakpointReport> DebugBreakpoints(
         IDebuggerService debugger,
         [Description("Session id from debug_launch/debug_attach.")] string sessionId,
         [Description("Source file: absolute, or relative to the solution directory.")] string file,
@@ -29,7 +29,7 @@ public static class DebugControlTools
         "'Namespace.Type.Method', 'Type.Method', 'Type.Method(int)' or 'Module.dll!Type.Method'. The list REPLACES the " +
         "session's whole function-breakpoint set (clear=true empties it). A method the runtime has not loaded yet " +
         "comes back unverified and binds when its module loads. Use debug_breakpoints for source lines.")]
-    public static Task<object> DebugFunctionBreakpoints(
+    public static Task<DebugFunctionBreakpointsResult> DebugFunctionBreakpoints(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("Function breakpoints: array of {name, condition?}.")] FunctionBreakpointSpec[]? breakpoints = null,
@@ -44,7 +44,7 @@ public static class DebugControlTools
         "clear=true removes the data breakpoint by member and restores the file's ordinary breakpoints. A local " +
         "variable is refused (it lives in one frame; break on its line instead) and so is a write from code outside " +
         "the solution's source.")]
-    public static Task<object> DebugDataBreakpoints(
+    public static Task<DebugDataBreakpointsResult> DebugDataBreakpoints(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("Source file where the member is declared or used: absolute, or relative to the solution.")] string file,
@@ -58,7 +58,7 @@ public static class DebugControlTools
         "process exit. Returns the session state: state=stopped comes with stopReason (breakpoint/step/pause/" +
         "exception) and stopLocation=file:line; state=exited means the program finished (debug_output has its " +
         "console output). This is how a debugging turn advances.")]
-    public static Task<object> DebugContinue(
+    public static Task<DebugDescription> DebugContinue(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("Thread to continue (default: the stopped thread).")] int? threadId = null,
@@ -69,7 +69,7 @@ public static class DebugControlTools
         "Step the stopped thread and wait for the next stop: kind=over (next line), into (enter the call) or " +
         "out (finish the current method). Returns the same session shape as debug_continue, with the new " +
         "stopLocation.")]
-    public static Task<object> DebugStep(
+    public static Task<DebugDescription> DebugStep(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("over | into | out")] string kind,
@@ -80,7 +80,7 @@ public static class DebugControlTools
     [McpServerTool(Name = "debug_pause"), Description(
         "Break into a running session (the debugger's pause button). Returns the session with the thread that " +
         "stopped and where.")]
-    public static Task<object> DebugPause(
+    public static Task<DebugDescription> DebugPause(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("Thread to pause (default: the adapter picks one).")] int? threadId = null)
@@ -96,7 +96,7 @@ public static class DebugControlTools
         "exceptionTypes the call answers what the process is stopped on: the exception id, the stage (throw / " +
         "user-unhandled / unhandled), its type, message and details, including inner exceptions — the same block a " +
         "stop on an exception returns automatically.")]
-    public static Task<object> DebugExceptions(
+    public static Task<DebugExceptionBreakpointsResult> DebugExceptions(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("Filters: all, user-unhandled. Omit to only read the stopped exception.")] string[]? filters = null,
@@ -108,7 +108,7 @@ public static class DebugControlTools
     [McpServerTool(Name = "debug_output"), Description(
         "The console output the debuggee produced so far (stdout/stderr as the debuggee wrote them), plus the " +
         "adapter's own stderr when the session failed. Read-only.")]
-    public static Task<DebugSessionResult> DebugOutput(
+    public static Task<DebugOutputResult> DebugOutput(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("How many trailing lines (default 100, max 500).")] int lines = 100)
@@ -117,7 +117,7 @@ public static class DebugControlTools
     [McpServerTool(Name = "debug_terminate"), Description(
         "End a debug session and terminate the debuggee. Returns its last state and output. Use it when the " +
         "process is still running or has exited but the session is no longer needed.")]
-    public static Task<DebugSessionResult> DebugTerminate(
+    public static Task<DebugTerminateResult> DebugTerminate(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId)
         => debugger.TerminateAsync(sessionId);
@@ -133,7 +133,7 @@ public static class DebugControlTools
         "edit → build → run loop the adapter can offer instead of edit-and-continue: pass rebuild=true to run " +
         "'dotnet build' on the project that produced the assembly first, and a failed build leaves the session " +
         "running untouched. An attached session cannot be restarted (there is no launcher to repeat).")]
-    public static Task<object> DebugRestart(
+    public static Task<DebugRestartResult> DebugRestart(
         IDebuggerService debugger,
         [Description("Session id of a session started by debug_launch.")] string sessionId,
         [Description("Rebuild the project that produced the assembly before relaunching (default: false).")] bool rebuild = false)

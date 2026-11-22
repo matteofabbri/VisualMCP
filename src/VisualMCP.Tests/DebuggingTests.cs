@@ -133,7 +133,7 @@ public sealed class DebuggingTests
             using var _ = workspace;
             var debugger = new DebuggerService(workspace, new DebugOptions());
 
-            var launch = ResultAssert.Json(await debugger.LaunchAsync(
+            var launch = ResultAssert.Wire(await debugger.LaunchAsync(
                 assembly, null, null, directory, null, stopAtEntry: false,
                 [new BreakpointSpec { File = source, Line = 3 }], waitForStopSeconds: 60));
 
@@ -142,7 +142,7 @@ public sealed class DebuggingTests
             if (launch.TryGetProperty("state", out var state) && state.GetString() != "stopped")
             {
                 await debugger.TerminateAsync(launch.GetProperty("sessionId").GetString()!);
-                launch = ResultAssert.Json(await debugger.LaunchAsync(
+                launch = ResultAssert.Wire(await debugger.LaunchAsync(
                     assembly, null, null, directory, null, stopAtEntry: false,
                     [new BreakpointSpec { File = source, Line = 3 }], waitForStopSeconds: 60));
             }
@@ -152,21 +152,21 @@ public sealed class DebuggingTests
             var sessionId = launch.GetProperty("sessionId").GetString()!;
             Assert.EndsWith("Program.cs:3", launch.GetProperty("stopLocation").GetString());
 
-            var stack = ResultAssert.Json(await debugger.StackTraceAsync(sessionId, null, 0, 5));
+            var stack = ResultAssert.Wire(await debugger.StackTraceAsync(sessionId, null, 0, 5));
             var frames = stack.GetProperty("frames");
             Assert.True(frames.GetArrayLength() > 0);
             Assert.Equal(3, frames[0].GetProperty("line").GetInt32());
             Assert.EndsWith("Program.cs", frames[0].GetProperty("file").GetString());
 
-            var variables = ResultAssert.Json(await debugger.VariablesAsync(sessionId, null, "Locals", 20, 1));
+            var variables = ResultAssert.Wire(await debugger.VariablesAsync(sessionId, null, "Locals", 20, 1));
             var names = variables.GetProperty("variables").EnumerateArray()
                 .Select(v => v.GetProperty("name").GetString()).ToList();
             Assert.Contains("total", names);
 
-            var evaluate = ResultAssert.Json(await debugger.EvaluateAsync(sessionId, "total * 2", null, null, null));
+            var evaluate = ResultAssert.Wire(await debugger.EvaluateAsync(sessionId, "total * 2", null, null, null));
             Assert.Equal("12", evaluate.GetProperty("result").GetString());
 
-            var continued = ResultAssert.Json(await debugger.ContinueAsync(sessionId, null, 30));
+            var continued = ResultAssert.Wire(await debugger.ContinueAsync(sessionId, null, 30));
             Assert.Equal("exited", continued.GetProperty("state").GetString());
 
             var terminated = ResultAssert.Wire(await debugger.TerminateAsync(sessionId));
@@ -303,12 +303,12 @@ public sealed class DebuggingTests
         var debugger = new DebuggerService(workspace, new DebugOptions());
         var breakpoint = new BreakpointSpec { File = workspace.PathOf("Program.cs"), Line = 7, HitCondition = "%2" };
 
-        var launch = ResultAssert.Json(await debugger.LaunchAsync(
+        var launch = ResultAssert.Wire(await debugger.LaunchAsync(
             assembly, null, null, directory, null, stopAtEntry: false, [breakpoint], waitForStopSeconds: 60));
         if (launch.GetProperty("state").GetString() != "stopped")
         {
             await debugger.TerminateAsync(launch.GetProperty("sessionId").GetString()!);
-            launch = ResultAssert.Json(await debugger.LaunchAsync(
+            launch = ResultAssert.Wire(await debugger.LaunchAsync(
                 assembly, null, null, directory, null, stopAtEntry: false, [breakpoint], waitForStopSeconds: 60));
         }
 
@@ -319,30 +319,30 @@ public sealed class DebuggingTests
         Assert.Equal(1, launch.GetProperty("hitConditionSkips").GetInt32());
 
         var sessionId = launch.GetProperty("sessionId").GetString()!;
-        var iteration = ResultAssert.Json(await debugger.EvaluateAsync(sessionId, "i", null, null, null));
+        var iteration = ResultAssert.Wire(await debugger.EvaluateAsync(sessionId, "i", null, null, null));
         Assert.Equal("2", iteration.GetProperty("result").GetString());
 
-        var data = ResultAssert.Json(await debugger.SetDataBreakpointsAsync(
+        var data = ResultAssert.Wire(await debugger.SetDataBreakpointsAsync(
             sessionId, workspace.PathOf("Counter.cs"), 5, "Total", clear: false));
         ResultAssert.Succeeded(data);
         Assert.Contains(data.GetProperty("sites").EnumerateArray(), site =>
             site.GetProperty("line").GetInt32() == 7 &&
             site.GetProperty("kind").GetString()!.Contains("compound-assignment"));
 
-        var atWrite = ResultAssert.Json(await debugger.ContinueAsync(sessionId, null, 30));
+        var atWrite = ResultAssert.Wire(await debugger.ContinueAsync(sessionId, null, 30));
         Assert.Equal("stopped", atWrite.GetProperty("state").GetString());
         Assert.Equal("breakpoint", atWrite.GetProperty("stopReason").GetString());
         Assert.EndsWith("Counter.cs:7", atWrite.GetProperty("stopLocation").GetString());
 
         // The stop is inside Counter.Add, where the member is reached as this.Total.
-        var before = ResultAssert.Json(await debugger.EvaluateAsync(sessionId, "this.Total", null, null, null));
+        var before = ResultAssert.Wire(await debugger.EvaluateAsync(sessionId, "this.Total", null, null, null));
         Assert.Equal("1", before.GetProperty("result").GetString());
 
-        var assigned = ResultAssert.Json(await debugger.EvaluateAsync(sessionId, "this.Total", null, null, "41"));
+        var assigned = ResultAssert.Wire(await debugger.EvaluateAsync(sessionId, "this.Total", null, null, "41"));
         Assert.True(assigned.GetProperty("assigned").GetBoolean());
         Assert.Equal("41", assigned.GetProperty("result").GetString());
 
-        var exceptions = ResultAssert.Json(await debugger.SetExceptionBreakpointsAsync(sessionId, ["all"],
+        var exceptions = ResultAssert.Wire(await debugger.SetExceptionBreakpointsAsync(sessionId, ["all"],
             ["System.InvalidOperationException"], details: false));
         ResultAssert.Succeeded(exceptions);
         Assert.Contains("System.InvalidOperationException", exceptions.GetProperty("exceptionTypes").EnumerateArray()
@@ -351,24 +351,24 @@ public sealed class DebuggingTests
         ResultAssert.Succeeded(await debugger.SetDataBreakpointsAsync(
             sessionId, workspace.PathOf("Counter.cs"), 5, "Total", clear: true));
 
-        var onException = ResultAssert.Json(await debugger.ContinueAsync(sessionId, null, 30));
+        var onException = ResultAssert.Wire(await debugger.ContinueAsync(sessionId, null, 30));
         Assert.Equal("stopped", onException.GetProperty("state").GetString());
         Assert.Equal("exception", onException.GetProperty("stopReason").GetString());
         Assert.Contains("InvalidOperationException",
             onException.GetProperty("exception").GetProperty("type").GetString());
 
         // With no setting to change, the tool answers what is stopped.
-        var described = ResultAssert.Json(await debugger.SetExceptionBreakpointsAsync(sessionId, null, null, details: true));
+        var described = ResultAssert.Wire(await debugger.SetExceptionBreakpointsAsync(sessionId, null, null, details: true));
         Assert.Contains("InvalidOperationException",
             described.GetProperty("exception").GetProperty("id").GetString());
 
-        var exit = ResultAssert.Json(await debugger.ContinueAsync(sessionId, null, 30));
+        var exit = ResultAssert.Wire(await debugger.ContinueAsync(sessionId, null, 30));
         Assert.Equal("exited", exit.GetProperty("state").GetString());
         Assert.Contains(exit.GetProperty("output").EnumerateArray(),
             line => line.GetString()!.Contains("total=46"));
 
         // Restart rebuilds and carries the breakpoints over: a new session stops at the same line.
-        var restart = ResultAssert.Json(await debugger.RestartAsync(sessionId, rebuild: true));
+        var restart = ResultAssert.Wire(await debugger.RestartAsync(sessionId, rebuild: true));
         ResultAssert.Succeeded(restart);
         Assert.True(restart.GetProperty("build").GetProperty("rebuilt").GetBoolean(), restart.GetRawText());
 

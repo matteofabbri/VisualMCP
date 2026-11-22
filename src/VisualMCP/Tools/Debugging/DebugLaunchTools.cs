@@ -16,7 +16,7 @@ public static class DebugLaunchTools
         "waitForStopSeconds for the first stop, so a hit breakpoint comes back as state=stopped with " +
         "stopLocation=file:line. Requires debug_install once. Sessions stay alive across calls: this is a real " +
         "debugger, not a run.")]
-    public static Task<object> DebugLaunch(
+    public static Task<DebugDescription> DebugLaunch(
         IDebuggerService debugger,
         [Description("Built program: path to a .dll/.exe, or to a .csproj (the newest bin/ assembly is used). " +
                      "Omit to resolve from projectName or the single runnable project.")] string? program = null,
@@ -35,7 +35,7 @@ public static class DebugLaunchTools
         "Attach the debugger to an already-running .NET process (profile_processes lists them with their pid). " +
         "Returns the session; set breakpoints afterwards with debug_breakpoints, then debug_continue or " +
         "debug_pause. The call waits up to waitForStopSeconds for a stop.")]
-    public static Task<object> DebugAttach(
+    public static Task<DebugDescription> DebugAttach(
         IDebuggerService debugger,
         [Description("Process id to attach to.")] int processId,
         [Description("Seconds to wait for the first stop (default 5; 0 = do not wait).")] int waitForStopSeconds = 5)
