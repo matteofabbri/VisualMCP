@@ -52,13 +52,13 @@ public interface IGitService
     Task<object> PatchAsync(string action, string? name, string? target, string? path, bool reverse, bool check, bool confirm, string? directory, string? repoPath);
 
     // stash, tags, remotes
-    Task<object> StashAsync(string action, string? message, string? name, string? repoPath);
-    Task<object> TagAsync(string action, string? name, string? message, string? reference, string? repoPath);
-    Task<object> RemoteAsync(string action, string? name, string? url, string? repoPath);
-    Task<object> SyncAsync(string action, string? remote, string? branch, bool tags, bool force, bool confirm, string? repoPath);
+    Task<GitStashResult> StashAsync(string action, string? message, string? name, string? repoPath);
+    Task<GitTagResult> TagAsync(string action, string? name, string? message, string? reference, string? repoPath);
+    Task<GitResult> RemoteAsync(string action, string? name, string? url, string? repoPath);
+    Task<GitSyncResult> SyncAsync(string action, string? remote, string? branch, bool tags, bool force, bool confirm, string? repoPath);
 
     /// <summary>Escape hatch: any git command, verbatim, inside the repository.</summary>
-    Task<object> RunAsync(string args, string? repoPath, int timeoutSeconds);
+    Task<GitRunResult> RunAsync(string args, string? repoPath, int timeoutSeconds);
 
     // worktrees, bisect, submodules
     Task<object> WorktreeAsync(string action, string? path, string? branch, bool newBranch, bool force, string? repoPath);
@@ -984,10 +984,10 @@ public sealed class GitService : IGitService
     }
 
     // ── stash / tags / remotes / sync ────────────────────────────────────────
-    public async Task<object> StashAsync(string action, string? message, string? name, string? repoPath)
+    public async Task<GitStashResult> StashAsync(string action, string? message, string? name, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitStashResult.FromError(error.Message);
 
         var verb = (action ?? "push").Trim().ToLowerInvariant();
         var reference = string.IsNullOrWhiteSpace(name) ? "" : $" {Q(name!)}";
@@ -1005,25 +1005,25 @@ public sealed class GitService : IGitService
         };
 
         if (args is null)
-            return new { error = $"Unknown action '{action}'. Use push, list, pop, apply, drop, show or clear." };
+            return new GitStashResult { Error = $"Unknown action '{action}'. Use push, list, pop, apply, drop, show or clear." };
 
         var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 60);
-        if (exitCode != 0) return new { error = $"git {args} failed: {stderr.Trim()}", command = $"git {args}" };
+        if (exitCode != 0) return new GitStashResult { Error = $"git {args} failed: {stderr.Trim()}", Command = $"git {args}" };
 
         var (_, _, list, _, _) = await GitCli.RunAsync(repoDir!, "stash list", 20);
-        return new
+        return new GitStashResult
         {
-            action = verb,
-            command = $"git {args}",
-            entries = list.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r')).ToList(),
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 12_000),
+            Action = verb,
+            Command = $"git {args}",
+            Entries = list.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r')).ToList(),
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 12_000),
         };
     }
 
-    public async Task<object> TagAsync(string action, string? name, string? message, string? reference, string? repoPath)
+    public async Task<GitTagResult> TagAsync(string action, string? name, string? message, string? reference, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitTagResult.FromError(error.Message);
 
         var verb = (action ?? "list").Trim().ToLowerInvariant();
 
@@ -1031,21 +1031,21 @@ public sealed class GitService : IGitService
         {
             const string fmt = "--format=%(refname:short)%1f%(objectname:short)%1f%(creatordate:short)%1f%(subject)";
             var (listExit, _, listOut, listErr, _) = await GitCli.RunAsync(repoDir!, $"tag -l {fmt}", 20);
-            if (listExit != 0) return new { error = $"git tag failed: {listErr.Trim()}" };
+            if (listExit != 0) return new GitTagResult { Error = $"git tag failed: {listErr.Trim()}" };
 
-            var tags = new List<object>();
+            var tags = new List<GitTagEntry>();
             foreach (var raw in listOut.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 var fields = raw.TrimEnd('\r').Split(UnitSep);
                 if (fields.Length < 4) continue;
-                tags.Add(new { name = fields[0], commit = fields[1], date = fields[2], subject = fields[3] });
+                tags.Add(new GitTagEntry(fields[0], fields[1], fields[2], fields[3]));
             }
 
-            return new { repoDir, count = tags.Count, tags };
+            return new GitTagResult { RepoDir = repoDir, Count = tags.Count, Tags = tags };
         }
 
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A tag name is required." };
-        if (LooksLikeFlag(name)) return new { error = $"'{name}' is not a tag name." };
+        if (string.IsNullOrWhiteSpace(name)) return new GitTagResult { Error = "A tag name is required." };
+        if (LooksLikeFlag(name)) return new GitTagResult { Error = $"'{name}' is not a tag name." };
 
         var target = string.IsNullOrWhiteSpace(reference) ? "" : $" {Q(reference!)}";
         var args = verb switch
@@ -1057,24 +1057,28 @@ public sealed class GitService : IGitService
             _ => null,
         };
 
-        if (args is null) return new { error = $"Unknown action '{action}'. Use list, create or delete." };
+        if (args is null) return new GitTagResult { Error = $"Unknown action '{action}'. Use list, create or delete." };
 
         var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 30);
-        if (exitCode != 0) return new { error = $"git {args} failed: {stderr.Trim()}", command = $"git {args}" };
+        if (exitCode != 0) return new GitTagResult { Error = $"git {args} failed: {stderr.Trim()}", Command = $"git {args}" };
 
-        return new { repoDir, action = verb, tag = name, command = $"git {args}", output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000) };
+        return new GitTagResult
+        {
+            RepoDir = repoDir, Action = verb, Tag = name, Command = $"git {args}",
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+        };
     }
 
-    public async Task<object> RemoteAsync(string action, string? name, string? url, string? repoPath)
+    public async Task<GitResult> RemoteAsync(string action, string? name, string? url, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitRemoteWriteResult.FromError(error.Message);
 
         var verb = (action ?? "list").Trim().ToLowerInvariant();
         if (verb == "list") return await RemotesAsync(repoDir);
 
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A remote name is required (e.g. 'origin')." };
-        if (LooksLikeFlag(name)) return new { error = $"'{name}' is not a remote name." };
+        if (string.IsNullOrWhiteSpace(name)) return new GitRemoteWriteResult { Error = "A remote name is required (e.g. 'origin')." };
+        if (LooksLikeFlag(name)) return new GitRemoteWriteResult { Error = $"'{name}' is not a remote name." };
 
         var args = verb switch
         {
@@ -1085,31 +1089,35 @@ public sealed class GitService : IGitService
         };
 
         if (args is null)
-            return new
+            return new GitRemoteWriteResult
             {
-                error = verb is "add" or "set-url"
+                Error = verb is "add" or "set-url"
                     ? "A url is required for this action."
                     : $"Unknown action '{action}'. Use list, add, remove or set-url.",
             };
 
         var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 30);
-        if (exitCode != 0) return new { error = $"git {args} failed: {stderr.Trim()}" };
+        if (exitCode != 0) return new GitRemoteWriteResult { Error = $"git {args} failed: {stderr.Trim()}" };
 
-        return new { repoDir, action = verb, remote = name, command = $"git {args}", output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000) };
+        return new GitRemoteWriteResult
+        {
+            RepoDir = repoDir, Action = verb, Remote = name, Command = $"git {args}",
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+        };
     }
 
-    public async Task<object> SyncAsync(string action, string? remote, string? branch, bool tags, bool force, bool confirm, string? repoPath)
+    public async Task<GitSyncResult> SyncAsync(string action, string? remote, string? branch, bool tags, bool force, bool confirm, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitSyncResult.FromError(error.Message);
 
         var verb = (action ?? "fetch").Trim().ToLowerInvariant();
         if (verb is not ("fetch" or "pull" or "push"))
-            return new { error = "action must be fetch, pull or push." };
+            return new GitSyncResult { Error = "action must be fetch, pull or push." };
         if (force && !confirm)
-            return new { error = "A force push rewrites published history. Pass confirm=true to proceed.", action = verb };
+            return new GitSyncResult { Error = "A force push rewrites published history. Pass confirm=true to proceed.", Action = verb };
         if (force && verb != "push")
-            return new { error = "force only applies to push." };
+            return new GitSyncResult { Error = "force only applies to push." };
 
         var args = verb;
         if (!string.IsNullOrWhiteSpace(remote)) args += $" {Q(remote!)}";
@@ -1118,20 +1126,24 @@ public sealed class GitService : IGitService
         if (verb == "push" && force) args += " --force-with-lease";
 
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 180);
-        if (timedOut) return new { error = $"git {args} timed out (network?).", command = $"git {args}" };
+        if (timedOut) return new GitSyncResult { Error = $"git {args} timed out (network?).", Command = $"git {args}" };
 
         var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 8000);
         if (exitCode != 0)
-            return new
+            return new GitSyncResult
             {
-                succeeded = false,
-                action = verb,
-                command = $"git {args}",
-                error = $"git {args} failed: {stderr.Trim()}",
-                output,
+                Succeeded = false,
+                Action = verb,
+                Command = $"git {args}",
+                Error = $"git {args} failed: {stderr.Trim()}",
+                Output = output,
             };
 
-        return new { repoDir, succeeded = true, action = verb, remote, branch, forced = force, command = $"git {args}", output };
+        return new GitSyncResult
+        {
+            RepoDir = repoDir, Succeeded = true, Action = verb, Remote = remote, Branch = branch,
+            Forced = force, Command = $"git {args}", Output = output,
+        };
     }
 
     // ── worktrees ─────────────────────────────────────────────────────────────
@@ -1325,28 +1337,28 @@ public sealed class GitService : IGitService
     }
 
     // ── escape hatch ─────────────────────────────────────────────────────────
-    public async Task<object> RunAsync(string args, string? repoPath, int timeoutSeconds)
+    public async Task<GitRunResult> RunAsync(string args, string? repoPath, int timeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(args)) return new { error = "Provide git arguments, e.g. 'log --oneline' or 'reflog'." };
+        if (string.IsNullOrWhiteSpace(args)) return new GitRunResult { Error = "Provide git arguments, e.g. 'log --oneline' or 'reflog'." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitRunResult.FromError(error.Message);
 
         if (timeoutSeconds < 1) timeoutSeconds = 1;
         if (timeoutSeconds > 900) timeoutSeconds = 900;
 
         var (exitCode, timedOut, stdout, stderr, elapsed) = await GitCli.RunAsync(repoDir!, args, timeoutSeconds);
-        if (timedOut) return new { error = $"git {args} timed out after {timeoutSeconds}s.", command = $"git {args}" };
+        if (timedOut) return new GitRunResult { Error = $"git {args} timed out after {timeoutSeconds}s.", Command = $"git {args}" };
 
-        return new
+        return new GitRunResult
         {
-            repoDir,
-            command = $"git {args}",
-            exitCode,
-            succeeded = exitCode == 0,
-            elapsedMs = (int)elapsed.TotalMilliseconds,
-            stdout = ProcessRunner.Truncate(stdout, 24_000),
-            stderr = ProcessRunner.Truncate(stderr, 8000),
+            RepoDir = repoDir,
+            Command = $"git {args}",
+            ExitCode = exitCode,
+            Succeeded = exitCode == 0,
+            ElapsedMs = (int)elapsed.TotalMilliseconds,
+            Stdout = ProcessRunner.Truncate(stdout, 24_000),
+            Stderr = ProcessRunner.Truncate(stderr, 8000),
         };
     }
 

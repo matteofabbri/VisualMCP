@@ -11,7 +11,7 @@ public static class GitTagTool
         "Manage tags: list (default, with the commit each tag points at), create (annotated when message is given, " +
         "optionally at a specific revision), delete. Local only — publishing tags is git_sync(action=push, tags=true). " +
         "Use this INSTEAD OF shell 'git tag'.")]
-    public static Task<object> GitTag(
+    public static Task<GitTagResult> GitTag(
         IGitService git,
         [Description("list | create | delete")] string action = "list",
         [Description("Tag name (for create/delete).")] string? name = null,

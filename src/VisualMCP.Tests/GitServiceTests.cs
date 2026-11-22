@@ -157,7 +157,7 @@ public sealed class GitServiceTests
         var push = await repo.Service.StashAsync("push", "wip note", null, repo.Directory);
         ResultAssert.Succeeded(push);
         Assert.Equal("committed", File.ReadAllText(Path.Combine(repo.Directory, "a.txt")));
-        Assert.Single(ResultAssert.Json(push).GetProperty("entries").EnumerateArray());
+        Assert.Single(ResultAssert.Wire(push).GetProperty("entries").EnumerateArray());
 
         ResultAssert.Succeeded(await repo.Service.StashAsync("pop", null, null, repo.Directory));
         Assert.Equal("work in progress", File.ReadAllText(Path.Combine(repo.Directory, "a.txt")));
@@ -172,12 +172,12 @@ public sealed class GitServiceTests
 
         ResultAssert.Succeeded(await repo.Service.TagAsync("create", "v1.0.0", "first release", null, repo.Directory));
 
-        var tags = ResultAssert.Json(await repo.Service.TagAsync("list", null, null, null, repo.Directory));
+        var tags = ResultAssert.Wire(await repo.Service.TagAsync("list", null, null, null, repo.Directory));
         Assert.Equal(1, tags.GetProperty("count").GetInt32());
         Assert.Equal("v1.0.0", tags.GetProperty("tags")[0].GetProperty("name").GetString());
 
         ResultAssert.Succeeded(await repo.Service.TagAsync("delete", "v1.0.0", null, null, repo.Directory));
-        var after = ResultAssert.Json(await repo.Service.TagAsync("list", null, null, null, repo.Directory));
+        var after = ResultAssert.Wire(await repo.Service.TagAsync("list", null, null, null, repo.Directory));
         Assert.Equal(0, after.GetProperty("count").GetInt32());
     }
 
@@ -191,7 +191,7 @@ public sealed class GitServiceTests
         var show = ResultAssert.Wire(await repo.Service.ShowAsync("HEAD", null, repo.Directory));
         Assert.Equal("first", show.GetProperty("body").GetString()!.Split('\n')[0].Trim());
 
-        var run = ResultAssert.Json(await repo.Service.RunAsync("rev-parse --abbrev-ref HEAD", repo.Directory, 30));
+        var run = ResultAssert.Wire(await repo.Service.RunAsync("rev-parse --abbrev-ref HEAD", repo.Directory, 30));
         Assert.True(run.GetProperty("succeeded").GetBoolean());
         Assert.Equal("main", run.GetProperty("stdout").GetString()!.Trim());
     }

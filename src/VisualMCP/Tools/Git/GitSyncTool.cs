@@ -11,7 +11,7 @@ public static class GitSyncTool
         "Talk to a remote: fetch (updates remote-tracking branches only), pull (fetch + merge/rebase), or push " +
         "(optionally with tags). force=true rewrites published history and therefore REQUIRES confirm=true; it uses " +
         "--force-with-lease. Use this INSTEAD OF shell 'git fetch|pull|push'.")]
-    public static Task<object> GitSync(
+    public static Task<GitSyncResult> GitSync(
         IGitService git,
         [Description("fetch | pull | push")] string action = "fetch",
         [Description("Remote name (e.g. 'origin'). Omit to use the branch's configured remote.")] string? remote = null,

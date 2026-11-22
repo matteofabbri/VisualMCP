@@ -12,7 +12,7 @@ public static class GitRunTool
         "the structured git_* tools do not cover (reflog, filter-repo, fsck, ...). " +
         "The arguments are passed verbatim, so you spell the command out yourself. Destructive commands are not " +
         "confirmed for you here — prefer the structured tools (git_reset, git_squash, ...) when they fit.")]
-    public static Task<object> GitRun(
+    public static Task<GitRunResult> GitRun(
         IGitService git,
         [Description("Git arguments verbatim, e.g. 'reflog -n 20' or 'worktree list'.")] string args,
         [Description("Repository path. Defaults to the loaded solution's repository.")] string? repoPath = null,

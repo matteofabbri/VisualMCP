@@ -11,7 +11,7 @@ public static class GitStashTool
         "Park or restore uncommitted work: push (with an optional message), list, pop/apply a stash (optionally by " +
         "name like 'stash@{1}'), drop, show its diff, or clear them all. Returns the remaining stash entries. " +
         "Use this INSTEAD OF shell 'git stash'.")]
-    public static Task<object> GitStash(
+    public static Task<GitStashResult> GitStash(
         IGitService git,
         [Description("push | list | pop | apply | drop | show | clear")] string action = "push",
         [Description("For push: a message that labels the stash.")] string? message = null,

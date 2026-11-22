@@ -127,6 +127,70 @@ public sealed record GitResetResult : GitResult
     public static GitResetResult FromError(string message) => new() { Error = message };
 }
 
+public sealed record GitStashResult : GitResult
+{
+    public string? Action { get; init; }
+    public string? Command { get; init; }
+    public List<string>? Entries { get; init; }
+    public string? Output { get; init; }
+
+    public static GitStashResult FromError(string message) => new() { Error = message };
+}
+
+/// <summary>One tag of <see cref="GitTagResult"/>.</summary>
+public sealed record GitTagEntry(string Name, string Commit, string Date, string Subject);
+
+public sealed record GitTagResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public int? Count { get; init; }
+    public List<GitTagEntry>? Tags { get; init; }
+    public string? Action { get; init; }
+    public string? Tag { get; init; }
+    public string? Command { get; init; }
+    public string? Output { get; init; }
+
+    public static GitTagResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitRemoteWriteResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public string? Action { get; init; }
+    public string? Remote { get; init; }
+    public string? Command { get; init; }
+    public string? Output { get; init; }
+
+    public static GitRemoteWriteResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitSyncResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public bool? Succeeded { get; init; }
+    public string? Action { get; init; }
+    public string? Remote { get; init; }
+    public string? Branch { get; init; }
+    public bool? Forced { get; init; }
+    public string? Command { get; init; }
+    public string? Output { get; init; }
+
+    public static GitSyncResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitRunResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public string? Command { get; init; }
+    public int? ExitCode { get; init; }
+    public bool? Succeeded { get; init; }
+    public int? ElapsedMs { get; init; }
+    public string? Stdout { get; init; }
+    public string? Stderr { get; init; }
+
+    public static GitRunResult FromError(string message) => new() { Error = message };
+}
+
 /// <summary>Create, delete, rename and switch all answer with the branch they touched and the result.</summary>
 public sealed record GitBranchWriteResult : GitResult
 {
