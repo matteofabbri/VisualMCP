@@ -27,9 +27,9 @@ public sealed class DebuggerService : IDebuggerService
         _tool = new NetCoreDbgTool(options);
     }
 
-    public Task<object> StatusAsync() => Task.FromResult(_tool.Status());
+    public Task<DebugStatusResult> StatusAsync() => Task.FromResult(_tool.Status());
 
-    public Task<object> InstallAsync(bool force) => _tool.InstallAsync(force);
+    public Task<DebugInstallResult> InstallAsync(bool force) => _tool.InstallAsync(force);
 
     // ── starting a session ───────────────────────────────────────────────────
     public async Task<object> LaunchAsync(string? program, string? projectName, string[]? programArgs,
@@ -596,33 +596,34 @@ public sealed class DebuggerService : IDebuggerService
         }
     }
 
-    public Task<object> OutputAsync(string sessionId, int lines)
+    public Task<DebugSessionResult> OutputAsync(string sessionId, int lines)
     {
-        if (!_sessions.TryGetValue(sessionId, out var session)) return Task.FromResult<object>(NoSession(sessionId));
+        if (!_sessions.TryGetValue(sessionId, out var session))
+            return Task.FromResult<DebugSessionResult>(NoSession(sessionId));
 
         var count = Math.Clamp(lines, 1, 500);
-        return Task.FromResult<object>(new
+        return Task.FromResult<DebugSessionResult>(new DebugOutputResult
         {
-            sessionId,
-            state = session.State,
-            lines = session.Client.ReadOutput(count),
-            stderr = session.Client.ReadStderr(Math.Min(count, 100)),
+            SessionId = sessionId,
+            State = session.State,
+            Lines = session.Client.ReadOutput(count),
+            Stderr = session.Client.ReadStderr(Math.Min(count, 100)),
         });
     }
 
     // ── ending ───────────────────────────────────────────────────────────────
-    public async Task<object> TerminateAsync(string sessionId)
+    public async Task<DebugSessionResult> TerminateAsync(string sessionId)
     {
         if (!_sessions.TryRemove(sessionId, out var session)) return NoSession(sessionId);
 
         await session.DisposeAsync();
-        return new
+        return new DebugTerminateResult
         {
-            terminated = true,
-            sessionId,
-            program = session.Program,
-            lastState = session.State,
-            output = session.Client.ReadOutput(40),
+            Terminated = true,
+            SessionId = sessionId,
+            Program = session.Program,
+            LastState = session.State,
+            Output = session.Client.ReadOutput(40),
         };
     }
 
@@ -697,34 +698,32 @@ public sealed class DebuggerService : IDebuggerService
         };
     }
 
-    public Task<object> SessionsAsync()
+    public Task<DebugSessionsResult> SessionsAsync()
     {
         var sessions = _sessions.Values
             .OrderBy(session => session.StartedAt)
-            .Select(session => new
-            {
-                sessionId = session.Id,
-                mode = session.Mode,
-                program = session.Program,
-                processId = session.DebuggeeProcessId,
-                state = session.State,
-                alive = session.Client.IsAlive,
-                stoppedThreadId = session.StoppedThreadId,
-                stopReason = session.StopReason,
-                stopLocation = session.StopLocation,
-                breakpointFiles = session.Breakpoints.Keys.ToList(),
-                functionBreakpoints = session.FunctionBreakpoints.Select(spec => spec.Name).ToList(),
-                dataBreakpoints = session.DataBreakpoints.Keys.ToList(),
-                startedAt = session.StartedAt,
-            })
-            .ToList<object>();
+            .Select(session => new DebugSessionRow(
+                session.Id,
+                session.Mode,
+                session.Program,
+                session.DebuggeeProcessId,
+                session.State,
+                session.Client.IsAlive,
+                session.StoppedThreadId,
+                session.StopReason,
+                session.StopLocation,
+                session.Breakpoints.Keys.ToList(),
+                session.FunctionBreakpoints.Select(spec => spec.Name).ToList(),
+                session.DataBreakpoints.Keys.ToList(),
+                session.StartedAt))
+            .ToList();
 
-        return Task.FromResult<object>(new
+        return Task.FromResult(new DebugSessionsResult
         {
-            count = sessions.Count,
-            sessions,
-            adapter = _tool.Locate(),
-            note = sessions.Count == 0 ? "No debug session. debug_launch starts one." : "Session state is live: a stop that happened between calls is still reflected here.",
+            Count = sessions.Count,
+            Sessions = sessions,
+            Adapter = _tool.Locate(),
+            Note = sessions.Count == 0 ? "No debug session. debug_launch starts one." : "Session state is live: a stop that happened between calls is still reflected here.",
         });
     }
 
@@ -1422,11 +1421,11 @@ public sealed class DebuggerService : IDebuggerService
 
     private string NextSessionId() => $"dbg-{Interlocked.Increment(ref _counter)}";
 
-    private static object NoSession(string sessionId) => new
+    private static DebugSessionResult NoSession(string sessionId) => new()
     {
-        error = $"No debug session '{sessionId}'.",
-        sessionId,
-        hint = "Call debug_sessions to list the live sessions, or debug_launch to start one.",
+        Error = $"No debug session '{sessionId}'.",
+        SessionId = sessionId,
+        Hint = "Call debug_sessions to list the live sessions, or debug_launch to start one.",
     };
 
     private static int? Int(JsonElement element, string name) =>

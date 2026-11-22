@@ -38,16 +38,16 @@ public sealed class NetCoreDbgTool
     }
 
     /// <summary>Whether the adapter is present, where, and how to point at a different build.</summary>
-    public object Status()
+    public DebugStatusResult Status()
     {
         var path = Locate();
-        return new
+        return new DebugStatusResult
         {
-            installed = path is not null,
-            path,
-            toolsDirectory = _options.ToolsDirectory,
-            environmentVariable = $"{EnvironmentVariable} (absolute path to the netcoredbg executable)",
-            next = path is null
+            Installed = path is not null,
+            Path = path,
+            ToolsDirectory = _options.ToolsDirectory,
+            EnvironmentVariable = $"{EnvironmentVariable} (absolute path to the netcoredbg executable)",
+            Next = path is null
                 ? "Call debug_install to download netcoredbg from the Samsung release (a few MB), or set the environment variable."
                 : "Ready: debug_launch starts a program under the adapter.",
         };
@@ -57,11 +57,11 @@ public sealed class NetCoreDbgTool
     /// Downloads the matching asset of the latest release and extracts it under
     /// <c>&lt;tools&gt;/netcoredbg</c>. Idempotent: an installed adapter is reported, not replaced.
     /// </summary>
-    public async Task<object> InstallAsync(bool force = false)
+    public async Task<DebugInstallResult> InstallAsync(bool force = false)
     {
         var existing = Locate();
         if (existing is not null && !force)
-            return new { installed = true, alreadyPresent = true, path = existing };
+            return new DebugInstallResult { Installed = true, AlreadyPresent = true, Path = existing };
 
         try
         {
@@ -71,12 +71,12 @@ public sealed class NetCoreDbgTool
 
             using var response = await _http.SendAsync(request);
             if (!response.IsSuccessStatusCode)
-                return new
+                return new DebugInstallResult
                 {
-                    installed = false,
-                    statusCode = (int)response.StatusCode,
-                    error = "The GitHub release metadata could not be read.",
-                    hint = $"Set {EnvironmentVariable} to an existing netcoredbg executable to skip the download.",
+                    Installed = false,
+                    StatusCode = (int)response.StatusCode,
+                    Error = "The GitHub release metadata could not be read.",
+                    Hint = $"Set {EnvironmentVariable} to an existing netcoredbg executable to skip the download.",
                 };
 
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -85,11 +85,11 @@ public sealed class NetCoreDbgTool
 
             var asset = SelectAsset(root);
             if (asset is null)
-                return new
+                return new DebugInstallResult
                 {
-                    installed = false,
-                    tag,
-                    error = $"The release has no asset for {RuntimeInformation.OSDescription} / {RuntimeInformation.ProcessArchitecture}.",
+                    Installed = false,
+                    Version = tag,
+                    Error = $"The release has no asset for {RuntimeInformation.OSDescription} / {RuntimeInformation.ProcessArchitecture}.",
                 };
 
             var work = Path.Combine(Path.GetTempPath(), "visualmcp-netcoredbg-" + Guid.NewGuid().ToString("N"));
@@ -100,7 +100,11 @@ public sealed class NetCoreDbgTool
                 using (var download = await _http.GetAsync(asset.Value.Url))
                 {
                     if (!download.IsSuccessStatusCode)
-                        return new { installed = false, error = $"The download failed with HTTP {(int)download.StatusCode}." };
+                        return new DebugInstallResult
+                        {
+                            Installed = false,
+                            Error = $"The download failed with HTTP {(int)download.StatusCode}.",
+                        };
 
                     await using var file = File.Create(archive);
                     await download.Content.CopyToAsync(file);
@@ -117,7 +121,7 @@ public sealed class NetCoreDbgTool
                 var found = Directory.EnumerateFiles(extracted, executableName, SearchOption.AllDirectories)
                     .FirstOrDefault();
                 if (found is null)
-                    return new { installed = false, error = $"The archive did not contain {executableName}." };
+                    return new DebugInstallResult { Installed = false, Error = $"The archive did not contain {executableName}." };
 
                 var sourceDirectory = Path.GetDirectoryName(found)!;
                 var target = Path.Combine(_options.ToolsDirectory, "netcoredbg");
@@ -134,14 +138,14 @@ public sealed class NetCoreDbgTool
                     File.SetUnixFileMode(installed, mode);
                 }
 
-                return new
+                return new DebugInstallResult
                 {
-                    installed = true,
-                    alreadyPresent = false,
-                    version = tag,
-                    path = installed,
-                    asset = asset.Value.Name,
-                    note = "netcoredbg is ready. debug_launch starts a built .dll under it.",
+                    Installed = true,
+                    AlreadyPresent = false,
+                    Version = tag,
+                    Path = installed,
+                    Asset = asset.Value.Name,
+                    Note = "netcoredbg is ready. debug_launch starts a built .dll under it.",
                 };
             }
             finally
@@ -151,11 +155,11 @@ public sealed class NetCoreDbgTool
         }
         catch (Exception ex)
         {
-            return new
+            return new DebugInstallResult
             {
-                installed = false,
-                error = $"The netcoredbg install failed: {ex.Message}",
-                hint = $"Download the release by hand and set {EnvironmentVariable}, or pass its path in DebugOptions.ExecutablePath.",
+                Installed = false,
+                Error = $"The netcoredbg install failed: {ex.Message}",
+                Hint = $"Download the release by hand and set {EnvironmentVariable}, or pass its path in DebugOptions.ExecutablePath.",
             };
         }
     }

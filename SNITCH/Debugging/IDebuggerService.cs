@@ -8,10 +8,10 @@ namespace Snitch.Debugging;
 public interface IDebuggerService
 {
     /// <summary>Whether the adapter is installed, where it is, and how to point at another build.</summary>
-    Task<object> StatusAsync();
+    Task<DebugStatusResult> StatusAsync();
 
     /// <summary>Download and extract netcoredbg from the Samsung release into the tools directory.</summary>
-    Task<object> InstallAsync(bool force);
+    Task<DebugInstallResult> InstallAsync(bool force);
 
     /// <summary>
     /// Start a program under the debugger. <paramref name="program"/> is a built .dll/.exe or a
@@ -74,10 +74,10 @@ public interface IDebuggerService
         bool details);
 
     /// <summary>The console output the debuggee produced so far.</summary>
-    Task<object> OutputAsync(string sessionId, int lines);
+    Task<DebugSessionResult> OutputAsync(string sessionId, int lines);
 
     /// <summary>End a session, terminating the debuggee.</summary>
-    Task<object> TerminateAsync(string sessionId);
+    Task<DebugSessionResult> TerminateAsync(string sessionId);
 
     /// <summary>
     /// Relaunch a launched session with the same program, arguments, environment and breakpoints —
@@ -86,5 +86,5 @@ public interface IDebuggerService
     Task<object> RestartAsync(string sessionId, bool rebuild);
 
     /// <summary>Every live session with its state.</summary>
-    Task<object> SessionsAsync();
+    Task<DebugSessionsResult> SessionsAsync();
 }

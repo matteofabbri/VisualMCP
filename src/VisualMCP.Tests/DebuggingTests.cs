@@ -169,7 +169,7 @@ public sealed class DebuggingTests
             var continued = ResultAssert.Json(await debugger.ContinueAsync(sessionId, null, 30));
             Assert.Equal("exited", continued.GetProperty("state").GetString());
 
-            var terminated = ResultAssert.Json(await debugger.TerminateAsync(sessionId));
+            var terminated = ResultAssert.Wire(await debugger.TerminateAsync(sessionId));
             Assert.True(terminated.GetProperty("terminated").GetBoolean());
         }
         finally

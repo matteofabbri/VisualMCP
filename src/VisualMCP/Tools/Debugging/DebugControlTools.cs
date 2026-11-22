@@ -108,7 +108,7 @@ public static class DebugControlTools
     [McpServerTool(Name = "debug_output"), Description(
         "The console output the debuggee produced so far (stdout/stderr as the debuggee wrote them), plus the " +
         "adapter's own stderr when the session failed. Read-only.")]
-    public static Task<object> DebugOutput(
+    public static Task<DebugSessionResult> DebugOutput(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId,
         [Description("How many trailing lines (default 100, max 500).")] int lines = 100)
@@ -117,7 +117,7 @@ public static class DebugControlTools
     [McpServerTool(Name = "debug_terminate"), Description(
         "End a debug session and terminate the debuggee. Returns its last state and output. Use it when the " +
         "process is still running or has exited but the session is no longer needed.")]
-    public static Task<object> DebugTerminate(
+    public static Task<DebugSessionResult> DebugTerminate(
         IDebuggerService debugger,
         [Description("Session id.")] string sessionId)
         => debugger.TerminateAsync(sessionId);
@@ -125,7 +125,7 @@ public static class DebugControlTools
     [McpServerTool(Name = "debug_sessions"), Description(
         "Every live debug session: id, program, process id, state (running/stopped/exited), the stop location " +
         "and the files with breakpoints. Start here when a session id was lost. Read-only.")]
-    public static Task<object> DebugSessions(IDebuggerService debugger) => debugger.SessionsAsync();
+    public static Task<DebugSessionsResult> DebugSessions(IDebuggerService debugger) => debugger.SessionsAsync();
 
     [McpServerTool(Name = "debug_restart"), Description(
         "Relaunch a LAUNCHED session: the same program, arguments and environment, the same line breakpoints, " +
