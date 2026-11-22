@@ -14,12 +14,12 @@ namespace Snitch.Execution;
 /// </summary>
 public interface ILaunchSettingsService
 {
-    Task<object> ListAsync(string? projectName, string? projectPath, string? profileName);
-    Task<object> SetAsync(
+    Task<LaunchSettingsListResult> ListAsync(string? projectName, string? projectPath, string? profileName);
+    Task<LaunchSettingsSetResult> SetAsync(
         string? projectName, string? projectPath, string profileName, string? commandName,
         string? applicationUrl, string? commandLineArgs, Dictionary<string, string>? environmentVariables,
         bool replaceEnvironmentVariables, bool dryRun);
-    Task<object> RemoveAsync(string? projectName, string? projectPath, string profileName, bool confirm, bool dryRun);
+    Task<LaunchSettingsRemoveResult> RemoveAsync(string? projectName, string? projectPath, string profileName, bool confirm, bool dryRun);
 }
 
 public sealed class LaunchSettingsService : ILaunchSettingsService
@@ -42,62 +42,69 @@ public sealed class LaunchSettingsService : ILaunchSettingsService
     }
 
     // ── read ──────────────────────────────────────────────────────────────────
-    public async Task<object> ListAsync(string? projectName, string? projectPath, string? profileName)
+    public async Task<LaunchSettingsListResult> ListAsync(string? projectName, string? projectPath, string? profileName)
     {
         var (directory, error) = await ProjectLocation.ResolveDirectoryAsync(_workspace, projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new LaunchSettingsListResult { Error = error.Error, KnownProfiles = error.KnownProjects };
 
         var path = Path.Combine(directory!, "Properties", "launchSettings.json");
         if (!File.Exists(path))
-            return new
+            return new LaunchSettingsListResult
             {
-                path,
-                exists = false,
-                profiles = Array.Empty<object>(),
-                note = "This project has no Properties/launchSettings.json yet. action=set creates it.",
+                Path = path,
+                Exists = false,
+                Profiles = [],
+                Note = "This project has no Properties/launchSettings.json yet. action=set creates it.",
             };
 
         var root = await ReadAsync(path);
         if (root is null)
-            return new { error = $"'{path}' is not valid JSON.", path };
+            return new LaunchSettingsListResult { Error = $"'{path}' is not valid JSON.", Path = path };
 
         var profiles = Profiles(root);
         if (!string.IsNullOrWhiteSpace(profileName))
         {
             if (!profiles.TryGetValue(profileName, out var profile))
-                return new
+                return new LaunchSettingsListResult
                 {
-                    path,
-                    error = $"Profile '{profileName}' not found.",
-                    knownProfiles = profiles.Keys.ToList(),
+                    Path = path,
+                    Error = $"Profile '{profileName}' not found.",
+                    KnownProfiles = profiles.Keys.ToList(),
                 };
 
-            return new { path, exists = true, profile = Describe(profileName, profile) };
+            return new LaunchSettingsListResult
+            {
+                Path = path,
+                Exists = true,
+                Profile = Describe(profileName, profile),
+            };
         }
 
-        return new
+        return new LaunchSettingsListResult
         {
-            path,
-            exists = true,
-            profiles = profiles
+            Path = path,
+            Exists = true,
+            Profiles = profiles
                 .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
                 .Select(pair => Describe(pair.Key, pair.Value))
                 .ToList(),
-            note = "These are the profiles 'dotnet run --launch-profile <name>' and the IDE launch with.",
+            Note = "These are the profiles 'dotnet run --launch-profile <name>' and the IDE launch with.",
         };
     }
 
     // ── set (create or update) ────────────────────────────────────────────────
-    public async Task<object> SetAsync(
+    public async Task<LaunchSettingsSetResult> SetAsync(
         string? projectName, string? projectPath, string profileName, string? commandName,
         string? applicationUrl, string? commandLineArgs, Dictionary<string, string>? environmentVariables,
         bool replaceEnvironmentVariables, bool dryRun)
     {
         if (string.IsNullOrWhiteSpace(profileName))
-            return new { error = "A profile name is required." };
+            return new LaunchSettingsSetResult { Error = "A profile name is required." };
 
         var (directory, error) = await ProjectLocation.ResolveDirectoryAsync(_workspace, projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new LaunchSettingsSetResult { Error = error.Error, KnownProfiles = error.KnownProjects };
 
         var path = Path.Combine(directory!, "Properties", "launchSettings.json");
         var existed = File.Exists(path);
@@ -110,7 +117,11 @@ public sealed class LaunchSettingsService : ILaunchSettingsService
         };
 
         if (root is null)
-            return new { error = $"'{path}' is not valid JSON; fix it before adding a profile.", path };
+            return new LaunchSettingsSetResult
+            {
+                Error = $"'{path}' is not valid JSON; fix it before adding a profile.",
+                Path = path,
+            };
 
         if (root["profiles"] is not JsonObject profiles)
         {
@@ -136,7 +147,7 @@ public sealed class LaunchSettingsService : ILaunchSettingsService
             foreach (var (name, value) in variables)
             {
                 if (string.IsNullOrWhiteSpace(name))
-                    return new { error = "An environment variable name cannot be empty." };
+                    return new LaunchSettingsSetResult { Error = "An environment variable name cannot be empty." };
 
                 environment[name] = value;
             }
@@ -146,15 +157,15 @@ public sealed class LaunchSettingsService : ILaunchSettingsService
 
         var updated = root.ToJsonString(WriteOptions) + Environment.NewLine;
         if (dryRun)
-            return new
+            return new LaunchSettingsSetResult
             {
-                path,
-                profile = Describe(profileName, profile),
-                created,
-                fileCreated = !existed,
-                dryRun = true,
-                preview = updated,
-                note = "Nothing was written. Call again with dryRun=false to apply.",
+                Path = path,
+                Profile = Describe(profileName, profile),
+                Created = created,
+                FileCreated = !existed,
+                DryRun = true,
+                Preview = updated,
+                Note = "Nothing was written. Call again with dryRun=false to apply.",
             };
 
         var parent = Path.GetDirectoryName(path);
@@ -162,46 +173,64 @@ public sealed class LaunchSettingsService : ILaunchSettingsService
         await FileText.WriteAsync(path, updated);
         Record(path, profileName, original, updated);
 
-        return new
+        return new LaunchSettingsSetResult
         {
-            path,
-            profile = Describe(profileName, profile),
-            created,
-            fileCreated = !existed,
-            succeeded = true,
+            Path = path,
+            Profile = Describe(profileName, profile),
+            Created = created,
+            FileCreated = !existed,
+            Succeeded = true,
         };
     }
 
     // ── remove ────────────────────────────────────────────────────────────────
-    public async Task<object> RemoveAsync(
+    public async Task<LaunchSettingsRemoveResult> RemoveAsync(
         string? projectName, string? projectPath, string profileName, bool confirm, bool dryRun)
     {
         var (directory, error) = await ProjectLocation.ResolveDirectoryAsync(_workspace, projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new LaunchSettingsRemoveResult { Error = error.Error, KnownProfiles = error.KnownProjects };
 
         var path = Path.Combine(directory!, "Properties", "launchSettings.json");
         if (!File.Exists(path))
-            return new { error = "This project has no Properties/launchSettings.json.", path };
+            return new LaunchSettingsRemoveResult
+            {
+                Error = "This project has no Properties/launchSettings.json.",
+                Path = path,
+            };
 
         var root = await ReadAsync(path);
-        if (root is null) return new { error = $"'{path}' is not valid JSON.", path };
+        if (root is null)
+            return new LaunchSettingsRemoveResult { Error = $"'{path}' is not valid JSON.", Path = path };
 
         var profiles = Profiles(root);
         if (!profiles.TryGetValue(profileName, out var profile))
-            return new { error = $"Profile '{profileName}' not found.", path, knownProfiles = profiles.Keys.ToList() };
+            return new LaunchSettingsRemoveResult
+            {
+                Error = $"Profile '{profileName}' not found.",
+                Path = path,
+                KnownProfiles = profiles.Keys.ToList(),
+            };
 
         if (!confirm)
-            return new
+            return new LaunchSettingsRemoveResult
             {
-                path,
-                profile = Describe(profileName, profile),
-                dryRun = true,
-                confirmRequired = true,
-                note = "Nothing was removed. Call again with confirm=true to delete the profile.",
+                Path = path,
+                ProfileName = profileName,
+                DryRun = true,
+                ConfirmRequired = true,
+                Note = "Nothing was removed. Call again with confirm=true to delete the profile.",
             };
 
         if (dryRun)
-            return new { path, profile = profileName, removed = false, dryRun = true, note = "Nothing was removed: dryRun is on." };
+            return new LaunchSettingsRemoveResult
+            {
+                Path = path,
+                ProfileName = profileName,
+                Removed = false,
+                DryRun = true,
+                Note = "Nothing was removed: dryRun is on.",
+            };
 
         var original = await File.ReadAllTextAsync(path);
         (root["profiles"] as JsonObject)?.Remove(profileName);
@@ -210,7 +239,13 @@ public sealed class LaunchSettingsService : ILaunchSettingsService
         await FileText.WriteAsync(path, updated);
         Record(path, profileName, original, updated);
 
-        return new { path, profile = profileName, removed = true, remaining = (root["profiles"] as JsonObject)?.Select(pair => pair.Key).ToList() };
+        return new LaunchSettingsRemoveResult
+        {
+            Path = path,
+            ProfileName = profileName,
+            Removed = true,
+            Remaining = (root["profiles"] as JsonObject)?.Select(pair => pair.Key).ToList(),
+        };
     }
 
     // ── shapes ────────────────────────────────────────────────────────────────
@@ -226,18 +261,16 @@ public sealed class LaunchSettingsService : ILaunchSettingsService
         return result;
     }
 
-    private static object Describe(string name, JsonObject profile) => new
-    {
+    private static LaunchProfile Describe(string name, JsonObject profile) => new(
         name,
-        commandName = Text(profile, "commandName"),
-        applicationUrl = Text(profile, "applicationUrl"),
-        commandLineArgs = Text(profile, "commandLineArgs"),
-        workingDirectory = Text(profile, "workingDirectory"),
-        launchBrowser = profile["launchBrowser"]?.GetValue<bool>(),
-        environmentVariables = profile["environmentVariables"] is JsonObject environment
+        Text(profile, "commandName"),
+        Text(profile, "applicationUrl"),
+        Text(profile, "commandLineArgs"),
+        Text(profile, "workingDirectory"),
+        profile["launchBrowser"]?.GetValue<bool>(),
+        profile["environmentVariables"] is JsonObject environment
             ? environment.ToDictionary(pair => pair.Key, pair => pair.Value?.ToString() ?? "")
-            : null,
-    };
+            : null);
 
     private static string? Text(JsonObject profile, string name) =>
         profile[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

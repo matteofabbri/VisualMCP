@@ -161,7 +161,7 @@ public static class LaunchSettingsTool
         "environment variables), add or update one, remove one. The rest of the document — $schema, iisSettings, " +
         "profiles nobody touched — is preserved, and every write is recorded in the edit history. This is the " +
         "profile 'dotnet run --launch-profile <name>' and the IDE launch with; previewed by default.")]
-    public static Task<object> LaunchSettings(
+    public static async Task<LaunchSettingResult> LaunchSettings(
         ILaunchSettingsService svc,
         [Description("list (default) | set | remove.")] string action = "list",
         [Description("Project name from the loaded solution.")] string? projectName = null,
@@ -174,18 +174,22 @@ public static class LaunchSettingsTool
         [Description("For set: replace the existing environmentVariables object instead of merging into it.")] bool replaceEnvironmentVariables = false,
         [Description("Preview only (default true).")] bool dryRun = true,
         [Description("For remove: must be true to delete the profile.")] bool confirm = false)
-        => action.Trim().ToLowerInvariant() switch
+    {
+        switch (action.Trim().ToLowerInvariant())
         {
-            "list" => svc.ListAsync(projectName, projectPath, profileName),
-            "set" => string.IsNullOrWhiteSpace(profileName)
-                ? Task.FromResult<object>(new { error = "A profileName is required for action=set." })
-                : svc.SetAsync(projectName, projectPath, profileName, commandName, applicationUrl, commandLineArgs,
-                    environmentVariables, replaceEnvironmentVariables, dryRun),
-            "remove" => string.IsNullOrWhiteSpace(profileName)
-                ? Task.FromResult<object>(new { error = "A profileName is required for action=remove." })
-                : svc.RemoveAsync(projectName, projectPath, profileName, confirm, dryRun),
-            _ => Task.FromResult<object>(new { error = $"Unknown action '{action}'. Use list, set or remove." }),
-        };
+            case "list":
+                return await svc.ListAsync(projectName, projectPath, profileName);
+            case "set" when !string.IsNullOrWhiteSpace(profileName):
+                return await svc.SetAsync(projectName, projectPath, profileName, commandName, applicationUrl,
+                    commandLineArgs, environmentVariables, replaceEnvironmentVariables, dryRun);
+            case "remove" when !string.IsNullOrWhiteSpace(profileName):
+                return await svc.RemoveAsync(projectName, projectPath, profileName, confirm, dryRun);
+            case "set" or "remove":
+                return new LaunchSettingFailure { Error = $"A profileName is required for action={action}." };
+            default:
+                return new LaunchSettingFailure { Error = $"Unknown action '{action}'. Use list, set or remove." };
+        }
+    }
 }
 
 [McpServerToolType]
@@ -197,7 +201,7 @@ public static class PublishProfilesTool
         "-p:PublishProfile=<name>' reads (PublishDir, RuntimeIdentifier, SelfContained, PublishSingleFile, …), so " +
         "this is how a filesystem or ClickOnce publish target is authored without an IDE. Previewed by default; " +
         "deleting a profile needs confirm=true.")]
-    public static Task<object> PublishProfile(
+    public static async Task<PublishProfileResult> PublishProfile(
         IPublishProfilesService svc,
         [Description("list (default) | set | delete.")] string action = "list",
         [Description("Project name from the loaded solution.")] string? projectName = null,
@@ -207,15 +211,20 @@ public static class PublishProfilesTool
         [Description("For set: create the .pubxml when it does not exist. Default true.")] bool createIfMissing = true,
         [Description("Preview only (default true).")] bool dryRun = true,
         [Description("For delete: must be true to remove the profile file.")] bool confirm = false)
-        => action.Trim().ToLowerInvariant() switch
+    {
+        switch (action.Trim().ToLowerInvariant())
         {
-            "list" => svc.ListAsync(projectName, projectPath, profileName),
-            "set" => string.IsNullOrWhiteSpace(profileName)
-                ? Task.FromResult<object>(new { error = "A profileName is required for action=set." })
-                : svc.SetAsync(projectName, projectPath, profileName, properties ?? [], createIfMissing, dryRun),
-            "delete" => string.IsNullOrWhiteSpace(profileName)
-                ? Task.FromResult<object>(new { error = "A profileName is required for action=delete." })
-                : svc.DeleteAsync(projectName, projectPath, profileName, confirm),
-            _ => Task.FromResult<object>(new { error = $"Unknown action '{action}'. Use list, set or delete." }),
-        };
+            case "list":
+                return await svc.ListAsync(projectName, projectPath, profileName);
+            case "set" when !string.IsNullOrWhiteSpace(profileName):
+                return await svc.SetAsync(projectName, projectPath, profileName, properties ?? [], createIfMissing,
+                    dryRun);
+            case "delete" when !string.IsNullOrWhiteSpace(profileName):
+                return await svc.DeleteAsync(projectName, projectPath, profileName, confirm);
+            case "set" or "delete":
+                return new PublishProfileFailure { Error = $"A profileName is required for action={action}." };
+            default:
+                return new PublishProfileFailure { Error = $"Unknown action '{action}'. Use list, set or delete." };
+        }
+    }
 }

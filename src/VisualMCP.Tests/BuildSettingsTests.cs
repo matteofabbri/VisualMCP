@@ -275,7 +275,7 @@ public sealed class LaunchSettingsTests
 
         ResultAssert.Succeeded(result);
 
-        var json = ResultAssert.Json(await service.ListAsync(null, workspace.RootDirectory, null));
+        var json = ResultAssert.Wire(await service.ListAsync(null, workspace.RootDirectory, null));
         var profiles = json.GetProperty("profiles").EnumerateArray().ToList();
         Assert.Equal(2, profiles.Count);
 
@@ -294,11 +294,11 @@ public sealed class LaunchSettingsTests
         await service.SetAsync(null, workspace.RootDirectory, "Api", null, null, null, null, false, false);
 
         var refused = await service.RemoveAsync(null, workspace.RootDirectory, "Api", confirm: false, dryRun: false);
-        Assert.True(ResultAssert.Json(refused).GetProperty("confirmRequired").GetBoolean());
+        Assert.True(ResultAssert.Wire(refused).GetProperty("confirmRequired").GetBoolean());
 
         var removed = await service.RemoveAsync(null, workspace.RootDirectory, "Api", confirm: true, dryRun: false);
         ResultAssert.Succeeded(removed);
-        Assert.Empty(ResultAssert.Json(await service.ListAsync(null, workspace.RootDirectory, null))
+        Assert.Empty(ResultAssert.Wire(await service.ListAsync(null, workspace.RootDirectory, null))
             .GetProperty("profiles").EnumerateArray());
     }
 
@@ -310,7 +310,7 @@ public sealed class LaunchSettingsTests
 
         var result = await service.SetAsync(null, workspace.RootDirectory, "Api", null, null, null, null, false, dryRun: true);
 
-        var json = ResultAssert.Json(result);
+        var json = ResultAssert.Wire(result);
         Assert.True(json.GetProperty("dryRun").GetBoolean());
         Assert.Contains("Api", json.GetProperty("preview").GetString());
         Assert.False(File.Exists(Path.Combine(workspace.RootDirectory, "Properties", "launchSettings.json")));
@@ -340,7 +340,7 @@ public sealed class PublishProfileTests
         var path = Path.Combine(workspace.RootDirectory, "Properties", "PublishProfiles", "Folder.pubxml");
         Assert.True(File.Exists(path));
 
-        var json = ResultAssert.Json(await service.ListAsync(null, workspace.RootDirectory, "Folder"));
+        var json = ResultAssert.Wire(await service.ListAsync(null, workspace.RootDirectory, "Folder"));
         var properties = json.GetProperty("profile").GetProperty("properties");
         Assert.Equal("bin/publish", properties.GetProperty("PublishDir").GetString());
         Assert.Equal("win-x64", properties.GetProperty("RuntimeIdentifier").GetString());
@@ -359,8 +359,8 @@ public sealed class PublishProfileTests
         var result = await service.SetAsync(null, workspace.RootDirectory, "Folder",
             new Dictionary<string, string> { ["PublishDir"] = "new" }, true, false);
 
-        Assert.True(ResultAssert.Json(result).GetProperty("createdFile").GetBoolean() is false);
-        var json = ResultAssert.Json(await service.ListAsync(null, workspace.RootDirectory, "Folder"));
+        Assert.True(ResultAssert.Wire(result).GetProperty("createdFile").GetBoolean() is false);
+        var json = ResultAssert.Wire(await service.ListAsync(null, workspace.RootDirectory, "Folder"));
         Assert.Equal("new", json.GetProperty("profile").GetProperty("properties").GetProperty("PublishDir").GetString());
     }
 
@@ -385,7 +385,7 @@ public sealed class PublishProfileTests
             new Dictionary<string, string> { ["PublishDir"] = "x" }, true, false);
 
         var refused = await service.DeleteAsync(null, workspace.RootDirectory, "Folder", confirm: false);
-        Assert.True(ResultAssert.Json(refused).GetProperty("confirmRequired").GetBoolean());
+        Assert.True(ResultAssert.Wire(refused).GetProperty("confirmRequired").GetBoolean());
 
         ResultAssert.Succeeded(await service.DeleteAsync(null, workspace.RootDirectory, "Folder", confirm: true));
         Assert.False(File.Exists(Path.Combine(workspace.RootDirectory, "Properties", "PublishProfiles", "Folder.pubxml")));

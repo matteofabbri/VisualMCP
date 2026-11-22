@@ -136,3 +136,103 @@ public sealed record ProjectPropertySetResult : ProjectPropertyResult
     public string? Next { get; init; }
 }
 
+/// <summary>Why a project could not be located: the message and the names the solution holds.</summary>
+public sealed record ProjectLocationFailure
+{
+    public string? Error { get; init; }
+    public IEnumerable<string>? KnownProjects { get; init; }
+}
+
+/// <summary>One launchSettings.json profile with the values the app is launched with.</summary>
+public sealed record LaunchProfile(
+    string Name, string? CommandName, string? ApplicationUrl, string? CommandLineArgs, string? WorkingDirectory,
+    bool? LaunchBrowser, Dictionary<string, string>? EnvironmentVariables);
+
+/// <summary>The typed results of the launchSettings.json tool.</summary>
+public abstract record LaunchSettingResult
+{
+    public string? Error { get; init; }
+    public IEnumerable<string>? KnownProfiles { get; init; }
+    public string? Path { get; init; }
+}
+
+public sealed record LaunchSettingFailure : LaunchSettingResult;
+
+public sealed record LaunchSettingsListResult : LaunchSettingResult
+{
+    public bool? Exists { get; init; }
+    public List<LaunchProfile>? Profiles { get; init; }
+    public LaunchProfile? Profile { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed record LaunchSettingsSetResult : LaunchSettingResult
+{
+    public LaunchProfile? Profile { get; init; }
+    public bool? Created { get; init; }
+    public bool? FileCreated { get; init; }
+    public bool? DryRun { get; init; }
+    public string? Preview { get; init; }
+    public bool? Succeeded { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed record LaunchSettingsRemoveResult : LaunchSettingResult
+{
+    public string? ProfileName { get; init; }
+    public bool? Removed { get; init; }
+    public bool? DryRun { get; init; }
+    public bool? ConfirmRequired { get; init; }
+    public List<string>? Remaining { get; init; }
+    public string? Note { get; init; }
+}
+
+/// <summary>One .pubxml with the MSBuild properties it sets.</summary>
+public sealed record PublishProfileEntry(
+    string Name, string File, DateTime? LastModified, Dictionary<string, string> Properties);
+
+public sealed record ProfilePropertyChange(string Property, string? From, string? To);
+
+public sealed record ProfilePropertyRefusal(string Property, string? Reason);
+
+/// <summary>The typed results of the publish-profile tool.</summary>
+public abstract record PublishProfileResult
+{
+    public string? Error { get; init; }
+    public IEnumerable<string>? KnownProfiles { get; init; }
+    public string? Path { get; init; }
+}
+
+public sealed record PublishProfileFailure : PublishProfileResult;
+
+public sealed record PublishProfileListResult : PublishProfileResult
+{
+    public string? ProfilesDirectory { get; init; }
+    public bool? Exists { get; init; }
+    public List<PublishProfileEntry>? Profiles { get; init; }
+    public PublishProfileEntry? Profile { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed record PublishProfileSetResult : PublishProfileResult
+{
+    public string? Name { get; init; }
+    public bool? CreatedFile { get; init; }
+    public bool? Changed { get; init; }
+    public List<ProfilePropertyChange>? Changes { get; init; }
+    public List<ProfilePropertyRefusal>? Refused { get; init; }
+    public bool? DryRun { get; init; }
+    public bool? Succeeded { get; init; }
+    public string? Note { get; init; }
+    public string? Next { get; init; }
+}
+
+public sealed record PublishProfileDeleteResult : PublishProfileResult
+{
+    public string? Name { get; init; }
+    public bool? Removed { get; init; }
+    public bool? ConfirmRequired { get; init; }
+    public string? Note { get; init; }
+}
+
+

@@ -13,11 +13,11 @@ namespace Snitch.Execution;
 /// </summary>
 public interface IPublishProfilesService
 {
-    Task<object> ListAsync(string? projectName, string? projectPath, string? profileName);
-    Task<object> SetAsync(
+    Task<PublishProfileListResult> ListAsync(string? projectName, string? projectPath, string? profileName);
+    Task<PublishProfileSetResult> SetAsync(
         string? projectName, string? projectPath, string profileName,
         Dictionary<string, string> properties, bool createIfMissing, bool dryRun);
-    Task<object> DeleteAsync(
+    Task<PublishProfileDeleteResult> DeleteAsync(
         string? projectName, string? projectPath, string profileName, bool confirm);
 }
 
@@ -33,10 +33,11 @@ public sealed class PublishProfilesService : IPublishProfilesService
     }
 
     // ── read ──────────────────────────────────────────────────────────────────
-    public async Task<object> ListAsync(string? projectName, string? projectPath, string? profileName)
+    public async Task<PublishProfileListResult> ListAsync(string? projectName, string? projectPath, string? profileName)
     {
         var (directory, error) = await ResolveProfilesDirectoryAsync(projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new PublishProfileListResult { Error = error.Error, KnownProfiles = error.KnownProjects };
 
         var files = Directory.Exists(directory)
             ? Directory.EnumerateFiles(directory, "*.pubxml", SearchOption.TopDirectoryOnly)
@@ -51,140 +52,160 @@ public sealed class PublishProfilesService : IPublishProfilesService
                 string.Equals(Path.GetFileNameWithoutExtension(candidate), wanted, StringComparison.OrdinalIgnoreCase));
 
             if (file is null)
-                return new
+                return new PublishProfileListResult
                 {
-                    profilesDirectory = directory,
-                    error = $"Publish profile '{wanted}' not found.",
-                    knownProfiles = files.Select(candidate => Path.GetFileNameWithoutExtension(candidate)).ToList(),
+                    ProfilesDirectory = directory,
+                    Error = $"Publish profile '{wanted}' not found.",
+                    KnownProfiles = files.Select(candidate => Path.GetFileNameWithoutExtension(candidate)).ToList(),
                 };
 
-            return new
+            return new PublishProfileListResult
             {
-                profilesDirectory = directory,
-                profile = new
-                {
-                    name = Path.GetFileNameWithoutExtension(file),
+                ProfilesDirectory = directory,
+                Profile = new PublishProfileEntry(
+                    Path.GetFileNameWithoutExtension(file),
                     file,
-                    properties = ReadProperties(file),
-                },
+                    File.GetLastWriteTime(file),
+                    ReadProperties(file)),
             };
         }
 
-        return new
+        return new PublishProfileListResult
         {
-            profilesDirectory = directory,
-            exists = Directory.Exists(directory) && files.Count > 0,
-            profiles = files.Select(file => (object)new
-            {
-                name = Path.GetFileNameWithoutExtension(file),
+            ProfilesDirectory = directory,
+            Exists = Directory.Exists(directory) && files.Count > 0,
+            Profiles = files.Select(file => new PublishProfileEntry(
+                Path.GetFileNameWithoutExtension(file),
                 file,
-                lastModified = File.GetLastWriteTime(file),
-                properties = ReadProperties(file),
-            }).ToList(),
-            note = directory is not null && !Directory.Exists(directory)
+                File.GetLastWriteTime(file),
+                ReadProperties(file))).ToList(),
+            Note = directory is not null && !Directory.Exists(directory)
                 ? "This project has no Properties/PublishProfiles folder yet; action=set creates the first profile."
                 : null,
         };
     }
 
     // ── set (create or update) ────────────────────────────────────────────────
-    public async Task<object> SetAsync(
+    public async Task<PublishProfileSetResult> SetAsync(
         string? projectName, string? projectPath, string profileName,
         Dictionary<string, string> properties, bool createIfMissing, bool dryRun)
     {
-        if (string.IsNullOrWhiteSpace(profileName)) return new { error = "A profile name is required." };
+        if (string.IsNullOrWhiteSpace(profileName))
+            return new PublishProfileSetResult { Error = "A profile name is required." };
         if (properties is null || properties.Count == 0)
-            return new { error = "At least one property is required (e.g. {\"PublishDir\": \"bin/publish\"})." };
+            return new PublishProfileSetResult
+            {
+                Error = "At least one property is required (e.g. {\"PublishDir\": \"bin/publish\"}).",
+            };
 
         foreach (var propertyName in properties.Keys)
             if (!MsBuildPropertyFile.IsValidName(propertyName))
-                return new { error = $"'{propertyName}' is not a valid MSBuild property name." };
+                return new PublishProfileSetResult
+                {
+                    Error = $"'{propertyName}' is not a valid MSBuild property name.",
+                };
 
         var (directory, error) = await ResolveProfilesDirectoryAsync(projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new PublishProfileSetResult { Error = error.Error, KnownProfiles = error.KnownProjects };
 
         var name = Normalize(profileName);
         var path = Path.Combine(directory!, name + ".pubxml");
         var existed = File.Exists(path);
 
         if (!existed && !createIfMissing)
-            return new { error = $"Publish profile '{name}' does not exist. Pass createIfMissing=true to create it.", path };
+            return new PublishProfileSetResult
+            {
+                Error = $"Publish profile '{name}' does not exist. Pass createIfMissing=true to create it.",
+                Path = path,
+            };
 
         var original = existed
             ? await File.ReadAllTextAsync(path)
             : "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Project>\n  <PropertyGroup>\n    <WebPublishMethod>FileSystem</WebPublishMethod>\n  </PropertyGroup>\n</Project>\n";
 
         var updated = original;
-        var changes = new List<object>();
-        var refused = new List<object>();
+        var changes = new List<ProfilePropertyChange>();
+        var refused = new List<ProfilePropertyRefusal>();
 
         foreach (var (property, value) in properties)
         {
             if (MsBuildPropertyFile.TrySet(updated, property, value, out var next, out var previous, out var note))
             {
-                changes.Add(new { property, from = previous, to = value });
+                changes.Add(new ProfilePropertyChange(property, previous, value));
                 updated = next;
             }
             else
             {
-                refused.Add(new { property, reason = note });
+                refused.Add(new ProfilePropertyRefusal(property, note));
             }
         }
 
         var changed = !string.Equals(original, updated, StringComparison.Ordinal);
 
         if (dryRun)
-            return new
+            return new PublishProfileSetResult
             {
-                path,
-                name,
-                createdFile = !existed,
-                changed,
-                changes,
-                refused,
-                dryRun = true,
-                note = "Nothing was written. Call again with dryRun=false to apply.",
+                Path = path,
+                Name = name,
+                CreatedFile = !existed,
+                Changed = changed,
+                Changes = changes,
+                Refused = refused,
+                DryRun = true,
+                Note = "Nothing was written. Call again with dryRun=false to apply.",
             };
 
         if (!changed && existed)
-            return new { path, name, changed = false, note = "Nothing to change: the profile already holds these values." };
+            return new PublishProfileSetResult
+            {
+                Path = path,
+                Name = name,
+                Changed = false,
+                Note = "Nothing to change: the profile already holds these values.",
+            };
 
         var parent = Path.GetDirectoryName(path);
         if (parent is not null) Directory.CreateDirectory(parent);
         await FileText.WriteAsync(path, updated);
         Record(path, name, existed ? original : null, updated);
 
-        return new
+        return new PublishProfileSetResult
         {
-            path,
-            name,
-            createdFile = !existed,
-            changed = true,
-            changes,
-            refused,
-            succeeded = true,
-            next = $"Publish with dotnet_publish, or 'dotnet publish -p:PublishProfile={name}'.",
+            Path = path,
+            Name = name,
+            CreatedFile = !existed,
+            Changed = true,
+            Changes = changes,
+            Refused = refused,
+            Succeeded = true,
+            Next = $"Publish with dotnet_publish, or 'dotnet publish -p:PublishProfile={name}'.",
         };
     }
 
     // ── delete ────────────────────────────────────────────────────────────────
-    public async Task<object> DeleteAsync(
+    public async Task<PublishProfileDeleteResult> DeleteAsync(
         string? projectName, string? projectPath, string profileName, bool confirm)
     {
         var (directory, error) = await ResolveProfilesDirectoryAsync(projectName, projectPath);
-        if (error is not null) return error;
+        if (error is not null)
+            return new PublishProfileDeleteResult { Error = error.Error, KnownProfiles = error.KnownProjects };
 
         var name = Normalize(profileName);
         var path = Path.Combine(directory!, name + ".pubxml");
         if (!File.Exists(path))
-            return new { error = $"Publish profile '{name}' does not exist.", path };
+            return new PublishProfileDeleteResult
+            {
+                Error = $"Publish profile '{name}' does not exist.",
+                Path = path,
+            };
 
         if (!confirm)
-            return new
+            return new PublishProfileDeleteResult
             {
-                path,
-                confirmRequired = true,
-                note = "Nothing was deleted. Call again with confirm=true to remove the profile file.",
+                Path = path,
+                ConfirmRequired = true,
+                Note = "Nothing was deleted. Call again with confirm=true to remove the profile file.",
             };
 
         File.Delete(path);
@@ -192,15 +213,17 @@ public sealed class PublishProfilesService : IPublishProfilesService
         var userFile = path + ".user";
         if (File.Exists(userFile)) File.Delete(userFile);
 
-        return new { path, name, removed = true };
+        return new PublishProfileDeleteResult { Path = path, Name = name, Removed = true };
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
-    private async Task<(string? Directory, object? Error)> ResolveProfilesDirectoryAsync(
+    private async Task<(string? Directory, ProjectLocationFailure? Error)> ResolveProfilesDirectoryAsync(
         string? projectName, string? projectPath)
     {
         var (directory, error) = await ProjectLocation.ResolveDirectoryAsync(_workspace, projectName, projectPath);
-        return error is not null ? (null, error) : (Path.Combine(directory!, "Properties", "PublishProfiles"), null);
+        return error is not null
+            ? (null, error)
+            : (Path.Combine(directory!, "Properties", "PublishProfiles"), null);
     }
 
     private static Dictionary<string, string> ReadProperties(string file)
