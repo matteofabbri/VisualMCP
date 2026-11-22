@@ -12,7 +12,7 @@ public static class ExtractBuildLogErrorsTool
         "error lines — C/C++ compiler errors (Cxxxx), linker errors (LNKxxxx), unresolved externals, and " +
         "generic ': error' — optionally warnings too. Use this INSTEAD OF a shell 'iconv + grep' pipeline " +
         "on a build log. Read-only.")]
-    public static object ExtractBuildLogErrors(
+    public static BuildLogErrorsResult ExtractBuildLogErrors(
         IExtractBuildLogErrorsService extract,
         [Description("Path to the build log file.")] string logPath,
         [Description("Also include warning lines (default: false).")] bool includeWarnings = false,

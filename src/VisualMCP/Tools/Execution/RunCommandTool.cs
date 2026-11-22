@@ -17,7 +17,7 @@ public static class RunCommandTool
         "on Windows, bash elsewhere), so multi-line input, quotes, escapes and nested processes work as-is, " +
         "with no length limit. Runs locally with the server's privileges; it enforces a timeout and then " +
         "kills the whole process tree, returning whatever output was produced.")]
-    public static Task<object> RunCommand(
+    public static Task<RunCommandResult> RunCommand(
         IRunCommandService cmd,
         [Description("The command or script text to execute. May span multiple lines; no length limit.")] string command,
         [Description("Shell to run it in: 'powershell' (Windows PowerShell), 'pwsh' (PowerShell 7+), 'cmd' (Windows only), or 'bash'. Default: 'powershell' on Windows, 'bash' elsewhere.")] string? shell = null,

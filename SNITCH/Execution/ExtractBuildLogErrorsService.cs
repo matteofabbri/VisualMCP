@@ -6,7 +6,7 @@ namespace Snitch.Execution;
 /// <summary>Extracts compiler/linker errors (and optionally warnings) from a build log file.</summary>
 public interface IExtractBuildLogErrorsService
 {
-    object Run(string logPath, bool includeWarnings, int maxLines);
+    BuildLogErrorsResult Run(string logPath, bool includeWarnings, int maxLines);
 }
 
 public sealed class ExtractBuildLogErrorsService : IExtractBuildLogErrorsService
@@ -19,10 +19,10 @@ public sealed class ExtractBuildLogErrorsService : IExtractBuildLogErrorsService
         @"(?i)(:\s*warning\b|\bwarning\s+[A-Z]{1,4}\d+)",
         RegexOptions.Compiled);
 
-    public object Run(string logPath, bool includeWarnings, int maxLines)
+    public BuildLogErrorsResult Run(string logPath, bool includeWarnings, int maxLines)
     {
         if (string.IsNullOrWhiteSpace(logPath) || !File.Exists(logPath))
-            return new { error = $"Log file not found: {logPath}" };
+            return new BuildLogErrorsResult { Error = $"Log file not found: {logPath}" };
 
         if (maxLines < 1) maxLines = 1;
         if (maxLines > 2000) maxLines = 2000;
@@ -38,7 +38,7 @@ public sealed class ExtractBuildLogErrorsService : IExtractBuildLogErrorsService
         }
         catch (Exception ex)
         {
-            return new { error = $"Failed to read log: {ex.Message}" };
+            return new BuildLogErrorsResult { Error = $"Failed to read log: {ex.Message}" };
         }
 
         var errors = new List<string>();
@@ -56,14 +56,14 @@ public sealed class ExtractBuildLogErrorsService : IExtractBuildLogErrorsService
         var distinctErrors   = errors.Distinct().Take(maxLines).ToList();
         var distinctWarnings = warnings.Distinct().Take(maxLines).ToList();
 
-        return new
+        return new BuildLogErrorsResult
         {
-            logPath,
-            encoding = encodingName,
-            errorCount = distinctErrors.Count,
-            warningCount = includeWarnings ? distinctWarnings.Count : (int?)null,
-            errors = distinctErrors,
-            warnings = includeWarnings ? distinctWarnings : null,
+            LogPath = logPath,
+            Encoding = encodingName,
+            ErrorCount = distinctErrors.Count,
+            WarningCount = includeWarnings ? distinctWarnings.Count : null,
+            Errors = distinctErrors,
+            Warnings = includeWarnings ? distinctWarnings : null,
         };
     }
 

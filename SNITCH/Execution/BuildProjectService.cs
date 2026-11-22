@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Snitch.Languages.CSharp.Analysis;
 using Snitch.Workspace;
@@ -6,7 +7,7 @@ namespace Snitch.Execution;
 
 public interface IBuildProjectService
 {
-    Task<object> RunAsync(string? projectName, string configuration, bool noCopyOutput, bool restore, int timeoutSeconds, bool runAnalyzers = true);
+    Task<BuildProjectResult> RunAsync(string? projectName, string configuration, bool noCopyOutput, bool restore, int timeoutSeconds, bool runAnalyzers = true);
 }
 
 public sealed class BuildProjectService : IBuildProjectService
@@ -24,7 +25,7 @@ public sealed class BuildProjectService : IBuildProjectService
         @"^(?<file>.+?)(?:\((?<line>\d+),(?<col>\d+)\))?\s*:\s*(?<severity>error|warning)\s+(?<code>[A-Z]{1,3}\d+)\s*:\s*(?<msg>.+?)(?:\s*\[(?<proj>[^\]]+)\])?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
 
-    public async Task<object> RunAsync(string? projectName, string configuration, bool noCopyOutput, bool restore, int timeoutSeconds, bool runAnalyzers = true)
+    public async Task<BuildProjectResult> RunAsync(string? projectName, string configuration, bool noCopyOutput, bool restore, int timeoutSeconds, bool runAnalyzers = true)
     {
         string buildTarget;
         string workingDir;
@@ -34,11 +35,15 @@ public sealed class BuildProjectService : IBuildProjectService
         if (projectName is not null)
         {
             if (solution is null)
-                return new { error = "No solution loaded. Load a solution first, or omit projectName to build a solution file directly." };
+                return new BuildProjectResult
+                {
+                    Error = "No solution loaded. Load a solution first, or omit projectName to build a solution file directly.",
+                };
 
             var project = solution.Projects.FirstOrDefault(p => string.Equals(p.Name, projectName, StringComparison.OrdinalIgnoreCase));
-            if (project is null) return new { error = $"Project '{projectName}' not found in the solution." };
-            if (project.FilePath is null) return new { error = $"Project '{projectName}' has no file path on disk." };
+            if (project is null) return new BuildProjectResult { Error = $"Project '{projectName}' not found in the solution." };
+            if (project.FilePath is null)
+                return new BuildProjectResult { Error = $"Project '{projectName}' has no file path on disk." };
 
             buildTarget = $"\"{project.FilePath}\"";
             workingDir  = Path.GetDirectoryName(project.FilePath)!;
@@ -46,13 +51,13 @@ public sealed class BuildProjectService : IBuildProjectService
         else if (solution is not null)
         {
             var slnPath = solution.FilePath;
-            if (slnPath is null) return new { error = "Solution has no file path. Pass an explicit projectName." };
+            if (slnPath is null) return new BuildProjectResult { Error = "Solution has no file path. Pass an explicit projectName." };
             buildTarget = $"\"{slnPath}\"";
             workingDir  = Path.GetDirectoryName(slnPath)!;
         }
         else
         {
-            return new { error = "No solution loaded and no projectName given. Load a solution first." };
+            return new BuildProjectResult { Error = "No solution loaded and no projectName given. Load a solution first." };
         }
 
         var parts = new List<string> { "build", buildTarget, "-c", configuration, "--verbosity", "normal" };
@@ -81,23 +86,25 @@ public sealed class BuildProjectService : IBuildProjectService
         var (exitCode, timedOut, stdout, stderr, elapsed) = await ProcessRunner.RunAsync("dotnet", argsStr, workingDir, timeoutSeconds);
 
         if (timedOut)
-            return new { error = $"Build timed out after {timeoutSeconds}s.", command = $"dotnet {argsStr}" };
+            return new BuildProjectResult
+            {
+                Error = $"Build timed out after {timeoutSeconds}s.",
+                Command = $"dotnet {argsStr}",
+            };
 
         var combined = stdout + "\n" + stderr;
-        var errors   = new List<object>();
-        var warnings = new List<object>();
+        var errors   = new List<BuildProjectDiagnostic>();
+        var warnings = new List<BuildProjectDiagnostic>();
 
         foreach (Match m in DiagnosticLine.Matches(combined))
         {
-            var entry = new
-            {
-                file     = m.Groups["file"].Value.Trim(),
-                line     = m.Groups["line"].Success ? int.Parse(m.Groups["line"].Value) : (int?)null,
-                column   = m.Groups["col"].Success  ? int.Parse(m.Groups["col"].Value)  : (int?)null,
-                code     = m.Groups["code"].Value.Trim().ToUpperInvariant(),
-                message  = m.Groups["msg"].Value.Trim(),
-                project  = m.Groups["proj"].Success ? Path.GetFileNameWithoutExtension(m.Groups["proj"].Value) : null,
-            };
+            var entry = new BuildProjectDiagnostic(
+                m.Groups["file"].Value.Trim(),
+                m.Groups["line"].Success ? int.Parse(m.Groups["line"].Value) : null,
+                m.Groups["col"].Success ? int.Parse(m.Groups["col"].Value) : null,
+                m.Groups["code"].Value.Trim().ToUpperInvariant(),
+                m.Groups["msg"].Value.Trim(),
+                m.Groups["proj"].Success ? Path.GetFileNameWithoutExtension(m.Groups["proj"].Value) : null);
             if (m.Groups["severity"].Value.Equals("error", StringComparison.OrdinalIgnoreCase)) errors.Add(entry);
             else warnings.Add(entry);
         }
@@ -106,23 +113,41 @@ public sealed class BuildProjectService : IBuildProjectService
 
         // Automatically run the configured Roslyn analyzers so a build also flags
         // analyzer/code-style issues (not just compiler diagnostics).
-        object? analysis = null;
+        JsonElement? analysis = null;
         if (runAnalyzers)
         {
-            try { analysis = await _analysis.RunAsync(projectName, "Warning", 200, 120); }
-            catch (Exception ex) { analysis = new { error = $"Analyzer pass failed: {ex.Message}" }; }
+            try
+            {
+                var analyzerResult = await _analysis.RunAsync(projectName, "Warning", 200, 120);
+                analysis = JsonSerializer.SerializeToElement(analyzerResult, WireOptions);
+            }
+            catch (Exception ex)
+            {
+                analysis = JsonSerializer.SerializeToElement(
+                    new BuildProjectResult { Error = $"Analyzer pass failed: {ex.Message}" }, WireOptions);
+            }
         }
 
-        return new
+        return new BuildProjectResult
         {
-            succeeded, exitCode,
-            errorCount = errors.Count, warningCount = warnings.Count,
-            configuration, noCopyOutput,
-            durationMs = (long)elapsed.TotalMilliseconds,
-            command = $"dotnet {argsStr}",
-            errors, warnings,
-            analysis,
-            rawOutput = errors.Count == 0 && !succeeded ? ProcessRunner.Truncate(combined) : null,
+            Succeeded = succeeded,
+            ExitCode = exitCode,
+            ErrorCount = errors.Count,
+            WarningCount = warnings.Count,
+            Configuration = configuration,
+            NoCopyOutput = noCopyOutput,
+            DurationMs = (long)elapsed.TotalMilliseconds,
+            Command = $"dotnet {argsStr}",
+            Errors = errors,
+            Warnings = warnings,
+            Analysis = analysis,
+            RawOutput = errors.Count == 0 && !succeeded ? ProcessRunner.Truncate(combined) : null,
         };
     }
+
+    private static readonly JsonSerializerOptions WireOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
 }

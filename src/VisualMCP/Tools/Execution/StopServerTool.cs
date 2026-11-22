@@ -13,7 +13,7 @@ public static class StopServerTool
         "By default it stops every OTHER instance and leaves the process serving THIS call alive so the " +
         "result can be returned. Set includeSelf=true to also stop the current process: it returns the " +
         "result first, then exits about a second later, and Claude Code relaunches it on the next call.")]
-    public static object StopServer(
+    public static StopServerResult StopServer(
         IStopServerService stop,
         [Description("Also stop the current server process handling this call (it replies first, then exits; Claude Code relaunches it). Default: false.")] bool includeSelf = false)
         => stop.Run(includeSelf);

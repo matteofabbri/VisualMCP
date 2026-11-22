@@ -264,6 +264,12 @@ public sealed class PlanExecutionService : IPlanExecutionService
         }
     }
 
+    private static readonly JsonSerializerOptions RunResultOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
     private async Task<Outcome> RunCommandAsync(
         PlanStep step, int outputChars, long startedMs, Stopwatch timer, CancellationToken ct)
     {
@@ -271,7 +277,7 @@ public sealed class PlanExecutionService : IPlanExecutionService
             .RunAsync(step.Command!, step.Shell!, step.WorkingDirectory, step.TimeoutSeconds, ct)
             .ConfigureAwait(false);
 
-        var json = JsonSerializer.SerializeToElement(raw);
+        var json = JsonSerializer.SerializeToElement(raw, RunResultOptions);
         var exitCode = Int(json, "exitCode");
         var timedOut = Bool(json, "timedOut");
         var error = String(json, "error");

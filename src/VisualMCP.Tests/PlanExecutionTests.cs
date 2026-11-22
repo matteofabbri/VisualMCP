@@ -173,8 +173,8 @@ public sealed class PlanExecutionTests
         var commands = new FakeCommands
         {
             Handler = command => command == "fail"
-                ? new { exitCode = 1, timedOut = false, stdout = "", stderr = "bad" }
-                : new { exitCode = 0, timedOut = false, stdout = "done", stderr = "" },
+                ? new RunCommandResult { ExitCode = 1, TimedOut = false, Stdout = "", Stderr = "bad" }
+                : new RunCommandResult { ExitCode = 0, TimedOut = false, Stdout = "done", Stderr = "" },
         };
         var plan = Plan([Command("ok", "good"), Command("bad", "fail")], onFailure: "continue");
 
@@ -435,11 +435,11 @@ public sealed class PlanExecutionTests
 
     private sealed class FakeCommands : IPlanCommandRunner
     {
-        public Func<string, object>? Handler { get; init; }
+        public Func<string, RunCommandResult>? Handler { get; init; }
 
-        public Task<object> RunAsync(
+        public Task<RunCommandResult> RunAsync(
             string command, string shell, string? workingDirectory, int timeoutSeconds, CancellationToken ct) =>
             Task.FromResult(Handler?.Invoke(command)
-                            ?? new { exitCode = 0, timedOut = false, stdout = "done", stderr = "" });
+                            ?? new RunCommandResult { ExitCode = 0, TimedOut = false, Stdout = "done", Stderr = "" });
     }
 }

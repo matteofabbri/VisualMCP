@@ -260,5 +260,97 @@ public sealed record BuildPackagingResult
     public string? Note { get; init; }
 }
 
+/// <summary>One compiler diagnostic parsed out of a build's output.</summary>
+public sealed record BuildProjectDiagnostic(
+    string File, int? Line, int? Column, string Code, string Message, string? Project);
+
+/// <summary>A build's structured answer: the diagnostics, the counts and the analyzer pass.</summary>
+public sealed record BuildProjectResult
+{
+    public string? Error { get; init; }
+    public string? Command { get; init; }
+    public bool? Succeeded { get; init; }
+    public int? ExitCode { get; init; }
+    public int? ErrorCount { get; init; }
+    public int? WarningCount { get; init; }
+    public string? Configuration { get; init; }
+    public bool? NoCopyOutput { get; init; }
+    public long? DurationMs { get; init; }
+    public List<BuildProjectDiagnostic>? Errors { get; init; }
+    public List<BuildProjectDiagnostic>? Warnings { get; init; }
+    public System.Text.Json.JsonElement? Analysis { get; init; }
+    public string? RawOutput { get; init; }
+}
+
+/// <summary>One shell command's outcome.</summary>
+public sealed record RunCommandResult
+{
+    public string? Error { get; init; }
+    public string? Shell { get; init; }
+    public string? WorkingDirectory { get; init; }
+    public bool? TimedOut { get; init; }
+    public int? ExitCode { get; init; }
+    public long? DurationMs { get; init; }
+    public string? Note { get; init; }
+    public string? Stdout { get; init; }
+    public string? Stderr { get; init; }
+}
+
+/// <summary>One Visual Studio installation vswhere reports.</summary>
+public sealed record VisualStudioInstall(string? DisplayName, string? Version, string? InstallationPath);
+
+public sealed record VisualStudioInfo(
+    string? VswherePath, int? Count, List<VisualStudioInstall>? Installations, string? Note, bool? ParseError,
+    string? Raw);
+
+public sealed record DotnetToolchain(string Version, string[] Sdks, string[] Runtimes);
+
+public sealed record MsvcToolchain(string? ClOnPath, List<string> ClInVsInstalls, string? Note);
+
+/// <summary>One path the caller asked about.</summary>
+public sealed record EnvironmentPathInfo(
+    string Path, bool? Exists, string? Type, long? SizeBytes, double? SizeMb, string? LastModified, string? Error);
+
+/// <summary>The local toolchain report.</summary>
+public sealed record EnvironmentInfoResult
+{
+    public string? Error { get; init; }
+    public string? Os { get; init; }
+    public string? OsArchitecture { get; init; }
+    public string? ProcessArchitecture { get; init; }
+    public string? WorkingDirectory { get; init; }
+    public DotnetToolchain? Dotnet { get; init; }
+    public VisualStudioInfo? VisualStudio { get; init; }
+    public MsvcToolchain? Msvc { get; init; }
+    public List<EnvironmentPathInfo>? Paths { get; init; }
+}
+
+/// <summary>The error and warning lines a build log holds.</summary>
+public sealed record BuildLogErrorsResult
+{
+    public string? Error { get; init; }
+    public string? LogPath { get; init; }
+    public string? Encoding { get; init; }
+    public int? ErrorCount { get; init; }
+    public int? WarningCount { get; init; }
+    public List<string>? Errors { get; init; }
+    public List<string>? Warnings { get; init; }
+}
+
+/// <summary>One process the stop_server scan found.</summary>
+public sealed record StopServerProcessRow(int Pid, bool? IsSelf, string? Action, string? CommandLine);
+
+/// <summary>What stop_server did to the running instances.</summary>
+public sealed record StopServerResult
+{
+    public int? SelfPid { get; init; }
+    public int? InstancesFound { get; init; }
+    public int? StoppedOthers { get; init; }
+    public bool? SelfWillExit { get; init; }
+    public string? Note { get; init; }
+    public List<StopServerProcessRow>? Results { get; init; }
+}
+
+
 
 

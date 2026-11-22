@@ -6,7 +6,7 @@ namespace Snitch.Execution;
 
 public interface IRunCommandService
 {
-    Task<object> RunAsync(string command, string shell, string? workingDirectory, int timeoutSeconds);
+    Task<RunCommandResult> RunAsync(string command, string shell, string? workingDirectory, int timeoutSeconds);
 }
 
 public sealed class RunCommandService : IRunCommandService
@@ -20,10 +20,10 @@ public sealed class RunCommandService : IRunCommandService
         _options = options;
     }
 
-    public async Task<object> RunAsync(string command, string shell, string? workingDirectory, int timeoutSeconds)
+    public async Task<RunCommandResult> RunAsync(string command, string shell, string? workingDirectory, int timeoutSeconds)
     {
         if (string.IsNullOrWhiteSpace(command))
-            return new { error = "No command provided." };
+            return new RunCommandResult { Error = "No command provided." };
 
         if (timeoutSeconds < 1) timeoutSeconds = 1;
         if (timeoutSeconds > 3600) timeoutSeconds = 3600;
@@ -32,7 +32,7 @@ public sealed class RunCommandService : IRunCommandService
         if (workingDirectory is not null)
         {
             if (!Directory.Exists(workingDirectory))
-                return new { error = $"Working directory not found: {workingDirectory}" };
+                return new RunCommandResult { Error = $"Working directory not found: {workingDirectory}" };
             workDir = Path.GetFullPath(workingDirectory);
         }
         else
@@ -43,12 +43,18 @@ public sealed class RunCommandService : IRunCommandService
 
         var kind = string.IsNullOrWhiteSpace(shell) ? HostSystem.DefaultShell : shell.Trim().ToLowerInvariant();
         if (kind is not ("powershell" or "pwsh" or "cmd" or "bash"))
-            return new { error = $"Unsupported shell '{shell}'. Use 'powershell', 'pwsh', 'cmd' or 'bash'." };
+            return new RunCommandResult
+            {
+                Error = $"Unsupported shell '{shell}'. Use 'powershell', 'pwsh', 'cmd' or 'bash'.",
+            };
 
         // cmd.exe and Windows PowerShell exist only on Windows; refuse them up front
         // instead of failing at spawn time with an opaque "file not found".
         if (kind is "cmd" or "powershell" && !HostSystem.IsWindows)
-            return new { error = $"The '{kind}' shell exists only on Windows. On this platform use 'bash' (the default) or 'pwsh'." };
+            return new RunCommandResult
+            {
+                Error = $"The '{kind}' shell exists only on Windows. On this platform use 'bash' (the default) or 'pwsh'.",
+            };
 
         var ext = kind switch { "cmd" => ".cmd", "bash" => ".sh", _ => ".ps1" };
         var scriptPath = Path.Combine(Path.GetTempPath(), $"{_options.TempFilePrefix}-cmd-{Guid.NewGuid():N}{ext}");
@@ -68,9 +74,12 @@ public sealed class RunCommandService : IRunCommandService
                 case "bash":
                     var bash = ResolveBash();
                     if (bash is null)
-                        return new { error = HostSystem.IsWindows
-                            ? "bash was not found. Install Git for Windows or add bash to PATH."
-                            : "bash was not found. Install bash or add its directory to PATH." };
+                        return new RunCommandResult
+                        {
+                            Error = HostSystem.IsWindows
+                                ? "bash was not found. Install Git for Windows or add bash to PATH."
+                                : "bash was not found. Install bash or add its directory to PATH.",
+                        };
                     exe = bash;
                     args = $"\"{scriptPath.Replace('\\', '/')}\""; break;
                 default:
@@ -80,18 +89,18 @@ public sealed class RunCommandService : IRunCommandService
             var (exitCode, timedOut, stdout, stderr, elapsed) =
                 await ProcessRunner.RunAsync(exe, args, workDir, timeoutSeconds);
 
-            return new
+            return new RunCommandResult
             {
-                shell = kind,
-                workingDirectory = workDir,
-                timedOut,
-                exitCode = timedOut ? (int?)null : exitCode,
-                durationMs = (long)elapsed.TotalMilliseconds,
-                note = timedOut
+                Shell = kind,
+                WorkingDirectory = workDir,
+                TimedOut = timedOut,
+                ExitCode = timedOut ? null : exitCode,
+                DurationMs = (long)elapsed.TotalMilliseconds,
+                Note = timedOut
                     ? $"Command was still running after {timeoutSeconds}s and was stopped. Output below is what it produced so far."
                     : (exitCode == 0 ? "Command completed successfully." : $"Command exited with code {exitCode}."),
-                stdout = ProcessRunner.Truncate(stdout),
-                stderr = ProcessRunner.Truncate(stderr),
+                Stdout = ProcessRunner.Truncate(stdout),
+                Stderr = ProcessRunner.Truncate(stderr),
             };
         }
         finally

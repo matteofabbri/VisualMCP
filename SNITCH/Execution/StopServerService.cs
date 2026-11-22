@@ -14,7 +14,7 @@ namespace Snitch.Execution;
 /// </summary>
 public interface IStopServerService
 {
-    object Run(bool includeSelf);
+    StopServerResult Run(bool includeSelf);
 }
 
 public sealed class StopServerService : IStopServerService
@@ -22,11 +22,11 @@ public sealed class StopServerService : IStopServerService
     private readonly SnitchOptions _options;
     public StopServerService(SnitchOptions options) => _options = options;
 
-    public object Run(bool includeSelf)
+    public StopServerResult Run(bool includeSelf)
     {
         int selfPid = Environment.ProcessId;
         var processes = FindServerProcesses();
-        var results = new List<object>();
+        var results = new List<StopServerProcessRow>();
         var killedOthers = 0;
         var selfScheduled = false;
 
@@ -34,32 +34,39 @@ public sealed class StopServerService : IStopServerService
         {
             if (pid == selfPid)
             {
-                if (includeSelf) { selfScheduled = true; results.Add(new { pid, isSelf = true, action = "will exit ~1s after responding", commandLine = cmd }); }
-                else results.Add(new { pid, isSelf = true, action = "left running (serving this call)", commandLine = cmd });
+                if (includeSelf)
+                {
+                    selfScheduled = true;
+                    results.Add(new StopServerProcessRow(pid, true, "will exit ~1s after responding", cmd));
+                }
+                else
+                {
+                    results.Add(new StopServerProcessRow(pid, true, "left running (serving this call)", cmd));
+                }
                 continue;
             }
 
             string action;
             try { using var p = Process.GetProcessById(pid); p.Kill(entireProcessTree: true); action = "stopped"; killedOthers++; }
             catch (Exception ex) { action = $"failed: {ex.Message}"; }
-            results.Add(new { pid, isSelf = false, action, commandLine = cmd });
+            results.Add(new StopServerProcessRow(pid, false, action, cmd));
         }
 
         if (selfScheduled)
             _ = Task.Run(async () => { await Task.Delay(900); Environment.Exit(0); });
 
-        return new
+        return new StopServerResult
         {
-            selfPid,
-            instancesFound = processes.Count,
-            stoppedOthers  = killedOthers,
-            selfWillExit   = selfScheduled,
-            note = selfScheduled
+            SelfPid = selfPid,
+            InstancesFound = processes.Count,
+            StoppedOthers = killedOthers,
+            SelfWillExit = selfScheduled,
+            Note = selfScheduled
                 ? "Other instances stopped; THIS server will exit shortly. The host relaunches it on the next call — there may be a brief disconnect."
                 : (killedOthers > 0
                     ? "Other instances stopped; this server stays up. Pass includeSelf=true if its own file lock must also be released."
                     : "No other instances were running; this server stays up. Pass includeSelf=true to stop it too."),
-            results,
+            Results = results,
         };
     }
 

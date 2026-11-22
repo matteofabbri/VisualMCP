@@ -52,7 +52,7 @@ public sealed class PlanStepException(string message) : Exception(message);
 public interface IPlanCommandRunner
 {
     /// <summary>Runs a shell command in <paramref name="workingDirectory"/> and returns the tool's own result shape.</summary>
-    Task<object> RunAsync(
+    Task<Snitch.Execution.RunCommandResult> RunAsync(
         string command, string shell, string? workingDirectory, int timeoutSeconds, CancellationToken ct);
 }
 

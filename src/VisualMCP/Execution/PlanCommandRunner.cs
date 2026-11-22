@@ -9,7 +9,7 @@ namespace VisualMCP.Execution;
 /// </summary>
 public sealed class PlanCommandRunner(IRunCommandService commands) : IPlanCommandRunner
 {
-    public Task<object> RunAsync(
+    public Task<RunCommandResult> RunAsync(
         string command, string shell, string? workingDirectory, int timeoutSeconds, CancellationToken ct)
         => commands.RunAsync(command, shell, workingDirectory, timeoutSeconds);
 }

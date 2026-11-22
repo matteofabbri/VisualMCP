@@ -330,18 +330,14 @@ public sealed class ProjectPropertiesService : IProjectPropertiesService
     private async Task<(bool Ok, JsonElement? Build)> GateAsync(int timeoutSeconds)
     {
         var result = await _build.RunAsync(null, "Debug", noCopyOutput: false, restore: true, Clamp(timeoutSeconds), runAnalyzers: false);
-
-        try
-        {
-            var json = JsonSerializer.SerializeToElement(result);
-            var succeeded = json.TryGetProperty("succeeded", out var property) && property.ValueKind == JsonValueKind.True;
-            return (succeeded, json);
-        }
-        catch (Exception)
-        {
-            return (false, null);
-        }
+        return (result.Succeeded == true, JsonSerializer.SerializeToElement(result, BuildWireOptions));
     }
+
+    private static readonly JsonSerializerOptions BuildWireOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
 
     private void Record(string tool, string file, string property, string before, string after)
     {

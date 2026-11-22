@@ -16,7 +16,7 @@ public static class BuildProjectTool
         "Compiles without copying output files by default so it works even while the app is running " +
         "(avoids the DLL-in-use lock). After the build the solution's metacode index is refreshed, so what " +
         "compiled is what metacode_index/complexity read.")]
-    public static async Task<object> BuildProject(
+    public static async Task<BuildProjectResult> BuildProject(
         IBuildProjectService build,
         IMetacodeIndexService metacode,
         [Description("Optional: name of the project to build. If omitted, the whole solution is built.")] string? projectName = null,

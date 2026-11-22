@@ -13,7 +13,7 @@ public static class EnvironmentInfoTool
         "the MSVC 'cl.exe' compiler location, and — for any file/directory paths you pass — whether they " +
         "exist and their size. Use this INSTEAD OF ad-hoc shell commands (dotnet --version, where cl, " +
         "listing Program Files, ls -la a .lib) to discover what's installed and how big a file/library is.")]
-    public static Task<object> GetEnvironmentInfo(
+    public static Task<EnvironmentInfoResult> GetEnvironmentInfo(
         IEnvironmentInfoService env,
         [Description("Optional: file or directory paths to report existence and size for (e.g. a built .lib/.dll/.exe).")] string[]? paths = null)
         => env.RunAsync(paths);

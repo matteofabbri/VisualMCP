@@ -6,12 +6,12 @@ namespace Snitch.Execution;
 /// <summary>Reports the local toolchain: .NET SDKs/runtimes, Visual Studio, MSVC, OS and given paths.</summary>
 public interface IEnvironmentInfoService
 {
-    Task<object> RunAsync(string[]? paths);
+    Task<EnvironmentInfoResult> RunAsync(string[]? paths);
 }
 
 public sealed class EnvironmentInfoService : IEnvironmentInfoService
 {
-    public async Task<object> RunAsync(string[]? paths)
+    public async Task<EnvironmentInfoResult> RunAsync(string[]? paths)
     {
         var workDir = Directory.GetCurrentDirectory();
 
@@ -47,23 +47,22 @@ public sealed class EnvironmentInfoService : IEnvironmentInfoService
                 {
                     var path = e.TryGetProperty("installationPath", out var p) ? p.GetString() : null;
                     if (path is not null) vsInstallPaths.Add(path);
-                    return (object)new
-                    {
-                        displayName = e.TryGetProperty("displayName", out var d) ? d.GetString() : null,
-                        version     = e.TryGetProperty("installationVersion", out var v) ? v.GetString() : null,
-                        installationPath = path,
-                    };
+                    return new VisualStudioInstall(
+                        e.TryGetProperty("displayName", out var d) ? d.GetString() : null,
+                        e.TryGetProperty("installationVersion", out var v) ? v.GetString() : null,
+                        path);
                 }).ToList();
-                vsInfo = new { vswherePath = vswhere, count = installs.Count, installations = installs };
+                vsInfo = new VisualStudioInfo(vswhere, installs.Count, installs, null, null, null);
             }
             catch
             {
-                vsInfo = new { vswherePath = vswhere, parseError = true, raw = ProcessRunner.Truncate(json, 2000) };
+                vsInfo = new VisualStudioInfo(vswhere, null, null, null, true, ProcessRunner.Truncate(json, 2000));
             }
         }
         else
         {
-            vsInfo = new { vswherePath = (string?)null, note = "vswhere.exe not found; no Visual Studio installer present." };
+            vsInfo = new VisualStudioInfo(null, null, null,
+                "vswhere.exe not found; no Visual Studio installer present.", null, null);
         }
 
         var clOnPath = FindOnPath("cl.exe");
@@ -80,10 +79,10 @@ public sealed class EnvironmentInfoService : IEnvironmentInfoService
                 }
         }
 
-        List<object>? pathInfos = null;
+        List<EnvironmentPathInfo>? pathInfos = null;
         if (paths is { Length: > 0 })
         {
-            pathInfos = new List<object>();
+            pathInfos = new List<EnvironmentPathInfo>();
             foreach (var raw in paths)
             {
                 var path = raw?.Trim();
@@ -93,36 +92,41 @@ public sealed class EnvironmentInfoService : IEnvironmentInfoService
                     if (File.Exists(path))
                     {
                         var fi = new FileInfo(path);
-                        pathInfos.Add(new { path, exists = true, type = "file", sizeBytes = fi.Length, sizeMB = Math.Round(fi.Length / 1024d / 1024d, 2), lastModified = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") });
+                        pathInfos.Add(new EnvironmentPathInfo(
+                            path, true, "file", fi.Length, Math.Round(fi.Length / 1024d / 1024d, 2),
+                            fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"), null));
                     }
                     else if (Directory.Exists(path))
                     {
                         var di = new DirectoryInfo(path);
-                        pathInfos.Add(new { path, exists = true, type = "directory", lastModified = di.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") });
+                        pathInfos.Add(new EnvironmentPathInfo(
+                            path, true, "directory", null, null,
+                            di.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss"), null));
                     }
-                    else pathInfos.Add(new { path, exists = false });
+                    else pathInfos.Add(new EnvironmentPathInfo(path, false, null, null, null, null, null));
                 }
-                catch (Exception ex) { pathInfos.Add(new { path, error = ex.Message }); }
+                catch (Exception ex)
+                {
+                    pathInfos.Add(new EnvironmentPathInfo(path, null, null, null, null, null, ex.Message));
+                }
             }
         }
 
-        return new
+        return new EnvironmentInfoResult
         {
-            os = RuntimeInformation.OSDescription,
-            osArchitecture = RuntimeInformation.OSArchitecture.ToString(),
-            processArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
-            workingDirectory = workDir,
-            dotnet = new { version = dotnetVersion, sdks = dotnetSdks, runtimes = dotnetRuntimes },
-            visualStudio = vsInfo,
-            msvc = new
-            {
+            Os = RuntimeInformation.OSDescription,
+            OsArchitecture = RuntimeInformation.OSArchitecture.ToString(),
+            ProcessArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
+            WorkingDirectory = workDir,
+            Dotnet = new DotnetToolchain(dotnetVersion, dotnetSdks, dotnetRuntimes),
+            VisualStudio = (VisualStudioInfo)vsInfo,
+            Msvc = new MsvcToolchain(
                 clOnPath,
-                clInVsInstalls = clInVs,
-                note = clOnPath is null && clInVs.Count == 0
+                clInVs,
+                clOnPath is null && clInVs.Count == 0
                     ? "cl.exe not found on PATH or under VS installs. For C++ builds, run from a Developer Command Prompt or call vcvarsall.bat first."
-                    : null,
-            },
-            paths = pathInfos,
+                    : null),
+            Paths = pathInfos,
         };
     }
 
