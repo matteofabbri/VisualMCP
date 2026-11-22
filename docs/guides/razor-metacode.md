@@ -1,6 +1,6 @@
-[Docs home](../README.md) › Guides › **Razor, metacode and decompilation**
+[Docs home](../README.md) > Guides > **Razor and metacode**
 
-# Razor, metacode and decompilation
+# Razor and metacode
 
 Three ways of reading code that is not plain C# in a Roslyn project: Razor pages, canonical pseudocode,
 and compiled assemblies (managed or native).
@@ -139,10 +139,9 @@ metacode_compare    leftPath=OrderService.cs rightPath=OrderService.kt.mc
 |---|---|
 | C# | `language=cs` or a `.cs` path — Roslyn syntax only, no compilation, no solution |
 | Visual Basic | `language=vb` or a `.vb` path |
-| Java | `language=java` or a `.java` path — also what JADX writes |
+| Java | `language=java` or a `.java` path |
 | JavaScript | `language=js` or a `.js`/`.mjs`/`.cjs`/`.jsx` path — an ES module first, a classic script second |
 | Razor / Blazor | `language=razor` or a `.cshtml`/`.razor` path |
-| Ghidra snapshot | A `.json` with `imageBase` + `functions`, or `language=ghidra` |
 | Canonical pseudocode | `language=pseudo` or a `.mc` path |
 
 JavaScript is parsed by Acornima (the .NET port of acorn) and lowered here, so the language is read whole:
@@ -167,56 +166,13 @@ contains Python and C++ AST-JSON readers, and they are part of the default pipel
 what you want back; all of them also take a dump you supply. Rust joins the other way round: its reader
 parses the source itself, so a `.rs` path (or `language=rust`) is lowered with no toolchain at all.
 
-### Decompiling managed assemblies
+### Decompilation belongs to REA
 
-| Tool | What it does |
-|---|---|
-| `decompile_type` | One type from a `.dll` back to C#, with ILSpy |
-| `decompile_assembly` | A whole module, or a filtered/paged set of types; can export one file per type |
-| `inspect_assembly` | The public API — types, base types, interfaces, members, signatures — without running anything |
-| `decompile_to_metacode` | ILSpy → C# → the metacode model, printed as pseudocode instead of C# |
-| `decompile_package_type` / `inspect_package` | The same, starting from a NuGet package id and version |
-
-`decompile_to_metacode` reports the type count, hidden types and errors, and can page through a large
-assembly with `skip`/`maxTypes`. It is the right tool when you want to understand *what a library does*
-without reading unfamiliar C# idioms.
-
-### Recovering native binaries
-
-`analyze_native_binary` runs **Ghidra headless** on a PE/ELF/Mach-O file, exports every function's
-decompiled C, normalizes it and lowers it into the same model:
-
-```
-analyze_native_binary  binaryPath=C:\Windows\System32\notepad.exe maxFunctions=5
-```
-
-- It is a **real external run**: tens of seconds, bounded by `timeoutSeconds` (the whole process tree is
-  killed) and Ghidra's own `analysisTimeoutSeconds`.
-- Narrow with `function=` (name or entry address) or `maxFunctions`.
-- The result includes the prototype, the entry address, the snapshot path and the log path.
-- The snapshot is re-readable by `metacode_translate` **without Ghidra**.
-- Ghidra is installed on demand into the per-user tools folder when no installation is found; point at
-  an existing copy with `ghidraHome`, `headlessPath` or `GHIDRA_INSTALL_DIR`, and optionally a JDK
-  through `javaHome` (Ghidra needs JDK 21+).
-- The run is also persisted in the solution database: `native_artifact` (one row per binary, keyed on
-  its SHA-256), `native_function` (Ghidra's C plus canonical pseudocode and complexity per function)
-  and `native_call` (the call edges). `save=false` prints only. `metacoding action=decompile` on a
-  file with no CLR metadata takes the same route automatically.
-
-### Decompiled code lives in the same AST
-
-`metacoding action=decompile` stores what it decompiles in the **same tables** as the solution's own
-code (`mc_document`, `mc_tree`, `mc_node`): managed types under `assembly://<file>/<type>`, a native
-image's functions under `native://<file>`. Every row carries two provenance columns — `source_path`
-(the source file, or the **binary** for decompiled code) and `decompiled` (0 = read, 1 = decompiled) —
-so `metacode_index`, the complexity report and a raw SQL query never confuse the two. The solution's own
-files are all in the store too: a text file no frontend reads (a README, a `.csproj`, a JSON config) is
-a single `file` node describing it, not a gap.
-
-After the binary, the folder it came from is swept into the same AST (`siblings`, on by default): its
-text files are read, its other managed assemblies decompiled, and up to two native images handed to
-Ghidra. The sweep is bounded by `maxSiblings` (default 25 files) and its result comes back as a `sweep`
-object with the counts and the reasons anything was skipped.
+This server does not decompile a binary. Inspecting a compiled assembly's metadata is
+`inspect_assembly` / `inspect_assemblies` / `find_assembly_api`, and `disassemble` prints IL;
+the C# of a binary, the recovery of a native image and the packaging of either as evidence are
+REA's jobs (`inspect_managed_artifact`, `decompile_all`, `batch_decompile`,
+`import_managed_reconstruction`), which the `visualmcp` skill installs alongside this server.
 
 ### Metacode limits
 
@@ -231,11 +187,7 @@ object with the counts and the reasons anything was skipped.
   tagged template, a dynamic `import()` and an object literal with a spread or an accessor stay `RAW[js]`;
   `for … in`, `>>>`, an optional call and a generator are lowered with a `LossyLowering` that says what was
   lost. A re-export is printed as the import it mirrors.
-- Decompiled code is **text**. Rename, navigation and the semantic analysis tools operate on source
-  documents, not on decompiled output.
-- ILSpy reconstructs C# from IL; the result is readable but not the original source, and names can be
   compiler-generated.
-- Ghidra's analysis is heuristic. A recovered prototype is a best effort, not ground truth.
 
 ---
 

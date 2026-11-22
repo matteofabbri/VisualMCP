@@ -81,21 +81,6 @@ public static class DashboardCatalogue
 
         new("package_dependency", "NuGet dependencies", "Packages",
             "The edges of that graph: which package pulls which one in, and at which version."),
-
-        new("decompiled_artifact", "Decompiled artifacts", "Artifacts",
-            "Assemblies decompiled to source under .visualMCP, keyed on the module version id, so the " +
-            "same binary is never decompiled twice."),
-
-        new("native_artifact", "Native binaries", "Artifacts",
-            "Native images Ghidra analyzed: the file, its SHA-256, the processor language, entry point and " +
-            "image base, how many functions were recovered and where Ghidra lived."),
-
-        new("native_function", "Native functions", "Artifacts",
-            "One row per recovered function: its name, entry address, prototype, Ghidra's decompiled C, the " +
-            "canonical pseudocode the model gives it, and its cyclomatic/cognitive complexity."),
-
-        new("native_call", "Native call edges", "Artifacts",
-            "Who calls whom in a recovered native image, by entry address — the graph Ghidra saw."),
     ];
 
     public static DashboardCatalogueEntry? Find(string? table) =>

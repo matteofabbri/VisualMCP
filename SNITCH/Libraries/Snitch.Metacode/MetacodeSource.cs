@@ -8,13 +8,12 @@ namespace Snitch.Metacode;
 /// </summary>
 public sealed class MetacodeSource
 {
-    private MetacodeSource(string text, string? path, MetacodeLanguage? language, SyntaxTree? roslyn, string? format = null)
+    private MetacodeSource(string text, string? path, MetacodeLanguage? language, SyntaxTree? roslyn)
     {
         Text = text;
         Path = path;
         Language = language;
         Roslyn = roslyn;
-        Format = format;
     }
 
     public string Text { get; }
@@ -26,13 +25,6 @@ public sealed class MetacodeSource
 
     /// <summary>A parsed C# tree, when the caller already has one; the C# frontend prefers it to text.</summary>
     public SyntaxTree? Roslyn { get; }
-
-    /// <summary>
-    /// The concrete format when two frontends share a language label. Today only
-    /// <c>"ghidra"</c> — a snapshot produced by Ghidra headless, which is C-like but is not a C++
-    /// translation unit and must not be handed to the C++ frontend.
-    /// </summary>
-    public string? Format { get; }
 
     public string Name => Path is null
         ? "<input>"
@@ -97,14 +89,6 @@ public sealed class MetacodeSource
 
     private static string Head(string text) => text[..Math.Min(text.Length, 4096)];
 
-    /// <summary>
-    /// A Ghidra headless snapshot (the JSON <c>ExportNativeGraph.java</c> writes). It has no language
-    /// of its own — it holds C that Ghidra reconstructed — so the language stays null and the format
-    /// says which frontend reads it.
-    /// </summary>
-    public static MetacodeSource FromGhidra(string json, string? path = null) =>
-        new(json, path, null, null, Snitch.Metacode.Decompilation.GhidraFrontend.FormatName);
-
     /// <summary>The canonical pseudocode this library renders — the format for everything else.</summary>
     public static MetacodeSource FromPseudocode(string text, string? path = null) =>
         new(text, path, MetacodeLanguage.Pseudocode, null);
@@ -113,10 +97,7 @@ public sealed class MetacodeSource
     public static MetacodeSource FromRazor(string text, string? path = null) =>
         new(text, path, MetacodeLanguage.Razor, null);
 
-    /// <summary>
-    /// Java source text — what <see cref="Decompilation.JadxService"/> writes when it decompiles a
-    /// .class/.dex/.jar/.apk, and what a Java project's own .java file contains.
-    /// </summary>
+    /// <summary>Java source text: a Java project's own .java file.</summary>
     public static MetacodeSource FromJava(string text, string? path = null) =>
         new(text, path, MetacodeLanguage.Java, null);
 
@@ -143,8 +124,8 @@ public sealed class MetacodeSource
     /// Reads a file and infers the source language from the extension: <c>.cs</c>, <c>.vb</c>,
     /// <c>.java</c>, <c>.rs</c>, the JavaScript extensions (<c>.js</c>, <c>.mjs</c>, <c>.cjs</c>, <c>.jsx</c>),
     /// <c>.cshtml</c>/<c>.razor</c> and the canonical-pseudocode extensions. A <c>.json</c>
-    /// file is sniffed for the three dumps this library reads — a Ghidra snapshot (an image base plus a
-    /// function list), a clang AST dump and a CPython <c>ast</c> dump. A <c>.py</c> or <c>.cpp</c>
+    /// file is sniffed for the two dumps this library reads — a clang AST dump and a CPython
+    /// <c>ast</c> dump. A <c>.py</c> or <c>.cpp</c>
     /// <em>source</em> has no reader: those frontends read the dump, and the dumper is run by the host
     /// (<c>translate_python_file</c> / <c>translate_cpp_file</c>, <c>metacode_translate</c> on that path).
     /// </summary>
@@ -169,8 +150,6 @@ public sealed class MetacodeSource
             case ".cshtml" or ".razor":
                 return FromRazor(text, path);
             case ".json":
-                if (Snitch.Metacode.Decompilation.GhidraSnapshot.LooksLikeSnapshot(text))
-                    return FromGhidra(text, path);
                 if (LooksLikeCppAst(text))
                     return FromCppAst(text, path);
                 if (LooksLikePythonAst(text))

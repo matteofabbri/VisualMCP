@@ -67,12 +67,10 @@ public static class SnitchServiceCollectionExtensions
         services.AddSingleton<Execution.IDiskUsageService, Execution.DiskUsageService>();
         services.AddSingleton<Execution.IExtractBuildLogErrorsService, Execution.ExtractBuildLogErrorsService>();
         services.AddSingleton<Scaffolding.IScaffoldService, Scaffolding.ScaffoldService>();
-        // Decompilation is registered by AddSnitchMetacode(): the implementation lives in
-        // Snitch.Metacode, which registers it next to the model it produces.
+        // Binary inspection is metadata-only: the API of an assembly, never its C#. Decompilation
+        // belongs to REA (the visualmcp skill installs it and routes there).
         services.AddSingleton<Languages.CSharp.Reflection.IInspectAssemblyService, Languages.CSharp.Reflection.InspectAssemblyService>();
         services.AddSingleton<Languages.CSharp.Packages.INuGetPackagesService, Languages.CSharp.Packages.NuGetPackagesService>();
-        // PackageInspectionService is registered by AddSnitchMetacode(): its DecompilePackageType chains
-        // into the decompiler, which lives in Snitch.Metacode.
         services.AddSingleton<Languages.CSharp.Navigation.INavigationService, Languages.CSharp.Navigation.NavigationService>();
         services.AddSingleton<Languages.CSharp.Analysis.IRunCodeAnalysisService, Languages.CSharp.Analysis.RunCodeAnalysisService>();
         // The boundaries of a static call graph, made explicit: reflective lookups, generated trees, the

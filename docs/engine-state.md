@@ -18,16 +18,16 @@ Legend: ✅ done · 🟡 partial · ⬜ missing · ❌ out of scope by choice.
 | **Visual Basic layer** (`simplify_vb_code`) | `SNITCH\Languages\VB\Style\` (`VbStyleLanguage.cs`, `VbBlocks.cs`, `VbStyleRewrites.cs`, `VbStyleRewrites.Expressions.cs`, `VbStyleRewrites.Statements.cs`, `VbStyleRewrites.Members.cs`, `VbStyleRewrites.Parameters.cs`, `VbStyleRewrites.Layout.cs`, `VbStyleFacts.cs`, `VbStyleRewriteCatalog.cs`, `VbSimplifyCodeService.cs`) + `VbServiceCollectionExtensions.AddSnitchVisualBasic()` | ✅ **41 VB ids** and **8** listed with their reason; same `StyleRewriteService`, so same gate and same edit history. A VB member is a statement, so `VbBlocks` also reads a type block's member list — that is what lets the modifier, accessibility, `ReadOnly`, auto-property and unused-member rules splice a declaration |
 | MCP tool | `simplify_code(scope, filePath, projectName, rules, dryRun)` for C# · `simplify_vb_code(scope, filePath, projectName, rules, dryRun)` for VB | ✅ two distinct tools: the container holds one style service per language (`ISimplifyCodeService` / `IVbSimplifyCodeService`), so neither can shadow the other |
 | **Context action** (`context_action`) | `SNITCH\Languages\CSharp\ContextActions\` (`ContextActionService.cs` + eight partials) and `SNITCH\Languages\VB\ContextActions\` (`VbContextActionService.cs` + six partials) | ✅ **41 C# ids** in the families that neither the IDE rewrites nor the refactorings reached (import, guards, surround-with, string conversions, LINQ both ways, StringBuilder, patterns, extension block), and **33 of them for VB** through `VbContextActionService` — the ones with a VB spelling; the C#-syntax ids are refused with the reason. Every action resolves its target from a line, previews, and goes through the compiler gate; the inventory of ReSharper's 307 C# context actions is in [resharper-context-actions.md](resharper-context-actions.md) |
-| **Decompilation → metacode** | `SNITCH\Libraries\Snitch.Metacode\Decompilation\` (`DecompileService.cs` with `IDecompileService` + `IMetacodeDecompileService`, `MetacodeDecompilation.cs`) + `SnitchMetacodeServiceCollectionExtensions.AddSnitchMetacode()` | ✅ ILSpy's C# goes through `CSharpFrontend` and yields a `MetacodeDocument` + pseudocode per type; tool `decompile_to_metacode`. This extension is the only one that registers `IDecompileService` and `IPackageInspectionService` (removed from `AddSnitch`) |
-| **Native binary → metacode** | `SNITCH\Libraries\Snitch.Metacode\Decompilation\` (`GhidraService.cs`, `GhidraFrontend.cs`, `GhidraC.cs`, `GhidraSnapshot.cs`) | ✅ Ghidra headless (temporary project, `ExportNativeGraph.java`, timeout that kills the process tree, `JAVA_HOME_OVERRIDE` with one retry) + C normalization and re-read through `PseudocodeFrontend`; tool `analyze_native_binary`, snapshot re-readable by `metacode_translate` |
-| **Java binary → metacode** | `SNITCH\Libraries\Snitch.Metacode\Decompilation\` (`JadxService.cs`, `JadxInstaller.cs`, `JavaArchiveDetector.cs`) and `Frontends\JavaFrontend.cs` | ✅ JADX CLI (cross-platform `jadx-<version>.zip` installed on demand into the per-user tools folder, `HostSystem` picks `bin/jadx.bat` / `bin/jadx`, JDK located like Ghidra's) → `.java` sources → a recursive-descent Java reader → `MetacodeDocument` per decompiled file under `java://<archive>/<unit>`; `metacoding action=decompile` routes `.class`/`.dex`/`.jar`/`.apk`/`.aar`/… here |
+
+
+
 | Compiler gate | `StyleRewriteService.ErrorsAsync` (`StyleRewriteService.cs:608`): per project, all documents together and then one by one to isolate the culprit; the refused file is left untouched | ✅ per document, **not** per single change |
 | Output formatting | `Formatter.FormatAsync(..., Formatter.Annotation)`: reformats **only** the nodes the engine produced, not the file | ✅ |
 | Options channel | `StyleOptions` reads **five** C# keys from `AnalyzerConfigOptions` (`CSharpStyleLanguage.cs:49-73`): `csharp_prefer_braces`, `csharp_preferred_modifier_order`, `csharp_style_namespace_declarations`, `dotnet_style_prefer_foreach_explicit_cast_in_source`, `dotnet_style_require_accessibility_modifiers`; the VB layer reads three of its own (`visual_basic_preferred_modifier_order`, `dotnet_style_require_accessibility_modifiers`, `visual_basic_style_prefer_isnot_expression`) | 🟡 five C# keys and three VB ones out of all the IDE options |
 | **Symbol index** | `SNITCH\Libraries\Snitch.Metacode\Symbols\` (`SymbolIndexBuilder`, `CSharpSymbolIndexFrontend`, `SymbolIndexStore`, `SymbolIndexService`) + tables `si_symbol`, `si_usage`, `si_metacode`, `si_document` in `metacode.db`; tool `reference_index` (`build`/`status`/`find`/`describe`/`refs`/`callers`/`callees`/`hierarchy`/`outline`/`metacode`/`unused`) | ✅ incremental by content hash: where a member is declared, every use **with how it is used** (`call`, `read`, `write`, `instantiate`, `inherit`, `implement`, `override`, `attribute`, …), the member that contains it, and the **metacode tree** of every declaration ([metacode.md](metacode.md#the-symbol-index)) |
-| **Sources in the database** | tables `source_document` + `mc_document`/`mc_tree`/`mc_node` in `metacode.db`, written by the metacode index (the same pass that reads the file) | ✅ every **text file** of the solution — Roslyn documents in any language, Razor read from disk, and `README`/`.csproj`/`.json` — with text, language, hash and timestamp; a file with no frontend still lands here **and in the AST** as a `File` node, and every AST row carries `source_path` (file or binary) and the `decompiled` flag, so source code and decompiled code coexist without being confused |
+| **Sources in the database** | tables `source_document` + `mc_document`/`mc_tree`/`mc_node` in `metacode.db`, written by the metacode index (the same pass that reads the file) | ✅ every **text file** of the solution — Roslyn documents in any language, Razor read from disk, and `README`/`.csproj`/`.json` — with text, language, hash and timestamp; a file with no frontend still lands here **and in the AST** as a `File` node, and every AST row carries `source_path` and the `decompiled` flag (false for every row this server writes) |
 | Package facts | tables `package_fact` and `package_dependency` + tool `package_facts` | ✅ from `obj/project.assets.json`, with no restore and no network |
-| Decompiled artifacts | table `decompiled_artifact` + `decompile_assembly(persist=true)` | ✅ keyed on MVID, reused |
+
 | Edit history | table `applied_edit` + tool `edit_history`, with the previous text compressed | ✅ and revertible |
 | Undo | tool `revert_edit` on the history id, checking that the file has not changed since | ✅ |
 | Call log | table `command_log` + tool `command_log` | ✅ |
@@ -187,10 +187,10 @@ database created before the column existed.
 | Reference index (symbol → documents and spans) | ✅ | file hash, rebuilt only for changed files | `who` (who uses a symbol), `unused` (non-public members never referenced), impact of a change |
 | **Metacode AST** | ✅ | path + declaration_key + node_id | every node of every declaration (`parent_id`, `slot`, `ordinal`, `depth`, span, JSON payload): a structural question is a query, and `metacode_index action=ast` returns it nested. A type nests its members, so a member's nodes appear twice — the price of per-declaration completeness |
 | NuGet package facts (resolved version, TFM, edges) | ✅ | id + version + TFM, from `project.assets.json` | "this API exists in the version we target", who pulls a package in |
-| Decompiled artifacts | ✅ | assembly MVID | the decompiled output is not lost and ILSpy is not run twice |
+
 | **Incremental compilation cache** | ✅ | references already closed + per-file hash (`SNITCH/Languages/Gate/CompilationCache.cs`) | makes per-change isolation in the gate cheap. Note: Roslyn trees are not serializable, so a cross-process "parse cache" does not exist — what can be persisted is the fingerprint, and that is what is there |
-| **Public surface per package version** | ⬜ | id + version | requires reading the package assemblies: it builds on the decompiled artifacts, so it comes later |
-| **Synthetic solution from the decompiled output** | ❌ | — | the native (Ghidra) pipeline that built it is no longer in this repo: the store is ready (artifacts per MVID) if it comes back |
+
+
 
 Operational note: **the store files are no longer tracked by git** (they left the index): binary files that
 change on every call dirty every diff, and the folder is recreated when needed.
@@ -202,7 +202,7 @@ change on every call dirty every diff, and the folder is recreated when needed.
 | Step | State | Cost | Unlocks |
 |---|---|---|---|
 | 1. Document fingerprints + reference index | ✅ done | medium | `who`, `unused`, impact of a change; and it is the key to an incremental gate |
-| 2. Decompiled artifacts per MVID | ✅ done | small | the decompiled output is reused instead of rerunning ILSpy |
+
 | 3. Package facts + graph | ✅ done | small | resolved version per TFM, who pulls a package in |
 | 4. Edit history with the text + `revert_edit` | ✅ done | small | every write is undoable (if the file has not changed since) |
 | 5. Incremental compilation cache for the gate | ✅ done (`SNITCH/Languages/Gate/CompilationCache.cs`) | medium | per-change isolation: a wrong rule stops refusing the whole file |
@@ -230,8 +230,6 @@ change on every call dirty every diff, and the folder is recreated when needed.
   for what nobody uses.
 - Packages and dependencies: `package_facts(action=list|dependencies)` after an `action=refresh`.
 - History and undo: `edit_history` (every row says whether it is `revertible`) and `revert_edit(id)`.
-- Decompilation to pseudocode: `decompile_to_metacode(assemblyPath, typeFullName=…)` returns the header with
-  `type(s)`, `hidden` and `error(s)`; `analyze_native_binary` returns the recovered functions, the snapshot
-  and log paths and the `RAW`/`MC0008` diagnostics.
+- Binary decompilation belongs to REA: `inspect_managed_artifact` / `inspect_managed_members` for metadata, `decompile_all` / `batch_decompile` for code, `import_managed_reconstruction` to keep it as evidence.
 - Where every number in this document comes from: `StyleRewriteCatalog.cs`, `VisualMcpStore*.cs` and the
   tests in `src/VisualMCP.Tests/` (`SimplifyCode*.cs`, `SolutionStoreTests.cs`).

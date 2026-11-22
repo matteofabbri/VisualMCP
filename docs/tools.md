@@ -2,7 +2,7 @@
 
 # Tool catalogue
 
-VisualMCP exposes **429 tools**. This page lists every one of them, grouped by what you are trying to
+VisualMCP exposes **422 tools**. This page lists every one of them, grouped by what you are trying to
 do. It is a map, not the full schema: each tool's exact arguments, defaults and required fields are in
 the client (and live at `http://127.0.0.1:4677/tools` while the server runs).
 
@@ -23,7 +23,7 @@ Conventions:
 [Debugging](#debugging) · [Benchmarks](#benchmarks) · [Profiling](#profiling) ·
 [NuGet and packages](#nuget-and-packages) · [Modernization](#modernization) ·
 [EF Core](#ef-core) · [Razor and Blazor](#razor-and-blazor) · [XAML](#xaml) · [SQL](#sql) ·
-[Decompilation and reflection](#decompilation-and-reflection) · [Metacode](#metacode) ·
+[Binary inspection and IL](#binary-inspection-and-il) · [Metacode](#metacode) ·
 [Git](#git) · [GitHub](#github) · [Docker](#docker) · [Kubernetes and Helm](#kubernetes-and-helm) ·
 [Node and JavaScript/TypeScript](#node-and-javascripttypescript) · [Planning](#planning) ·
 [Automation and protocols](#automation-and-protocols) · [Maintenance](#maintenance) ·
@@ -115,7 +115,7 @@ Conventions:
 | `framework_entry_points` | The members a framework calls by convention — MVC actions, hub methods, hosted services, Blazor lifecycle, EF overrides, tests — with the reason |
 | `find_reflection_usage` | Reflective lookups (`Activator`, `Type.GetType`/`GetMethod`, `Assembly.Load`, …) with the name each uses — a literal, `nameof`, `typeof` or a constant concatenation — and whether it resolves to a declaration in the solution (simple or metadata name) |
 | `list_generated_sources` | Source generators a project references and the syntax trees they emit, which live in the compilation but not as documents; `symbol=` searches the declarations inside those trees, `includeSource=true` returns each tree's text or each match's code. `find_symbol`/`read_symbol` fall back to these trees |
-| `find_external_usages` | The used surface of assemblies outside the solution: types, members, call sites, per-assembly summary with version and path (the handoff to `decompile_type`/`assembly_workspace` for the internals) |
+| `find_external_usages` | The used surface of assemblies outside the solution: types, members, call sites, per-assembly summary with version and path (REA decompiles the internals) |
 | `verify_change` | Run the suite on the working tree and on a git revision in a detached worktree, then diff the outcomes test by test: regressions, fixes, new/removed tests, verdict |
 | `find_breaking_changes` | Removed or re-signed public/protected members between a git revision and the working tree |
 | `get_quality_trend` | Did a branch make the code better or worse: two revisions (or `to=worktree`) measured with one syntactic rule set — average complexity per method, methods over 10/20, long methods, TODOs, size as context — with improved/regressed/unchanged and the files that moved most. Nothing is compiled, so a revision that no longer builds is still comparable |
@@ -365,7 +365,6 @@ dotnet-stack or dotnet-monitor. Full workflows in [Profiling](guides/profiling.m
 | `locate_nuget_package` | Find a package's DLLs in the local NuGet cache, grouped by target framework |
 | `inspect_package` | One-shot: locate a package and list its public API, without running it |
 | `inspect_packages` | The same for several packages (`id` or `id@version`) in one call |
-| `decompile_package_type` | One-shot: locate a package and decompile one type to C# |
 | `search_nuget_packages` | Search the nuget.org gallery by id or keywords: version, description, downloads, authors, tags |
 | `nuget_sources` | ✎ List, add, update, remove, enable or disable the package sources through `dotnet nuget`; credentials are passed to NuGet and never echoed back |
 | `add_nuget_package` | ✎ Add a package reference and restore |
@@ -476,32 +475,31 @@ compiler's own `FS####` diagnostics.
 | `fsharp_symbols` | The lexical symbol table: `outline` a file (modules, namespaces, types, union cases, record fields, `let` bindings and members with their positions), `find` a name, `refs` every occurrence — before it in the same file, and in the files that `open` its module — `unused` the declarations nothing reads, and `rename` one declaration plus the references the table resolved (lexical, no compiler gate; previews unless `dryRun=false`). A name table, not a compiler: shadowing inside a match arm and a module abbreviation are outside it |
 | `analyze_fsharp` | Findings `FS0001`–`FS0010`: a tab in the indentation, `Option.get`/`Option.Value`, `List.head`/`Seq.head` and friends, `Unchecked.defaultof`/`unbox`, comparison with `null`, a catch-all `with _ ->`, `let mutable`, `printf`/`printfn`, `failwith`, a duplicated `open` |
 
-## Decompilation and reflection
+## Binary inspection and IL
+
+Decompilation is not part of this server: the `visualmcp` skill hands binary and .NET
+decompilation to **REA** (`rea-agents`) — `inspect_managed_artifact`, `inspect_managed_members`,
+`decompile_all`, `batch_decompile`, `import_managed_reconstruction`. These tools read metadata, or
+disassemble, without running a decompiler.
 
 | Tool | What it does |
 |---|---|
 | `inspect_assembly` | A compiled `.dll`'s public API: types, base types, interfaces, members and signatures; metadata only |
 | `inspect_assemblies` | The same for several assemblies in one call |
 | `find_assembly_api` | Regex search over type and member names; matching types come back with their members, and a member match names its type |
-| `decompile_type` | Decompile one type from an assembly to C# with the ILSpy engine |
-| `decompile_types` | The same for several types of one assembly in one call |
-| `assembly_workspace` | Decompile an assembly INTO a Roslyn workspace (one document per type, cached per MVID) and navigate it: `load`, `list`, `search` (CamelHumps too), `source`, `il` (the same symbol as IL — the C#↔IL toggle), `references`, `outline`, `unload` |
-| `decompile_assembly` | Decompile a whole module, or a filtered/paged set of types; can write one file per type |
-| `disassemble` | The IL view of a module: each method body decoded into instructions with the metadata tokens resolved (`call System.String::Concat`, the `ldstr` literals), filtered by type and method; `assembly_workspace action=il` returns the same view for a symbol that was found in its decompiled workspace |
+| `disassemble` | The IL view of a module: each method body decoded into instructions with the metadata tokens resolved (`call System.String::Concat`, the `ldstr` literals), filtered by type and method |
 
 ## Metacode
 
 | Tool | What it does |
 |---|---|
-| `metacode_translate` | Lower C#, Visual Basic, Java, JavaScript, Rust, Python, C/C++, a Razor page, a Ghidra snapshot or canonical pseudocode into one pseudocode language, with `RAW` constructs and diagnostics listed; a `.py`/`.cpp` path is put through its dumper first (a C++ one with `filter`/`clangArgs`), a `.rs` path is read directly with no toolchain |
+| `metacode_translate` | Lower C#, Visual Basic, Java, JavaScript, Rust, Python, C/C++, a Razor page or canonical pseudocode into one pseudocode language, with `RAW` constructs and diagnostics listed; a `.py`/`.cpp` path is put through its dumper first (a C++ one with `filter`/`clangArgs`), a `.rs` path is read directly with no toolchain |
 | `metacode_compare` | Translate two sources and diff the canonical text line by line — the "same algorithm?" check, Python, C++ and Rust included; leading indentation is ignored when aligning, so a C# method compares with the C++ function it ports |
-| `metacode_index` | The solution's metacode persisted in `.visualMCP/visualmcp.db`: status, build, model-level cyclomatic/cognitive complexity, stored trees, and the complete AST (`ast`: every node with parent link, property slot, position, depth, span and payload) |
+| `metacode_index` | The solution's metacode persisted in `.visualMCP/metacode.db`: status, build, model-level cyclomatic/cognitive complexity, stored trees, and the complete AST (`ast`: every node with parent link, property slot, position, depth, span and payload) |
 | `metacode_generate` | Generate C# from pseudocode, a stored tree or a file; what C# cannot express is lowered with a diagnostic |
 | `translate_python_file` | Translate a `.py` file into canonical pseudocode (runs CPython's `ast` dumper, or accepts a supplied dump) |
 | `translate_cpp_file` | Translate a C/C++ file into canonical pseudocode (runs `clang -ast-dump=json`, or accepts a supplied dump) |
-| `decompile_to_metacode` | Decompile a .NET assembly with ILSpy and print it as canonical pseudocode instead of C# |
-| `analyze_native_binary` | Run Ghidra headless on a native binary and print recovered functions as pseudocode with prototype and entry address; the run is also persisted in `native_artifact` / `native_function` / `native_call` (`save=false` to skip) |
-| `metacoding` | ✎ preview Write through the model: `decompile` (a managed assembly becomes metacode trees in the solution database, a native binary is routed to Ghidra and stored in the native tables), `rewrite` (replace a declaration from pseudocode), `insert` (add a generated member). Compiler-gated; mechanical style fixes stay in `simplify_code` |
+| `metacoding` | ✎ preview Write through the model: `rewrite` (replace a declaration from pseudocode), `insert` (add a generated member). Compiler-gated; mechanical style fixes stay in `simplify_code` |
 
 ## Git
 

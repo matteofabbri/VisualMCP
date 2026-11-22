@@ -94,15 +94,6 @@ text_index       action=build
 `reference_index(action=status)` says what is stored. Reloading the solution (`load_solution`) also
 refreshes the semantic model.
 
-### Ghidra is not found
-
-`analyze_native_binary` (and `metacoding action=decompile` on a native binary) installs Ghidra on
-demand: the latest public release is downloaded from GitHub and extracted under the per-user tools
-folder (`%LOCALAPPDATA%\VisualMCP\tools` on Windows, the equivalent local data folder elsewhere). If
-the download is blocked, set `GHIDRA_INSTALL_DIR` or pass `ghidraHome`/`headlessPath` and nothing is
-downloaded. Ghidra still needs a JDK 21+: set `JAVA_HOME`/`JAVA_HOME_OVERRIDE` or pass `javaHome`. The
-failure text names the log, and `save=false` keeps a run out of the solution database.
-
 ### GitHub tools fail
 
 The `gh_*` tools shell out to the GitHub CLI. Install it and run `gh auth login` once. `github` is a raw
@@ -211,10 +202,7 @@ diagnostics still come through `build_project`). The JavaScript/TypeScript toolc
 the project's own npm/pnpm/yarn (`node_info`, `node_install`, `node_script`), and
 `node_typecheck`/`node_lint` interpret `tsc` and `eslint`; Kubernetes and Helm go through `k8s_*`.
 None of these layers replaces a compiler: a scanner proves the shape of a line, never a binding, a type
-or a schema. The full table is [other languages and file kinds](resharper-codemaid-coverage.md#other-languages-and-file-kinds). C#,
-Razor, decompiled assemblies and Ghidra snapshots are all inputs to metacode.
-
-**Do I need Visual Studio?**
+or a schema. The full table is [other languages and file kinds](resharper-codemaid-coverage.md#other-languages-and-file-kinds). C#, Visual Basic, Java, Razor, JavaScript, Rust and the Python/C++ AST dumps are all inputs to metacode.`r`n`r`n**Do I need Visual Studio?**
 
 No. You need the .NET 10 SDK. Visual Studio is only relevant to `get_environment_info` (which reports it
 if present) and to the post-build install hook in the project file.
@@ -224,14 +212,13 @@ if present) and to the post-build install hook in the project file.
 Yes. Both platforms have their own installer — `scripts/install.sh` (POSIX sh) mirrors `scripts/install.ps1`
 with the same scopes and config shapes — and the server adapts at runtime: `run_command` and `run_plan`
 default to bash off Windows (`cmd` and Windows PowerShell are refused with a clear error), `self_update`
-downloads the asset for the running platform and swaps it with a POSIX shell helper, `debug_install`
-picks the linux/osx netcoredbg build, Ghidra's `analyzeHeadless` (not the `.bat`) is used, and
+downloads the asset for the running platform and swaps it with a POSIX shell helper, `debug_install` picks the linux/osx netcoredbg build, and
 `stop_server` reads `/proc`/`ps` instead of WMI. The routing guard on Linux/macOS is a mode of the
 server binary itself (`VisualMCP --hook pre-tool-use`), so it needs no interpreter of its own.
 
 **How many tools are there?**
 
-375 in this revision. The live list is `capability_report` (with per-area counts), `http://127.0.0.1:4677/tools`
+422 in this revision. The live list is `capability_report` (with per-area counts), `http://127.0.0.1:4677/tools`
 (everything, with schemas), or the [tool catalogue](tools.md).
 
 **How do I update?**

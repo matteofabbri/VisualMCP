@@ -1,4 +1,3 @@
-using Snitch.Metacode.Decompilation;
 using Snitch.Metacode.Frontends;
 using Snitch.Metacode.Passes;
 using Snitch.Metacode.Rendering;
@@ -17,12 +16,11 @@ public sealed class MetacodeTranslator
     /// (Roslyn for the first two, this library's recursive-descent reader for Java), JavaScript (Acornima,
     /// an ECMAScript parser), Rust (this library's own recursive-descent reader), Razor (this repository's
     /// scanner), Python and C++ (an AST dump: <c>python -m ast</c>, <c>clang -Xclang -ast-dump=json</c>),
-    /// and canonical pseudocode and a Ghidra snapshot — the library's own formats, written by its renderer
-    /// and by its native pipeline.
+    /// and canonical pseudocode — the library's own format, written by its renderer.
     /// </summary>
     /// <remarks>
-    /// Java is here because something in this product feeds it: <see cref="Decompilation.JadxService"/>
-    /// turns a .class/.dex/.jar/.apk into .java sources. JavaScript is here because a repository beside a
+    /// Java is here because a .NET repository may hold some, and the same reader lowers the text a caller
+    /// already has. JavaScript is here because a repository beside a
     /// .NET solution usually has some, and <see cref="Frontends.JavaScriptFrontend"/> reads the source
     /// directly — the grammar is Acornima's, the lowering is this library's. Rust is here for the same
     /// reason and has no external tool at all: <see cref="Frontends.RustFrontend"/> is a recursive-descent
@@ -33,6 +31,7 @@ public sealed class MetacodeTranslator
     /// it for a <c>.py</c> or a <c>.cpp</c> path. They are listed here because a dump is a
     /// <see cref="MetacodeSource"/> like any other; a reader listed here still claims only its own language,
     /// never a source file that merely has the right extension (a <c>.cpp</c> is not a clang dump).
+    /// Decompiler output from a binary is not read here: that is REA's job.
     /// </remarks>
     public static MetacodeTranslator Default { get; } = new(new ILanguageFrontend[]
     {
@@ -45,7 +44,6 @@ public sealed class MetacodeTranslator
         new PythonFrontend(),
         new CppFrontend(),
         new PseudocodeFrontend(),
-        new GhidraFrontend(),
     });
 
     public MetacodeTranslator(IEnumerable<ILanguageFrontend> frontends) =>

@@ -118,8 +118,8 @@ In a .NET repository, use these instead of shell probes or reading files by hand
 | reading several files whose paths you already know | `read_files{paths[]}` — one round-trip, budgeted, per-file errors |
 | `grep` for arbitrary text in any file | `search_text{pattern, path, glob}` |
 | `grep` and then reading the file to see the code | `search_code{pattern, path}` — every hit comes back as the whole declaration, one call instead of `search_text` + `read_file` |
-| several DLLs, NuGet packages or types to read | `inspect_assemblies`, `inspect_packages`, `decompile_types` — one call each instead of a plural loop; for evidence-grade decompilation of a third-party binary, REA's `import_managed_reconstruction` |
-| keeping a decompilation, or writing code through the pseudocode model | `metacoding{action: decompile / rewrite / insert}` (mechanical style fixes stay in `simplify_code`) |
+| several DLLs or NuGet packages to read | `inspect_assemblies`, `inspect_packages` — one call each instead of a plural loop; for decompilation of a third-party binary, REA's `decompile_all` / `import_managed_reconstruction` |
+| writing code through the pseudocode model | `metacoding{action: rewrite / insert}` (mechanical style fixes stay in `simplify_code`) |
 | `ls`, `dir`, `find` | `list_directory{path}` |
 | `ls -R`, `dir /s`, "walk down this tree to see the shape" | `read_tree{path, depth, pattern}` — one call instead of one `list_directory` per level |
 | opening a type to see its members | `get_type_members` / `get_symbol_info` |

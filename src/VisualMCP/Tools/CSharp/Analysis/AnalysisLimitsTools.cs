@@ -39,7 +39,7 @@ public static class AnalysisLimitsTools
         "Which types and members of assemblies OUTSIDE the solution it actually uses, with call sites and a " +
         "per-assembly summary (version, path, distinct members, usage count, top types). The used surface is " +
         "reported, not the assembly's other internals; each assembly row carries the path and version that " +
-        "decompile_type / assembly_workspace read the internals from. " +
+        "inspect_assembly reads the internals from. " +
         "System/Microsoft framework assemblies are excluded unless includeFramework=true. Read-only.")]
     public static Task<object> FindExternalUsages(
         IExternalUsagesService service,

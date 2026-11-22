@@ -100,7 +100,7 @@ public enum MetacodeUnaryOperator
     Increment,
     Decrement,
 
-    /// <summary><c>*p</c>: the value a pointer points at — C, C++ and everything Ghidra decompiles.</summary>
+    /// <summary><c>*p</c>: the value a pointer points at — C and C++.</summary>
     Dereference,
 
     /// <summary><c>&amp;x</c>: the address of a place, the counterpart of <see cref="Dereference"/>.</summary>

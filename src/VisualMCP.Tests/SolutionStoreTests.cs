@@ -6,9 +6,9 @@ using Xunit;
 namespace VisualMCP.Tests;
 
 /// <summary>
-/// The solution store: the package facts read from project.assets.json, the decompiled artifacts keyed
-/// on the MVID, and the edit history with its revert. The symbol index has its own tests
-/// (<see cref="SymbolIndexTests"/>): it lives in Snitch.Metacode and owns its own tables.
+/// The solution store: the package facts read from project.assets.json and the edit history with its
+/// revert. The symbol index has its own tests (<see cref="SymbolIndexTests"/>): it lives in
+/// Snitch.Metacode and owns its own tables.
 /// </summary>
 public sealed class SolutionStoreTests
 {
@@ -70,42 +70,6 @@ public sealed class SolutionStoreTests
 
         Assert.Single(refresh.GetProperty("skipped").EnumerateArray());
         Assert.Contains("obj/project.assets.json", refresh.GetProperty("note").GetString());
-    }
-
-    // ── decompiled artifacts ────────────────────────────────────────────────
-    [Fact]
-    public void DecompiledArtifacts_AreKeyedOnTheMvidAndReused()
-    {
-        using var workspace = FakeWorkspace.Create(("C.cs", "internal class C { }"));
-        using var store = new VisualMcpStore(workspace);
-
-        // A copy: decompiling the assembly that is currently executing makes the metadata reader fight
-        // the loader that has it mapped, and the host dies. The copy keeps the same module version id,
-        // which is what the store keys on.
-        var assembly = Path.Combine(workspace.RootDirectory, "Probe.dll");
-        File.Copy(typeof(SolutionStoreTests).Assembly.Location, assembly, overwrite: true);
-
-        var decompile = new Snitch.Metacode.Decompilation.DecompileService(store);
-
-        var first = ResultAssert.Json(decompile.DecompileTypes(
-            assembly, "SolutionStoreTests", null, 0, 1, false, null, 100_000, persist: true));
-        ResultAssert.Succeeded(first);
-
-        Assert.True(first.GetProperty("persisted").GetBoolean());
-        var directory = first.GetProperty("outputDirectory").GetString()!;
-        var mvid = first.GetProperty("mvid").GetString()!;
-        Assert.True(Directory.Exists(directory));
-        Assert.StartsWith(workspace.RootDirectory, directory);
-        Assert.Equal(mvid, Assert.Single(store.Artifacts()).Mvid);
-
-        // Same binary: the export is returned as it is, without running the decompiler again.
-        var second = ResultAssert.Json(decompile.DecompileTypes(
-            assembly, "SolutionStoreTests", null, 0, 1, false, null, 100_000, persist: true));
-
-        Assert.True(second.GetProperty("reused").GetBoolean());
-        Assert.Equal(directory, second.GetProperty("outputDirectory").GetString());
-        Assert.Equal(mvid, second.GetProperty("mvid").GetString());
-        Assert.Single(store.Artifacts());
     }
 
     // ── edit history and revert ─────────────────────────────────────────────

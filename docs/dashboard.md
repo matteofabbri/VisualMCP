@@ -254,7 +254,7 @@ tables carry a title, an area and a description (`DashboardCatalogue`); anything
 **Other** with a generic description.
 
 The store's schema defines these tables. Some exist only after the feature that fills them has run (an
-index built, a package graph refreshed, a native binary decompiled), and they appear on the tables page
+index built, a package graph refreshed), and they appear on the tables page
 once they do.
 
 | Area | Table | What a row means |
@@ -280,10 +280,10 @@ once they do.
 | Indexes | `ti_line` | The searchable FTS5 index: one row per line, with the raw line and the identifier-split copy FTS5 actually matches. |
 | Packages | `package_fact` | The resolved package graph as the build sees it: one row per package and target framework, direct or transitive. |
 | Packages | `package_dependency` | The edges of that graph: which package pulls which one in, at which version. |
-| Artifacts | `decompiled_artifact` | Assemblies decompiled to source under `.visualMCP`, keyed on the module version id, so the same binary is never decompiled twice. |
-| Artifacts | `native_artifact` | Native images Ghidra analysed: file, SHA-256, processor language, entry point, image base, functions recovered, where Ghidra lived. |
-| Artifacts | `native_function` | One row per recovered function: name, entry address, prototype, Ghidra's decompiled C, the canonical pseudocode and its complexity. |
-| Artifacts | `native_call` | Who calls whom in a recovered native image, by entry address. |
+
+
+
+
 
 ## Query parameters
 

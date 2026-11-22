@@ -37,33 +37,6 @@ namespace Snitch.Metacode.Indexing;
 /// </remarks>
 public sealed class MetacodeIndexStore : IDisposable
 {
-    /// <summary>
-    /// The path prefix of a document that has no file: the metacode of a decompiled assembly. Those rows
-    /// live in the same tables as the solution's own code (so one query sees both), and the prefix is what
-    /// tells a refresh not to prune them — they are not documents of the solution and never will be.
-    /// </summary>
-    public const string DecompiledPrefix = "assembly://";
-
-    /// <summary>
-    /// The same idea for a native binary recovered with Ghidra: one document per image, its functions as
-    /// the declarations. The prefix keeps it out of the solution's prune for the same reason.
-    /// </summary>
-    public const string NativePrefix = "native://";
-
-    /// <summary>
-    /// A Java binary decompiled with JADX: one document per decompiled .java file, under
-    /// <c>java://&lt;archive&gt;/&lt;package/Type.java&gt;</c>. It is kept out of the solution's prune like
-    /// the other two, and it is told apart from them because its content is source recovered from a
-    /// class file, not .NET metadata and not machine code.
-    /// </summary>
-    public const string JavaPrefix = "java://";
-
-    /// <summary>Whether a stored path is a decompiled artifact rather than a document of the solution.</summary>
-    public static bool IsDecompiledPath(string path) =>
-        path.StartsWith(DecompiledPrefix, StringComparison.Ordinal)
-        || path.StartsWith(NativePrefix, StringComparison.Ordinal)
-        || path.StartsWith(JavaPrefix, StringComparison.Ordinal);
-
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SqliteConnection? _connection;
     private string? _path;
@@ -434,16 +407,14 @@ public sealed class MetacodeIndexStore : IDisposable
     }
 
     /// <summary>
-    /// Drops every document of the solution that a pass no longer finds. Decompiled artifacts
-    /// (<c>assembly://</c>, <c>native://</c>) are never theirs to remove: only a new decompilation of the
-    /// same binary can make them stale. Returns how many documents were removed.
+    /// Drops every document of the solution that a pass no longer finds. Returns how many documents
+    /// were removed.
     /// </summary>
     public async Task<int> PruneAsync(IReadOnlyCollection<string> paths, CancellationToken cancellationToken = default)
     {
         var stale = new List<string>();
         foreach (var path in Known().Keys)
         {
-            if (IsDecompiledPath(path)) continue;
             if (!paths.Contains(path)) stale.Add(path);
         }
 
@@ -466,162 +437,6 @@ public sealed class MetacodeIndexStore : IDisposable
         catch (SqliteException)
         {
             return 0;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    /// <summary>
-    /// Drops every document under <paramref name="prefix"/> that is not in <paramref name="keep"/>: the
-    /// types an assembly no longer contains after it was decompiled again. Returns how many documents were
-    /// removed.
-    /// </summary>
-    public async Task<int> RemoveUnderAsync(
-        string prefix, IReadOnlyCollection<string> keep, CancellationToken cancellationToken = default)
-    {
-        var connection = Open();
-        if (connection is null) return 0;
-
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            using var context = VisualMcpSchema.CreateMetacodeContext(connection);
-
-            // StartsWith is the framework's prefix comparison; it escapes the wildcards a hand-written
-            // LIKE would have treated as patterns.
-            var candidates = context.MetacodeDocuments
-                .AsNoTracking()
-                .Where(document => document.Path.StartsWith(prefix))
-                .Select(document => document.Path)
-                .ToList();
-
-            var stale = candidates
-                .Where(path => !keep.Contains(path, StringComparer.OrdinalIgnoreCase))
-                .ToList();
-
-            if (stale.Count == 0) return 0;
-
-            using var transaction = context.Database.BeginTransaction();
-            foreach (var path in stale)
-                DeletePath(context, path);
-
-            transaction.Commit();
-            return stale.Count;
-        }
-        catch (SqliteException)
-        {
-            return 0;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    /// <summary>
-    /// The content hash stored for the first document of a decompiled assembly — the assembly's MVID —
-    /// or null when the store has never seen that assembly. It is the freshness token a re-decompilation
-    /// compares against, so an unchanged binary is not decompiled twice.
-    /// </summary>
-    public string? DecompiledHash(string assemblyFileName) => DecompiledHash(DecompiledPrefix, assemblyFileName);
-
-    /// <summary>
-    /// The same question for any decompiled artifact: <paramref name="prefix"/> says which family
-    /// (<c>assembly://</c>, <c>java://</c>) and <paramref name="fileName"/> the binary. The identity is
-    /// whatever the decompiler keyed the rows on — the MVID, the SHA-256 of a Java archive.
-    /// </summary>
-    public string? DecompiledHash(string prefix, string fileName)
-    {
-        var connection = Open();
-        if (connection is null) return null;
-
-        _gate.Wait();
-        try
-        {
-            using var context = VisualMcpSchema.CreateMetacodeContext(connection);
-            var path = prefix + fileName + "/";
-
-            return context.MetacodeDocuments
-                .AsNoTracking()
-                .Where(document => document.Path.StartsWith(path))
-                .OrderBy(document => document.Path)
-                .Select(document => document.Hash)
-                .FirstOrDefault();
-        }
-        catch (SqliteException)
-        {
-            return null;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    /// <summary>
-    /// Which binaries the store holds code for: the file name, the identity its rows are keyed on (the
-    /// MVID, or the SHA-256 for a native image), and how many documents each one contributed. It is what
-    /// makes a decompiled binary discoverable — otherwise the only way to learn what is there would be to
-    /// guess a type or function name.
-    /// </summary>
-    public IReadOnlyList<DecompiledAssemblyRow> DecompiledAssemblies()
-    {
-        var found = new Dictionary<string, (string Identity, int Documents, string Kind)>(StringComparer.OrdinalIgnoreCase);
-
-        var connection = Open();
-        if (connection is null) return [];
-
-        _gate.Wait();
-        try
-        {
-            using var context = VisualMcpSchema.CreateMetacodeContext(connection);
-            var rows = context.MetacodeDocuments
-                .AsNoTracking()
-                .Where(document =>
-                    document.Path.StartsWith(DecompiledPrefix)
-                    || document.Path.StartsWith(NativePrefix)
-                    || document.Path.StartsWith(JavaPrefix))
-                .OrderBy(document => document.Path)
-                .Select(document => new { document.Path, document.Hash })
-                .ToList();
-
-            foreach (var row in rows)
-            {
-                var path = row.Path;
-                var identity = row.Hash;
-
-                // assembly://<file>/<type>, java://<file>/<unit> and native://<file>: the file name is
-                // everything before the first '/' — and for a native document there is no '/', so the
-                // rest is the name itself.
-                var (prefix, kind) = path.StartsWith(NativePrefix, StringComparison.Ordinal)
-                    ? (NativePrefix, "native")
-                    : path.StartsWith(JavaPrefix, StringComparison.Ordinal)
-                        ? (JavaPrefix, "java")
-                        : (DecompiledPrefix, "managed");
-
-                var rest = path[prefix.Length..];
-                var slash = rest.IndexOf('/');
-                var assembly = slash > 0 ? rest[..slash] : rest;
-                if (assembly.Length == 0) continue;
-
-                found[assembly] = found.TryGetValue(assembly, out var existing)
-                    ? (identity, existing.Documents + 1, kind)
-                    : (identity, 1, kind);
-            }
-
-            return found
-                .OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(entry => new DecompiledAssemblyRow(entry.Key, entry.Value.Identity, entry.Value.Documents)
-                {
-                    Kind = entry.Value.Kind,
-                })
-                .ToList();
-        }
-        catch (SqliteException)
-        {
-            return [];
         }
         finally
         {

@@ -1,7 +1,7 @@
 # VisualMCP
 
 VisualMCP gives a coding agent the IDE's own tools over MCP: Roslyn's semantic model, the real MSBuild
-project graph, a debugger, a profiler and a decompiler, in one local process. It exists for a plain
+project graph, a debugger, a profiler and a binary inspector, in one local process. It exists for a plain
 reason: reading and changing C# through grep and file reads spends tokens on guesses, while ReSharper,
 CodeMaid and Visual Studio answer the same questions in two clicks. This server puts those answers behind
 a tool call.
@@ -311,7 +311,7 @@ rules, 15 XAML, 18 JS/TS, 16 HTML + 10 CSS, 15 YAML, 12 SQL, 10 F#, 23 Kubernete
   `profile_slowdown`, `profile_memory_growth`, `profile_threadpool`, `profile_review_change`.
 - **NuGet, packages and modernization** — `list_nuget_packages`, `check_nuget_updates`,
   `check_nuget_vulnerabilities`, `fix_nuget_vulnerabilities`, `locate_nuget_package`,
-  `inspect_package`, `inspect_packages`, `decompile_package_type`, `search_nuget_packages`,
+  `inspect_package`, `inspect_packages`, `search_nuget_packages`,
   `nuget_sources`, `add_nuget_package`, `remove_nuget_package`, `update_nuget_package`,
   `unify_nuget_version`, `nuget_pack`, `nuget_push`, `aspire`, `update_framework`,
   `update_solution`, `ef_migrations`, `package_facts`.
@@ -320,11 +320,10 @@ rules, 15 XAML, 18 JS/TS, 16 HTML + 10 CSS, 15 YAML, 12 SQL, 10 F#, 23 Kubernete
   `xaml_tree`, `xaml_navigate`, `xaml_rename`, `xaml_extract_style`, `xaml_promote_resource`,
   `format_xaml`; `sql_files`, `analyze_sql`; `js_files`, `analyze_js`, `js_symbols`; `markup_files`,
   `analyze_markup`; `yaml_files`, `analyze_yaml`; `fsharp_files`, `analyze_fsharp`, `fsharp_symbols`.
-- **Decompilation, IL and metacode** — `inspect_assembly`, `inspect_assemblies`, `find_assembly_api`,
-  `decompile_type`, `decompile_types`, `decompile_assembly`, `assembly_workspace`, `disassemble`,
+- **Binary inspection, IL and metacode** — `inspect_assembly`, `inspect_assemblies`, `find_assembly_api`,
+  `disassemble`, `inspect_package`, `inspect_packages`, `search_nuget_packages`,
   `metacode_translate`, `metacode_compare`, `metacode_index`, `metacode_generate`,
-  `translate_python_file`, `translate_cpp_file`, `decompile_to_metacode`, `analyze_native_binary`,
-  `metacoding`.
+  `translate_python_file`, `translate_cpp_file`, `metacoding`. Decompilation itself is REA's.
 - **Git, GitHub and other hosts** — `git_status`, `git_diff`, `git_log`, `git_stage`, `git_commit`,
   `git_amend`, `git_squash`, `commit_lint`, `git_branch`, `git_create_branch`, `git_merge`,
   `git_conflicts`, `git_rebase`, `git_cherry_pick`, `git_revert`, `git_reset`, `git_stash`,
@@ -360,9 +359,9 @@ both are structural rather than tuning:
   `inspect_code` and `solution_audit` replace a page of greps with one report, `profile_diagnose` one
   probe with a set of correlated ones, and `run_plan` a mechanical fan-out — one `simplify_code` per
   file, then a build — with a single call.
-- **A narrower answer.** `read_symbol` sends one declaration, not the file around it. `decompile_type`
-  compacts ILSpy's C# — indentation, blank lines and comments dropped, the same tokens in about half
-  the characters. `profile_hotlines` sends the lines that burn CPU, not the trace, and
+- **A narrower answer.** `read_symbol` sends one declaration, not the file around it. The IL view
+              `disassemble` decodes method bodies with their metadata tokens resolved instead.
+  `profile_hotlines` sends the lines that burn CPU, not the trace, and
   `profile_root_cause` sends the loop, not the sample dump.
 
 The chains this removes are not hypothetical. Measured on our own sessions (a 2026-10-29 snapshot: 51
@@ -404,10 +403,10 @@ The model, including what happens with two sessions on the same folder, is
 ## One model, many languages
 
 Metacode is the canonical pseudocode model behind the analysis: it reads **C#, Visual Basic,
-Razor pages, JavaScript/TypeScript, Rust and Java source, Python and C++ AST dumps, decompiled .NET
+Razor pages, JavaScript/TypeScript, Rust and Java source, Python and C++ AST dumps
 assemblies and recovered native binaries** — persisted per declaration, diffable, generatable back to
 C#. Two spellings of the same algorithm compare line-by-line across languages, so the same vocabulary
-describes a Ghidra recovery and a Razor page.
+describes a Razor page.
 
 ## How it compares
 
@@ -450,7 +449,7 @@ offline manifest validator over the built-in kinds (K8S001–K8S023): it proves 
 a cluster will accept it.
 
 **What no result proves.** Everything here is static analysis or process instrumentation. The compiler gate
-proves compilation, never behaviour. A sampled stack is statistical, a decompiled body is a reconstruction,
+proves compilation, never behaviour. A sampled stack is statistical, a recovered prototype is a best effort,
 a scanner reports shapes. `verify_change` measures behaviour by running your suite on both sides and diffing
 the outcome test by test; code the suite does not cover comes back `unverified`, not safe. Nothing replaces
 your test suite. Every boundary, per language and per area, is in the [coverage page's cross-cutting
@@ -471,7 +470,7 @@ tool result goes. The exact statement is [How it works](docs/how-it-works.md#pri
 | look up a tool | [Tool catalogue](docs/tools.md) · [Tool arguments](docs/reference/tool-arguments.md) |
 | read and analyse code | [Reading and analysing code](docs/guides/code.md) |
 | refactor safely, apply style fixes | [Refactoring and style](docs/guides/refactoring.md) |
-| work on Razor, metacode or decompilation | [Razor, metacode and decompilation](docs/guides/razor-metacode.md) |
+| work on Razor or metacode | [Razor and metacode](docs/guides/razor-metacode.md) |
 | build, test, manage NuGet, modernize | [Build, test, packages and modernization](docs/guides/runtime.md) |
 | profile a live process | [Profiling](docs/guides/profiling.md) |
 | use `run_plan`, planning, Git, GitHub, Docker | [Workflow and integrations](docs/guides/workflow.md) |

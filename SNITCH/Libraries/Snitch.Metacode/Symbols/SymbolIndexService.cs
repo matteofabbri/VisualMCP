@@ -5,8 +5,8 @@ using Snitch.Workspace;
 namespace Snitch.Metacode.Symbols;
 
 /// <summary>
-/// The symbol index as a set of questions: build it, search it, and ask what Visual Studio and ILSpy
-/// answer from it — where a member is declared, every place it is used and how, who uses it, what it
+/// The symbol index as a set of questions: build it, search it, and ask what an IDE
+/// answers from it — where a member is declared, every place it is used and how, who uses it, what it
 /// uses, what extends or implements it, and the outline of a file or a type.
 /// </summary>
 public interface ISymbolIndexService

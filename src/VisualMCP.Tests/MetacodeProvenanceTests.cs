@@ -1,7 +1,4 @@
 using Microsoft.Data.Sqlite;
-using Snitch.Metacode;
-using Snitch.Metacode.Coding;
-using Snitch.Metacode.Decompilation;
 using Snitch.Metacode.Indexing;
 using Snitch.Storage;
 using Snitch.Storage.Schema;
@@ -11,9 +8,9 @@ namespace VisualMCP.Tests;
 
 /// <summary>
 /// Where stored metacode CAME FROM. Every row of the AST (mc_document/mc_tree/mc_node) carries the file
-/// — or the binary — the content came from, plus a flag saying whether it was read or decompiled; the
-/// solution's own text files that no frontend reads are in the AST too, as <c>file</c> nodes; and a
-/// decompilation pulls in the folder it came from, not just one binary.
+/// the content came from, plus the <c>decompiled</c> flag — which stays false for every row this server
+/// writes, because a binary is decompiled by REA, not here. The solution's own text files that no
+/// frontend reads are in the AST too, as <c>file</c> nodes.
 /// </summary>
 public sealed class MetacodeProvenanceTests
 {
@@ -35,60 +32,12 @@ public sealed class MetacodeProvenanceTests
         }
         """;
 
-    private const string SnapshotJson = """
-        {
-         "image": "version.dll",
-         "language": "x86:LE:64:default",
-         "entry": "1800010f0",
-         "imageBase": "180000000",
-         "functions": [
-          {
-           "entry": "180001124",
-           "name": "FUN_180001124",
-           "signature": "undefined8 __fastcall FUN_180001124(undefined8 param_1, int param_2)",
-           "size": 124,
-           "decompiled": "\r\nundefined8 FUN_180001124(undefined8 param_1,int param_2)\r\n\r\n{\r\n  if (param_2 == 0) {\r\n    return 1;\r\n  }\r\n  return 2;\r\n}\r\n\r\n",
-           "calls": [ "EXTERNAL:00000029" ]
-          },
-          {
-           "entry": "1800011b0",
-           "name": "FUN_1800011b0",
-           "signature": "bool __fastcall FUN_1800011b0(void)",
-           "size": 52,
-           "decompiled": "\r\nbool FUN_1800011b0(void)\r\n\r\n{\r\n  return 1;\r\n}\r\n\r\n",
-           "calls": []
-          }
-         ]
-        }
-        """;
-
     private static (FakeWorkspace Workspace, VisualMcpStore Store, MetacodeIndexService Index) Create()
     {
         var workspace = FakeWorkspace.Create(("Counter.cs", Counter));
         var store = new VisualMcpStore(workspace);
         return (workspace, store, new MetacodeIndexService(workspace, store));
     }
-
-    private static MetacodeCodingService Coding(
-        FakeWorkspace workspace, MetacodeIndexService index, VisualMcpStore store, string binary)
-    {
-        return new MetacodeCodingService(
-            workspace, index, new DecompileService(), new FakeGhidra(Analysis(binary)), new JadxService(),
-            new NativeCodeStore(store));
-    }
-
-    private static GhidraAnalysis Analysis(string binary) =>
-        new(
-            binary,
-            GhidraSnapshot.Parse(SnapshotJson) with { BinaryPath = binary },
-            Path.Combine(Path.GetTempPath(), "vmcp-functions.json"),
-            null,
-            null,
-            "fake-analyzeHeadless",
-            null,
-            TimeSpan.FromSeconds(2),
-            ExitCode: 0,
-            TimedOut: false);
 
     // ── the solution's files, all of them ──────────────────────────────────────────────
 
@@ -166,122 +115,6 @@ public sealed class MetacodeProvenanceTests
         }
     }
 
-    // ── decompiled code, in the same AST ───────────────────────────────────────────────
-
-    [Fact]
-    public async Task A_decompiled_type_records_the_binary_and_is_flagged()
-    {
-        var (workspace, store, index) = Create();
-        using (workspace)
-        using (store)
-        using (index)
-        {
-            var assembly = typeof(MetacodeTranslator).Assembly.Location;
-            var decompilation = new DecompileService()
-                .DecompileTypeToMetacode(assembly, "Snitch.Metacode.MetacodeTranslator");
-            Assert.Null(decompilation.Error);
-
-            await index.IndexDecompilationAsync(decompilation);
-
-            // The class and its members all match the name; the declaration itself is the class row.
-            var row = Assert.Single(index.Trees(symbol: "MetacodeTranslator"), candidate => candidate.Kind == "class");
-            Assert.True(row.Decompiled);
-            Assert.StartsWith(MetacodeIndexStore.DecompiledPrefix, row.Path);
-            Assert.Equal(Path.GetFullPath(assembly), Path.GetFullPath(row.SourcePath));
-
-            var tree = Assert.Single(
-                index.Ast(symbol: "class:Snitch.Metacode.MetacodeTranslator").Declarations);
-            Assert.True(tree.Decompiled);
-            Assert.Equal(Path.GetFullPath(assembly), Path.GetFullPath(tree.SourcePath));
-
-            // The flag and the binary are on every AST row, not only on the declaration.
-            var total = CountInStore(store, "SELECT COUNT(*) FROM mc_node;", assembly);
-            var flagged = CountInStore(store, "SELECT COUNT(*) FROM mc_node WHERE decompiled = 1;", assembly);
-            var byPath = CountInStore(store, "SELECT COUNT(*) FROM mc_node WHERE source_path = $path;", assembly);
-            Assert.True(flagged > 0 && byPath > 0,
-                $"nodes={total}, decompiled={flagged}, bySourcePath={byPath}, sourcePath={row.SourcePath}");
-
-            var stored = Assert.Single(index.DecompiledAssemblies());
-            Assert.Equal("managed", stored.Kind);
-            Assert.Equal(Path.GetFileName(assembly), stored.Assembly);
-        }
-    }
-
-    [Fact]
-    public async Task A_native_binary_is_stored_in_the_AST_under_the_native_prefix()
-    {
-        var (workspace, store, index) = Create();
-        using (workspace)
-        using (store)
-        using (index)
-        {
-            var binary = Path.Combine(workspace.RootDirectory, "version.dll");
-            File.WriteAllBytes(binary, [0x4D, 0x5A, 0x00, 0x01, 0x02]);
-
-            var coding = Coding(workspace, index, store, binary);
-            var result = await coding.DecompileAsync(binary, siblings: false);
-
-            Assert.False(result.IsError, result.Error);
-            Assert.Contains("metacode AST", result.Summary);
-
-            // Ghidra's functions are declarations of a document of their own, in the same tables.
-            var row = Assert.Single(index.Trees(symbol: "FUN_180001124"));
-            Assert.Equal(MetacodeIndexStore.NativePrefix + "version.dll", row.Path);
-            Assert.True(row.Decompiled);
-            Assert.Equal(Path.GetFullPath(binary), Path.GetFullPath(row.SourcePath));
-
-            var tree = Assert.Single(index.Ast(symbol: "FUN_180001124").Declarations);
-            Assert.True(tree.Decompiled);
-            Assert.NotEmpty(tree.Root);
-
-            var stored = Assert.Single(index.DecompiledAssemblies());
-            Assert.Equal("version.dll", stored.Assembly);
-            Assert.Equal("native", stored.Kind);
-        }
-    }
-
-    // ── the folder the binary came from ────────────────────────────────────────────────
-
-    [Fact]
-    public async Task Decompiling_a_binary_sweeps_its_folder_into_the_same_AST()
-    {
-        var (workspace, store, index) = Create();
-        using (workspace)
-        using (store)
-        using (index)
-        {
-            var folder = Path.Combine(workspace.RootDirectory, "lib");
-            Directory.CreateDirectory(folder);
-
-            // Two copies of the same small assembly, and a text file next to them.
-            var primary = Path.Combine(folder, "Primary.dll");
-            File.Copy(typeof(MetacodeTranslator).Assembly.Location, primary);
-            File.Copy(typeof(MetacodeTranslator).Assembly.Location, Path.Combine(folder, "Sibling.dll"));
-            File.WriteAllText(Path.Combine(folder, "readme.md"), "# lib\n");
-
-            var coding = Coding(workspace, index, store, primary);
-            var result = await coding.DecompileAsync(primary, maxSiblings: 10);
-
-            Assert.False(result.IsError, result.Error);
-            Assert.NotNull(result.Sweep);
-            Assert.Equal(2, result.Sweep!.Text + result.Sweep.Managed);
-
-            // The binary asked for, its sibling, and the text file: all three are in the store now.
-            var paths = index.Trees(symbol: "MetacodeTranslator").Select(row => row.Path).ToHashSet();
-            Assert.Contains(MetacodeIndexStore.DecompiledPrefix + "Primary.dll/Snitch.Metacode.MetacodeTranslator", paths);
-            Assert.Contains(MetacodeIndexStore.DecompiledPrefix + "Sibling.dll/Snitch.Metacode.MetacodeTranslator", paths);
-
-            var readme = Assert.Single(index.Trees(path: Path.Combine(folder, "readme.md")));
-            Assert.Equal("file", readme.Kind);
-            Assert.False(readme.Decompiled);
-
-            // A second call is idempotent: the binaries are already stored, so the sweep decompiles nothing.
-            var again = await coding.DecompileAsync(primary, maxSiblings: 10);
-            Assert.NotNull(again.Sweep);
-            Assert.Equal(0, again.Sweep!.Managed);
-        }
-    }
-
     // ── the schema grows in place ──────────────────────────────────────────────────────
 
     [Fact]
@@ -339,21 +172,5 @@ public sealed class MetacodeProvenanceTests
         command.CommandText = sql;
         command.Parameters.AddWithValue("$path", path);
         return Convert.ToInt32(command.ExecuteScalar());
-    }
-
-    /// <summary>A Ghidra service that replays a recorded snapshot: no external process, no machine dependency.</summary>
-    private sealed class FakeGhidra : IGhidraService
-    {
-        private readonly GhidraAnalysis _analysis;
-
-        public FakeGhidra(GhidraAnalysis analysis) => _analysis = analysis;
-
-        public string? HeadlessPath => "fake-analyzeHeadless";
-
-        public bool IsAvailable => true;
-
-        public Task<GhidraAnalysis> AnalyzeAsync(
-            string binaryPath, GhidraOptions? options = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(_analysis with { BinaryPath = binaryPath });
     }
 }

@@ -91,7 +91,7 @@ public sealed class CapabilityReportService : ICapabilityReportService
                 xaml = "Snitch.Languages.Xaml (markup + Roslyn: dialect detection per project, XAML0001-XAML0015, " +
                        "binding validation against the data type, inventory, navigation, binding inspector, element tree, " +
                        "verified edits)",
-                metacode = "Snitch.Metacode (C#, Visual Basic, Razor, pseudocode, Ghidra frontends; persisted index)",
+                metacode = "Snitch.Metacode (C#, Visual Basic, Java, Razor, JavaScript, Rust, Python, C++, pseudocode frontends; persisted index)",
                 sql = "Snitch.Languages.Sql (SqlAnalyzer: comments/literals masked, statements split, SQL0001-SQL0012; " +
                       "a pattern scanner, not a dialect parser)",
                 javascript = "Snitch.Node (the project's own npm/pnpm/yarn plus tsc and eslint interpreted) + " +
@@ -114,9 +114,9 @@ public sealed class CapabilityReportService : ICapabilityReportService
 
             docs = new
             {
-                note = "The public catalogue lives in docs/tools.md; docs/gaps.md is the inventory " +
-                       "of what is absent. The counts above are the live ones — compare them with the " +
-                       "documented figures when either changes.",
+                note = "The public catalogue lives in docs/tools.md; docs/resharper-codemaid-coverage.md " +
+                       "records where each capability stops. The counts above are the live ones — compare them " +
+                       "with the documented figures when either changes.",
             },
         };
     }

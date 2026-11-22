@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
-using Snitch.Metacode.Decompilation;
+using Snitch.Metacode.Inspection;
 
-namespace VisualMCP.Tools.CSharp.Decompilation;
+namespace VisualMCP.Tools.CSharp.Inspection;
 
 [McpServerToolType]
 public static class DisassembleTool
@@ -10,9 +10,8 @@ public static class DisassembleTool
     [McpServerTool(Name = "disassemble"), Description(
         "The IL view of a compiled .NET assembly: each method body decoded into instructions, with tokens " +
         "resolved against the metadata ('call System.String::Concat', 'ldstr \"…\"'). Filter by typeName and/or " +
-        "methodName, or read the first maxMethods. Read-only — nothing is executed and no Roslyn is involved. " +
-        "This is the missing 'toggle C# ↔ IL' of the decompiled workspace: disassemble for the IL, " +
-        "decompile_type / assembly_workspace for the C#.")]
+        "methodName, or read the first maxMethods. Read-only — nothing is executed and no Roslyn is involved, and " +
+        "no decompiler is involved either: the C# of a binary comes from REA.")]
     public static object Disassemble(
         IDisassemblyService disassembly,
         [Description("Path to the .dll/.exe.")] string assemblyPath,

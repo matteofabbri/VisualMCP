@@ -2,10 +2,7 @@
 
 `SNITCH/Libraries/Snitch.Metacode` turns a syntax tree into **a single model** and prints it as canonical
 pseudocode. The product pipeline reads **C#** and **Visual Basic** (Roslyn), **Java** and **Rust** (this
-library's recursive-descent readers), **JavaScript** (Acornima, an ECMAScript parser) and **Razor**
-(`.cshtml`/`.razor`), plus the library's own two formats: the canonical text and the Ghidra snapshot. A type
-decompiled with ILSpy and a native binary come in through the same door.
-
+library's recursive-descent readers), **JavaScript** (Acornima, an ECMAScript parser), **Razor** (this repository's scanner) and canonical pseudocode - the library's own format.
 The model is neutral by construction, and the two **dump** readers prove it: Python (JSON dump of the `ast`
 module) and C++ (`clang -ast-dump=json`). They sit in `MetacodeTranslator.Default` like the rest; what they
 read is a dump rather than a source, and something in this product produces one — `translate_python_file` /
@@ -21,7 +18,7 @@ here next to the translator.
 ## The architecture in one line
 
 ```
-tree (Roslyn | pseudocode text | Ghidra snapshot)
+tree (Roslyn | pseudocode text)
     -> frontend          (one per language, produces only model nodes)
     -> IMetacodePass     (normalization: language differences removed here)
     -> MetacodeDocument  (the single model, with origin and diagnostics)
@@ -31,8 +28,8 @@ tree (Roslyn | pseudocode text | Ghidra snapshot)
 The opt-in readers (`PythonFrontend`, `CppFrontend`) enter at exactly the same point: they are
 `ILanguageFrontend` like the others, simply outside the default list.
 
-A binary enters through the same door: ILSpy produces C# and Ghidra produces C, but the model that comes out
-is the usual one (see [Decompilation](#decompilation-from-a-binary-to-metacode)).
+A binary is decompiled by REA; what arrives here is source text.
+
 
 Every layer talks only to the next one. Adding a language means adding an `ILanguageFrontend` to
 `MetacodeTranslator.Frontends`: passes, renderer and parser are not touched.
@@ -177,7 +174,6 @@ var options = MetacodeOptions.Default with
 no language at all: the tool runs the dumper and hands the JSON to the reader — the same readers and the same
 options every other language goes through. A dump produced elsewhere is accepted as it is: pass it as `text`
 with the language, or save it as a `.json`, which `MetacodeSource.FromFile` recognises by content (a clang
-root `TranslationUnitDecl`, a CPython root `_type: Module`, alongside the Ghidra snapshot it already
 sniffed). Source text given with `language='cpp'`/`'python'` is written to a temporary file for the dumper, so
 a C++ translation unit that includes a header next to it has to be passed as a path.
 
@@ -229,7 +225,6 @@ clang++ -Xclang -ast-dump=json -fsyntax-only sample.cpp > sample.json
 ```
 
 `MetacodeSource.FromFile` chooses the reader by extension (`.cs`, `.vb`, `.java`, `.cshtml`/`.razor`,
-`.mc`/`.pseudo`) and recognises a dump inside a `.json`: a Ghidra snapshot (`imageBase` + `functions`), a
 clang AST (`TranslationUnitDecl`) or a CPython `ast` (`_type: Module`). A `.cpp`/`.py` **source** is not
 claimed by a reader on purpose — it is what the dumper is run on, not what a reader consumes.
 
@@ -347,15 +342,9 @@ that has no frontend: just produce this text.
 - **Comments**: C# captures them from trivia and JavaScript from the parser's comment callback (a comment
   is printed before the statement that follows it, because the model is line-based); the Python and clang
   dumps do not contain them.
-- **.NET decompilation**: ILSpy's C# contains constructs the C# frontend does not model — attributes
-  (dropped: they are not in the model) and `x with { … }` (which stays `RAW[cs]` with a diagnostic).
-  Compiler-generated types are excluded from the selection.
-- **Ghidra**: C's comma operator stays `RAW[cpp]`, multi-level pointers collapse to one, calling conventions
-  and the decompiler's comments are lost, and the canonical text does not carry the origin of the single
-  statement (the function does).
 - **Java**: an anonymous class body, a labeled `break`/`continue`, a local class, `assert`, a switch
   expression and a method reference are `RAW[java]` with a diagnostic; annotations are decorators (their
-  arguments stay text); a record's components become fields plus the canonical constructor; a JADX comment is
+  arguments stay text); a record's components become fields plus the canonical constructor; a comment on decompiled Java is
   dropped.
 - **Rust**: `macro_rules!` definitions, an `async` block, a block or a `loop`/`while` used as a value, a
   `break` that carries a value or a label, and the `?` operator stay `RAW[rs]` with a diagnostic — the
@@ -367,263 +356,13 @@ that has no frontend: just produce this text.
   lifetimes are kept in generic arguments and dropped from references. A `for` over `a..b` is the counted
   loop Python's `range` produces, so the two print the same body.
 
-## Decompilation: from a binary to metacode
+## Decompilation belongs to REA
 
-Decompilation entered the library as **another way of producing a `MetacodeDocument`**, not as a separate
-capability: the C# ILSpy reconstructs is read by the `CSharpFrontend` that already existed, so a decompiled
-type has the same shape as a type read from source — namespace, types, members, bodies, `Origin` on every
-node. `Snitch` cannot reference `Snitch.Metacode` (it is the other way round), so the implementation lives
-here; the public namespace `Snitch.Languages.CSharp.Decompilation` is unchanged, so existing callers compile
-without changes.
-
-```
-assembly .dll ──ILSpy──▶ C# ──CSharpFrontend──▶ MetacodeDocument ──renderer──▶ pseudocode
-java archive ──JADX──▶ .java sources ──JavaFrontend──▶ MetacodeDocument ──renderer──▶ pseudocode
-native binary ──Ghidra headless──▶ decompiled C ──normalization──▶ canonical text ──PseudocodeFrontend──▶ MetacodeDocument
-```
-
-### Two contracts, one implementation
-
-`DecompileService` implements both halves, and `AddSnitchMetacode()` registers one next to the other:
-
-| Contract | What it returns |
-|---|---|
-| `IDecompileService` | the same C# text as before, with the usual three calls (`DecompileType`, `DecompileAssembly`, `DecompileTypes`) |
-| `IMetacodeDecompileService` | `MetacodeDecompilation`: decompiled types with their pseudocode, the merged `MetacodeDocument`, the diagnostics, the hidden types and the errors |
-
-```csharp
-using Snitch.Languages.CSharp.Decompilation;
-using Microsoft.Extensions.DependencyInjection;
-
-services.AddSnitchMetacode();   // after AddSnitch()
-
-var result = service.DecompileTypeToMetacode(assemblyPath, "Newtonsoft.Json.JsonConvert");
-result.Pseudocode;              // the type in canonical pseudocode
-result.Document;                // the same tree, with the origin of every node
-result.Types[0].Members;        // how many members the model saw
-```
-
-Every type is decompiled **on its own** and translated on its own: a type the model cannot read costs that
-type and not the assembly. Compiler-generated types (`<>c`, `<PrivateImplementationDetails>`) do not enter
-the selection; a type ILSpy cannot print ends up in `Hidden`, one that fails in `Errors` — never an
-exception to the caller.
-
-**The origin of a decompiled node** points at the line of the C# ILSpy produced, labelled
-`<assembly>:<type>.cs`: it is the trace that actually exists, because the original source does not. If the
-`.cs` file on disk is also wanted, `IDecompileService.DecompileTypes` still writes it.
-
-## Ghidra: a native binary, the same model
-
-Ghidra headless decompiles an executable to C; that C is **normalized into the canonical text** and read
-back by `PseudocodeFrontend`. It is the "normalize first" choice, and it is not a fallback:
-
-- `CppFrontend` reads the JSON of `clang -ast-dump`, not C text, and Ghidra's C is not a translation unit a
-  compiler would accept (`undefined8`, `FUN_140001008`, `LAB_…` are Ghidra names);
-- normalizing instead reuses the documented reader for "any language that has no frontend"
-  (`PseudocodeFrontend`), so **one format and one reader** remain;
-- the normalizer is a real C reader, not a text substitution: a cast stays a `CAST`, a dereference stays a
-  dereference, `p->f` becomes `p.f` — not a `p->f` that accidentally became something else.
-
-### The service
-
-```csharp
-using Snitch.Metacode.Decompilation;
-
-IGhidraService ghidra = provider.GetRequiredService<IGhidraService>();
-var analysis = await ghidra.AnalyzeAsync(@"C:\Windows\System32\version.dll");
-
-analysis.Functions;   // how many functions it recovered
-analysis.Error;       // the exact reason if it did not start (never an exception)
-analysis.LogPath;     // the full log of the process
-analysis.ToMetacode();// the functions as a MetacodeDocument
-```
-
-- **Where Ghidra lives**: `GhidraOptions.HeadlessPath`, then `GhidraHome`, then `GHIDRA_INSTALL_DIR`/
-  `GHIDRA_HOME`, finally the installer folder (`%LOCALAPPDATA%\VisualMCP\tools\ghidra_*`, or
-  `GhidraOptions.ToolsDirectory`). The service does not assume it is on the `PATH`.
-- **Temporary project**: one per analysis, under `GhidraOptions.OutputDirectory` (default
-  `%TEMP%\vmcp-ghidra\<sha256 of the binary>`). Ghidra deletes it at the end of the run (`-deleteProject`)
-  and the service removes the leftover folder; with `KeepProject = true` the option is **not** passed and the
-  project stays, together with the `ExportNativeGraph.java` script the service writes there: it does not
-  depend on an external file.
-- **Timeout**: `TimeoutSeconds` is a cap for the whole run; when it expires the process **and its tree** are
-  killed and the result says it timed out, with the log.
-- **JDK**: `JAVA_HOME_OVERRIDE` is set for the child process when `GhidraOptions.JavaHome` is known, or — as
-  the previous native pipeline did — after a first attempt that failed with an error naming Java: in that
-  case the service looks for a JDK (`JAVA_HOME` and the standard folders) and retries once. On this machine
-  `JAVA_HOME` points at a JDK 17 and Ghidra 12.2 starts anyway: the override path exists for the machines
-  where it does not.
-
-### Installation: Ghidra when it is missing
-
-`GhidraOptions.AutoInstall` (default `true`) means `AnalyzeAsync` does not merely look for Ghidra: if it does
-not find it, `GhidraInstaller` downloads the latest release from the project's GitHub feed
-(`ghidra_<version>_PUBLIC_<date>.zip`, the only archive Ghidra publishes — it is platform-independent) and
-extracts it under the user's tools folder. `HostSystem` is the only answer to "which platform is this": it
-decides the launcher name (`analyzeHeadless.bat` on Windows, `analyzeHeadless` elsewhere) and, on
-Linux/macOS, restores the execute bit that a zip extracted on Windows does not preserve
-(`RestoreUnixModes`). `GhidraHome`/`GHIDRA_INSTALL_DIR` always win and download nothing; `AutoInstall = false`
-is the choice of whoever manages Ghidra themselves.
-
-`GhidraInstallation` returns `HeadlessPath`, `Home`, `Version`, `Source` (`explicit`, `ghidraHome`,
-`environment`, `tools`) and the error with the manual instruction when the download is not possible. A
-failure is not an exception: `analyze_native_binary` and `metacoding` report it with the log.
-
-### Where the result goes
-
-A binary that is not a managed assembly has no C# to decompile: `ManagedAssemblyDetector` reads the PE header
-(COM descriptor directory) and `metacoding action=decompile` routes it to Ghidra instead of failing inside
-ILSpy. `analyze_native_binary` does the same for the read-only path.
-
-The result is **persisted twice**, and the second is the one that matters for the AST: the recovered
-functions become **a metacode document** under `native://<file>` — the functions as declarations, the full
-node-by-node AST, the complexity, all in the same tables (`mc_document`/`mc_tree`/`mc_node`) as the
-solution's code, with `source_path` = the binary and `decompiled` = 1 — and they also remain in the dedicated
-native tables:
-
-| Table | What it holds |
-|---|---|
-| `native_artifact` | one analysed binary: `sha256` (its identity), file, path, `image`, processor language, entry point, image base, function count, size, Ghidra version, launcher, date |
-| `native_function` | one row per recovered function: name, entry address, prototype, size, Ghidra's **decompiled C**, the model's **canonical pseudocode**, cyclomatic/cognitive/max nesting/statement/branch |
-| `native_call` | one edge per call seen by Ghidra: `caller` and `callee` by entry address |
-
-The key is the file's SHA-256: the same binary (even copied elsewhere) is not decompiled twice, and
-`force=true` replaces the rows instead of adding a second copy. The model is translated once: every function
-gets its entry in `native_function`, with the same pseudocode and the same complexity a tree of the solution
-would have. The write is transactional and degrades without failing the analysis when the database is not
-available.
-
-### The binary's folder: reading and decompiling its neighbours
-
-A binary does not live alone: next to it are its documentation, its `.config` files, and the other binaries
-of the same program. After a decompilation (`metacoding action=decompile`, `siblings` on by default) the
-**same folder** is walked and what is inside enters the same AST:
-
-- **text** files are read as in a build (timestamp, then hash): a `.md`, a `.json` or a `.cs` becomes a
-  document, with the frontend if the language has one and a `File` node if not;
-- the other **managed assemblies** are decompiled with ILSpy (one by one, with the same MVID key: those
-  already in the store are skipped);
-- **native** binaries are handed to Ghidra, but at most two per sweep: one Ghidra run costs tens of seconds
-  and a folder of executables must not turn a call into a wait. The others are listed as skipped, with the
-  instruction to decompress them on their own.
-
-The cap is `maxSiblings` (default 25 files examined): beyond it, the sweep stops and says so. Files larger
-than 64 MB are skipped, already-decompiled binaries (SHA-256 in `native_artifact`) are not re-analysed, and
-every file goes through the same freshness check as a build — so a second call on the same folder rewrites
-nothing. The result reports a `sweep` with the counts (texts read, assemblies decompiled, native binaries,
-skipped, failed) and the reasons for the skipped ones.
-
-### Normalization, construct by construct
-
-| Ghidra's C | Pseudocode | Note |
-|---|---|---|
-| `void FUN_x(longlong a, byte * b)` | `FUNCTION FUN_x(a : longlong, b : byte*) : void` | the calling convention (`__fastcall`) is not in the model and is dropped |
-| `undefined8 x;` | `DECLARE x : undefined8` | `type name [32]` keeps the size in the type name |
-| `*p = 0;` | `(*p) = 0` | a write through a pointer is an assignment, not a declaration |
-| `(uint)*p << 0x18` | `CAST(uint, *p) << 0x18` | the cast stays a cast, the hex stays a number |
-| `p->f` | `p.f` | |
-| `&DAT_…`, `*puVar7` | `&DAT_…`, `*puVar7` | two new unary operators of the model, `AddressOf` and `Dereference` |
-| `L"text"`, `L'\0'` | `"text"`, `'\0'` | the wide prefix is the encoding, not the value |
-| `if/else`, `while`, `do…while`, `for`, `switch` with `case`/`default`, `goto`/label | `IF/ELSE`, `WHILE`, `REPEAT…UNTIL`, `FOR`, `SWITCH`, `GOTO`/`LABEL` | the `for` then becomes `WHILE` through the normalization pass, as in every other language |
-| `/* WARNING: … */` | — | Ghidra's comments talk about the decompiler, not the program |
-
-**What does not fit** is declared, not guessed: a C comma expression (`while (p = f(p), *p)`) has no node —
-it is a sequence, and the model has no sequence expressions — and it becomes `RAW[cpp] …` with an `MC0008`
-diagnostic that says why. A type with more than one pointer level (`char **`) collapses to the level
-`MetacodeTypeRef.IsPointer` can represent.
-
-**The origin of a native function** is what is needed to find it again: the document is the binary, the line
-is the position in the snapshot, the `Snippet` is Ghidra's signature. The canonical text, by contrast, does
-not carry origins (the pseudocode reader does not follow them), which is why the function — not the single
-statement — is the traceable unit of a native tree.
-
-### How it is tested
-
-Ghidra is not invoked in the tests: it is slow and machine-dependent. `DecompilationMetacodeTests` registers a
-**real snapshot** (two functions of `C:\Windows\System32\version.dll`, captured with a headless run on
-29 October 2026) and verifies on it the format parser, the produced metacode, the origin, the full
-renderer↔parser round trip and the `RAW` case of the comma operator. `NativeCodeStoreTests` (7 cases) uses
-the same snapshot for the tables: the `native_artifact`/`native_function`/`native_call` rows, the SHA-256
-key, reuse and forced replacement, lookup by name or address, routing of a non-managed file through
-`metacoding`, the installer recognising an existing copy and the asset choice from the release feed. The
-"Ghidra really starts" verification is done by hand, once, and its outcome goes into the report of whoever
-runs it.
-
-## Java: a class file, the same model
-
-A `.class`, a `.dex`, or a zip of classes (`.jar`, `.war`, `.aar`, `.apk`, `.aab`) is **Java bytecode**, and
-JADX is the decompiler that reads it. Unlike Ghidra's C, what JADX produces is real Java source, so the
-frontend reads it directly instead of going through the canonical text:
-
-```
-Hello.jar ──JADX──▶ sources/com/example/Hello.java ──JavaFrontend──▶ MetacodeDocument ──renderer──▶ pseudocode
-```
-
-`JavaFrontend` is a recursive-descent reader over the Java grammar (`JavaLexer` + `JavaParser` in the same
-file): packages and imports, classes/interfaces/enums/records and annotation types, fields, constructors and
-methods, generics with wildcards, annotations as decorators, `if`/`while`/`do`/`for` (counted and enhanced),
-`switch` with fall-through, `try`/multi-catch/finally/try-with-resources, `synchronized`, lambdas, casts,
-array creation and initializers, `instanceof` patterns. `<` and `>` are lexed as single characters — `>>` in
-`Map<K, List<V>>` closes two generic lists and not a shift — and the parser merges the run when it is an
-operator.
-
-### The service and the installer
-
-```csharp
-using Snitch.Metacode.Decompilation;
-
-IJadxService jadx = provider.GetRequiredService<IJadxService>();
-var analysis = await jadx.DecompileAsync(@"app.jar");
-
-analysis.Files;       // how many .java files JADX wrote
-analysis.Sources;     // each one: where it is, its package path, its type name
-analysis.Error;       // the exact reason if it did not run (never an exception)
-analysis.LogPath;     // the full log of the process
-```
-
-`JadxInstaller` mirrors the Ghidra one. The asset it wants is the cross-platform CLI bundle
-`jadx-<version>.zip` (the GUI bundles are filtered out by name): it unpacks `bin/jadx` and `bin/jadx.bat`
-next to `lib/`, so `HostSystem` decides which launcher this process executes, `RestoreUnixModes` restores
-the execute bit a zip extracted on Windows does not preserve, and `JADX_HOME` / `JADX_CLI` /
-`JadxOptions.JadxHome` always win and download nothing. JADX is itself a Java program: with no `JAVA_HOME`
-and no JDK under the usual install roots the run fails, and the error says so (`JavaRuntimeLocator` is the
-same JDK search Ghidra uses, and a run that complains about Java is retried once with it).
-
-### Where the result goes
-
-`metacoding action=decompile` asks `JavaArchiveDetector` before anything else — `CAFEBABE`, `dex\n`, or a
-zip that actually carries `.class` entries — so a class file is not mistaken for a Mach-O fat binary and a
-jar is not dismissed as "not an executable image". The routing is:
-
-| The file is | Goes to | Stored as |
-|---|---|---|
-| .NET metadata | ILSpy | `assembly://<file>/<type>` |
-| Java bytecode | JADX | `java://<archive>/<package/Type.java>` |
-| machine code | Ghidra | `native://<file>` (plus the native tables) |
-
-Every decompiled `.java` file becomes one document in the same `mc_document`/`mc_tree`/`mc_node` tables as
-the solution's own code, with `source_path` = the archive and `decompiled` = 1. The Java text itself is kept
-in `source_document`, because unlike an ILSpy type it is a file a reader can look at. The identity is the
-archive's SHA-256: the same jar is not decompiled twice unless `force=true`, a second run reports "already
-stored", and a class that disappeared from the jar is removed with the rest of its archive.
-
-### What stays opaque
-
-The model's pressure valve, as in every other frontend: an anonymous class body (`new Runnable() { … }` — the
-creation is kept as `RAW[java]` with a diagnostic and the chain around it still lowers), a labeled
-`break`/`continue`, a local class, `assert`, a switch expression and a method reference. One such statement
-costs that statement: the parser recovers at the next `;` or block and the rest of the method is a tree.
-
-### How it is tested
-
-`JavaFrontendTests` reads a file shaped like JADX's output — package, fields, constructor, a method per
-control-flow construct, a multi-catch, an enhanced `for`, an anonymous class — and asserts the model (not the
-text): the class, the members, no `ParseError` anywhere, the anonymous class reported and kept, and recovery
-continuing after a statement the reader cannot place. `JadxTests` covers the release asset choice, the
-installer resolving an existing copy and a tools-folder install, the bytecode detector (`class`, `dex`, jar,
-plain zip), and a full `metacoding` run with JADX replaced by a recorded result: the rows under
-`java://fake.jar/…`, the `java` kind in `metacoding`'s own listing, and the second call answering "already
-stored".
+A binary is not decompiled here. REA (`rea-agents`, the MCP server the `visualmcp` skill
+depends on) owns that: `inspect_managed_artifact` / `inspect_managed_members` for metadata,
+`decompile_all` / `batch_decompile` for code, `import_managed_reconstruction` to keep the
+result as verified evidence. This library translates *source* - the solution's own files and
+any text a caller already has - into the model.
 
 ## Rust: the source, read directly
 
@@ -663,7 +402,6 @@ MetacodeLanguage.Rust, ...)` to prove the default pipeline claims it.
 
 | Construct | Node | Where from |
 |---|---|---|
-| `*p`, `&x` | `MetacodeUnary` with `Dereference` / `AddressOf` | C, C++ and whatever Ghidra decompiles; printed as in C and read back by the parser |
 | `x with { A = y }` | `MetacodeWithExpression`, printed `WITH { … }` | record/value update; the emitter rewrites `with` |
 | `new { A = x, y }` | `MetacodeAnonymousObject`, printed `ANON { … }` | object without a declared type; the shorthand keeps the expression name |
 | `x is not ("a" or "b")`, `x is { }`, `case > 0:` | `MetacodePatternMatch` / `MetacodePatternText`, printed `MATCHES (…)` and `PATTERN (…)` | the pattern stays text (the same choice as `MetacodeSwitchArm`), the operand is a real node |
@@ -760,7 +498,6 @@ cannot be lowered without duplicating its evaluation), `ReDim`, `Erase`, `On Err
 ## The symbol index
 
 `Symbols/` answers, from the database instead of from the solution, the questions that in Visual Studio are
-*Go To Definition*, *Find All References* and *Call Hierarchy*, and in ILSpy are the *Analyzer*: **where a
 member is declared, with which signature, where it is used, how it is used, who uses it and what it uses**.
 The cost of answering the first time is paid once: afterwards they are indexed SQLite queries, and a file
 that has not changed is not reopened.
@@ -1016,7 +753,6 @@ method that contains them); a type has no complexity of its own — its members 
 | `MetacodeTranslator.cs` | the façade: right frontend, passes, document |
 | `Frontends/CSharpFrontend.cs`, `CSharpLowering.Expressions.cs` | Roslyn |
 | `Frontends/VisualBasicFrontend.cs`, `VisualBasicLowering.Expressions.cs` | Roslyn VB: modules, types, members, statements and expressions of a `.vb` |
-| `Frontends/JavaFrontend.cs` | Java source: a lexer and a recursive-descent reader (JADX's output, or a project's own `.java`) |
 | `Frontends/JavaScriptFrontend.cs`, `JavaScriptLowering.Expressions.cs` | JavaScript: Acornima's ECMAScript tree, lowered |
 | `Frontends/RustFrontend.cs` | Rust source: a lexer and a recursive-descent reader, with no toolchain behind it |
 | `Frontends/PythonFrontend.cs` | `ast` dump: the reader, in the default pipeline; `translate_python_file`/`metacode_translate` produce the dump |
@@ -1025,13 +761,6 @@ method that contains them); a type has no complexity of its own — its members 
 | `Frontends/PseudocodeFrontend.cs`, `PseudocodeExpression.cs` | reading the canonical text |
 | `Passes/MetacodePasses.cs` | `NormalizeControlFlowPass`, `FlattenSingleStatementBlocksPass` |
 | `Rendering/PseudocodeRenderer.cs` | printing |
-| `Decompilation/DecompileService.cs`, `IDecompileService.cs`, `MetacodeDecompilation.cs` | ILSpy → C# → model (public namespace unchanged) |
-| `Decompilation/GhidraService.cs` | Ghidra headless: process, timeout, temporary project, `JAVA_HOME_OVERRIDE`, export script |
-| `Decompilation/GhidraInstaller.cs` | finding and installing Ghidra: release feed, extraction, per-platform launcher (`HostSystem`), execute bit on Unix |
-| `Decompilation/NativeCodeStore.cs` | the native tables of the solution database: `native_artifact`, `native_function`, `native_call` |
-| `Decompilation/GhidraC.cs` | the reader of Ghidra's C that emits canonical text |
-| `Decompilation/GhidraFrontend.cs`, `GhidraSnapshot.cs` | snapshot → functions → model, and the format parser |
-| `SnitchMetacodeServiceCollectionExtensions.cs` | `AddSnitchMetacode()`: translator, decompiler (two contracts), Ghidra, symbol index, metacode index |
 | `Analysis/MetacodeComplexityAnalyzer.cs` | cyclomatic (McCabe) and cognitive (Sonar) over `MetacodeStatement`/`MetacodeExpression` |
 | `Generation/CSharpEmitter.cs` | metacode → C#: the inverse of the C# frontend, with a diagnostic for every approximation |
 | `Indexing/MetacodeIndexModel.cs`, `MetacodeIndexStore.cs`, `MetacodeIndexService.cs` | the solution's metacode: `mc_document`/`mc_tree` tables, incremental build/refresh, complexity, generation |
@@ -1042,8 +771,6 @@ method that contains them); a type has no complexity of its own — its members 
 | `Symbols/SymbolIndexService.cs` | the questions: `build`, `find`, `describe`, `refs`, `callers`, `callees`, `hierarchy`, `outline`, `metacode`, `unused` |
 | `src/VisualMCP.Tests/MetacodeTests.cs` | 11 tests: exact shape, equivalence between languages, round trip, diagnostics |
 | `src/VisualMCP.Tests/MetacodeDepthTests.cs` | 15 tests: the added constructs, one by one, plus the round trip of every document |
-| `src/VisualMCP.Tests/DecompilationMetacodeTests.cs` | 14 tests: ILSpy→metacode, Ghidra from a registered snapshot, pointers, DI wiring |
-| `src/VisualMCP.Tests/NativeCodeStoreTests.cs` | 7 tests: native tables, SHA-256 key, reuse/replacement, routing of a non-managed binary, installer and asset choice |
 | `src/VisualMCP.Tests/SymbolIndexTests.cs` | 11 tests: signature and position, the use kinds, callers/callees, hierarchy, outline, incremental build |
 | `src/VisualMCP.Tests/MetacodeExpressionTests.cs` | 6 tests: `with`, anonymous object, pattern match, case pattern, spread, C# emission of the five nodes |
 | `src/VisualMCP.Tests/MetacodeLibraryCoverageTests.cs` | 1 test: every file of `Snitch.Metacode` translates without diagnostics (the model's guardian) |

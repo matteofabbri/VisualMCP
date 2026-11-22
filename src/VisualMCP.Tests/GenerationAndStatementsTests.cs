@@ -87,7 +87,7 @@ public sealed class GenerationAndStatementsTests
     public void Disassemble_DecodesARealMethodBody()
     {
         var assembly = typeof(Snitch.Debugging.DapMessage).Assembly.Location;
-        var service = new Snitch.Metacode.Decompilation.DisassemblyService();
+        var service = new Snitch.Metacode.Inspection.DisassemblyService();
 
         var result = ResultAssert.Json(service.Disassemble(assembly, "Snitch.Debugging.DapMessage", "BodyString", 5));
 
@@ -103,7 +103,7 @@ public sealed class GenerationAndStatementsTests
     [Fact]
     public void Disassemble_RefusesANonManagedFile()
     {
-        var service = new Snitch.Metacode.Decompilation.DisassemblyService();
+        var service = new Snitch.Metacode.Inspection.DisassemblyService();
         var result = ResultAssert.Json(service.Disassemble(@"C:\Windows\System32\kernel32.dll"));
 
         Assert.Contains("not a managed assembly", result.GetProperty("error").GetString());

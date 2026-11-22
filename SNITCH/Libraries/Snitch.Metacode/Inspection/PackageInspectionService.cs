@@ -1,32 +1,27 @@
 using Snitch.Languages.CSharp.Reflection;
 
-namespace Snitch.Metacode.Decompilation;
+namespace Snitch.Metacode.Inspection;
 
 /// <summary>
-/// Composite operations that chain "locate the package DLL in the NuGet cache"
-/// with "inspect" or "decompile" — so callers pass a package id + version
-/// instead of first finding the .dll path themselves.
+/// Chains "locate the package DLL in the NuGet cache" with "inspect its public API", so a
+/// caller passes a package id + version instead of finding the .dll path itself.
 /// </summary>
 /// <remarks>
-/// It lives in <c>Snitch.Metacode</c> because its decompile half is the ILSpy decompiler: a service in
-/// <c>Snitch</c> could not reference it without a project cycle. The registration followed the file into
-/// <c>AddSnitchMetacode()</c>.
+/// Decompilation is not part of this server: the <c>visualmcp</c> skill hands binary and
+/// .NET decompilation to REA. Inspection reads metadata only, which is why it stays.
 /// </remarks>
 public interface IPackageInspectionService
 {
     object InspectPackage(string packageId, string? version, string? targetFramework, string? typeFilter, bool includeMembers, int maxTypes);
-    object DecompilePackageType(string packageId, string? version, string typeFullName, string? targetFramework, int maxChars, bool compact = true);
 }
 
 public sealed class PackageInspectionService : IPackageInspectionService
 {
     private readonly IInspectAssemblyService _inspect;
-    private readonly IDecompileService _decompile;
 
-    public PackageInspectionService(IInspectAssemblyService inspect, IDecompileService decompile)
+    public PackageInspectionService(IInspectAssemblyService inspect)
     {
         _inspect = inspect;
-        _decompile = decompile;
     }
 
     public object InspectPackage(string packageId, string? version, string? targetFramework, string? typeFilter, bool includeMembers, int maxTypes)
@@ -34,13 +29,6 @@ public sealed class PackageInspectionService : IPackageInspectionService
         var (dll, _, _, error) = ResolveDll(packageId, version, targetFramework);
         if (error is not null) return error;
         return _inspect.Run(dll!, typeFilter, includeMembers, maxTypes);
-    }
-
-    public object DecompilePackageType(string packageId, string? version, string typeFullName, string? targetFramework, int maxChars, bool compact = true)
-    {
-        var (dll, _, _, error) = ResolveDll(packageId, version, targetFramework);
-        if (error is not null) return error;
-        return _decompile.DecompileType(dll!, typeFullName, maxChars, compact);
     }
 
     /// <summary>Locate a package's primary lib assembly in the NuGet cache.</summary>

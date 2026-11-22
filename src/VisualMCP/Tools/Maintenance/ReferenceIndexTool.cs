@@ -8,7 +8,7 @@ namespace VisualMCP.Tools.Maintenance;
 public static class ReferenceIndexTool
 {
     [McpServerTool(Name = "reference_index"), Description(
-        "The solution's symbol index, persisted in .visualMCP/visualmcp.db: what ILSpy and Visual Studio answer from, " +
+        "The solution's symbol index, persisted in .visualMCP/metacode.db: what an IDE answers from, " +
         "as queries. action=build indexes the documents whose content hash changed (force re-indexes all); " +
         "action=status reports what is stored; action=find searches declarations by name; action=describe returns one " +
         "symbol in full (signature, documentation, where declared, its uses by kind, its callers); action=refs lists " +

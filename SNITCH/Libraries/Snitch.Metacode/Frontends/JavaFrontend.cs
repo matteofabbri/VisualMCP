@@ -3,9 +3,8 @@ using System.Text;
 namespace Snitch.Metacode.Frontends;
 
 /// <summary>
-/// Reads Java source and lowers it into the shared model. The producer this exists for is
-/// <see cref="Decompilation.JadxService"/>: JADX decompiles a .class/.dex/.jar/.apk into .java files,
-/// and this frontend is what turns those files into the same trees the solution's own code lives in.
+/// Reads Java source and lowers it into the shared model: a project's own .java files, or the Java a
+/// decompiler prints, become the same trees the solution's own code lives in.
 /// <para>
 /// It is a recursive-descent reader over the Java grammar, not a compiler: it resolves nothing and
 /// type-checks nothing, exactly like the other frontends. A construct it has no node for — an
@@ -29,7 +28,7 @@ public sealed class JavaFrontend : ILanguageFrontend
     public MetacodeDocument Translate(MetacodeSource source, MetacodeOptions options) =>
         Translate(source.Text, source.Path ?? source.Name);
 
-    /// <summary>The same translation for a caller that already has the text (the JADX service does).</summary>
+    /// <summary>The same translation for a caller that already has the text.</summary>
     public MetacodeDocument Translate(string text, string document)
     {
         var diagnostics = new List<MetacodeDiagnostic>();

@@ -1,8 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Snitch.Metacode;
 using Snitch.Metacode.Coding;
-using Snitch.Metacode.Decompilation;
 using Snitch.Metacode.Indexing;
 using Snitch.Storage;
 using Xunit;
@@ -10,8 +8,9 @@ using Xunit;
 namespace VisualMCP.Tests;
 
 /// <summary>
-/// metacoding: decompilation that stays in the store as trees, and trees that become code in the
-/// solution (rewrite a declaration, add a member) through the compiler gate.
+/// metacoding: trees that become code in the solution (rewrite a declaration, add a member) through the
+/// compiler gate. Decompiling a binary is not this server's job — REA, the server the visualmcp skill
+/// depends on, owns it.
 /// </summary>
 public sealed class MetacodingTests
 {
@@ -47,80 +46,8 @@ public sealed class MetacodingTests
         var workspace = FakeWorkspace.Create(("Counter.cs", Counter));
         var store = new VisualMcpStore(workspace);
         var index = new MetacodeIndexService(workspace, store);
-        var coding = new MetacodeCodingService(
-            workspace, index, new DecompileService(), new GhidraService(), new JadxService(), new NativeCodeStore(store));
+        var coding = new MetacodeCodingService(workspace, index);
         return (workspace, store, index, coding);
-    }
-
-    // ------------------------------------------------------------------ decompilation → trees
-
-    [Fact]
-    public async Task A_decompiled_type_is_stored_as_metacode_trees_under_the_assembly_prefix()
-    {
-        var (workspace, store, index, _) = Create();
-        using (workspace)
-        using (store)
-        using (index)
-        {
-            var assembly = typeof(MetacodeTranslator).Assembly.Location;
-            var decompilation = new DecompileService()
-                .DecompileTypeToMetacode(assembly, "Snitch.Metacode.MetacodeTranslator");
-            Assert.Null(decompilation.Error);
-
-            var report = await index.IndexDecompilationAsync(decompilation);
-
-            Assert.Null(report.Error);
-            Assert.Equal(1, report.Indexed);
-            Assert.True(report.Declarations >= 5);
-
-            var rows = index.Trees(symbol: "MetacodeTranslator");
-            Assert.NotEmpty(rows);
-            Assert.All(rows, row => Assert.StartsWith(MetacodeIndexStore.DecompiledPrefix, row.Path));
-
-            // The MVID is the freshness token the caller compares against the binary.
-            Assert.Equal(decompilation.Mvid, index.DecompiledAssemblyHash("Snitch.Metacode.dll"));
-            Assert.Null(index.DecompiledAssemblyHash("Not.Decompiled.dll"));
-        }
-    }
-
-    [Fact]
-    public async Task A_solution_refresh_does_not_prune_decompiled_trees()    {
-        var (workspace, store, index, _) = Create();
-        using (workspace)
-        using (store)
-        using (index)
-        {
-            var decompilation = new DecompileService().DecompileTypeToMetacode(
-                typeof(MetacodeTranslator).Assembly.Location, "Snitch.Metacode.MetacodeTranslator");
-            await index.IndexDecompilationAsync(decompilation);
-
-            // A build pass looks for the solution's documents and prunes what it does not find; the
-            // decompiled rows are not documents of the solution and must survive it.
-            await index.BuildAsync();
-
-            Assert.NotEmpty(index.Trees(symbol: "MetacodeTranslator"));
-        }
-    }
-
-    [Fact]
-    public async Task Decompiling_the_same_binary_twice_is_not_repeated()
-    {
-        var (workspace, store, index, coding) = Create();
-        using (workspace)
-        using (store)
-        using (index)
-        {
-            var assembly = typeof(MetacodeTranslator).Assembly.Location;
-
-            var first = await coding.DecompileAsync(assembly, nameFilter: "MetacodeTranslator", maxTypes: 1);
-            Assert.Null(first.Error);
-            Assert.True(first.Written);
-
-            var second = await coding.DecompileAsync(assembly, nameFilter: "MetacodeTranslator", maxTypes: 1);
-            Assert.Null(second.Error);
-            Assert.False(second.Written);
-            Assert.Contains("already stored", second.Summary);
-        }
     }
 
     // ------------------------------------------------------------------ tree → solution
@@ -239,25 +166,6 @@ public sealed class MetacodingTests
 
             Assert.NotNull(result.Error);
             Assert.Equal(before, workspace.Read("Counter.cs"));
-        }
-    }
-
-    [Fact]
-    public async Task The_store_lists_the_binaries_it_holds_code_for()
-    {
-        var (workspace, store, index, _) = Create();
-        using (workspace)
-        using (store)
-        using (index)
-        {
-            var decompilation = new DecompileService().DecompileTypeToMetacode(
-                typeof(MetacodeTranslator).Assembly.Location, "Snitch.Metacode.MetacodeTranslator");
-            await index.IndexDecompilationAsync(decompilation);
-
-            var entry = Assert.Single(index.DecompiledAssemblies());
-            Assert.Equal("Snitch.Metacode.dll", entry.Assembly);
-            Assert.Equal(decompilation.Mvid, entry.Mvid);
-            Assert.Equal(1, entry.Types);
         }
     }
 

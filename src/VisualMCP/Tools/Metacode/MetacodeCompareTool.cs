@@ -16,7 +16,7 @@ public static class MetacodeCompareTool
     [McpServerTool(Name = "metacode_compare"), Description(
         "Translate TWO sources into canonical pseudocode and diff the result line by line — the equivalence check. Each " +
         "side is read independently (path, or text + language: C#, Visual Basic, Java, JavaScript, a Razor page, Python, " +
-        "C/C++, a Ghidra snapshot, or canonical pseudocode), then both are lowered into the same model and printed, so the " +
+        "C/C++, or canonical pseudocode), then both are lowered into the same model and printed, so the " +
         "same algorithm comes out identical while a real difference shows as -/+ lines. A `.py`/`.cpp` side, or language " +
         "'python'/'cpp' with source text, gets its AST dump produced for you (CPython's ast, `clang -Xclang " +
         "-ast-dump=json`); pass the dump itself to skip the external process. Use it to review a translation someone wrote " +
@@ -32,12 +32,12 @@ public static class MetacodeCompareTool
         [Description("Left/baseline file. Omit when passing leftText.")] string? leftPath = null,
         [Description("Left/baseline source text.")] string? leftText = null,
         [Description("For leftText (required), or to override leftPath's extension: 'cs', 'vb', 'java', 'js', 'cpp', 'python', " +
-                     "'razor', 'ghidra' or 'pseudo'.")]
+                     "'razor' or 'pseudo'.")]
         string? leftLanguage = null,
         [Description("Right/current file. Omit when passing rightText.")] string? rightPath = null,
         [Description("Right/current source text.")] string? rightText = null,
         [Description("For rightText (required), or to override rightPath's extension: 'cs', 'vb', 'java', 'js', 'cpp', 'python', " +
-                     "'razor', 'ghidra' or 'pseudo'.")]
+                     "'razor' or 'pseudo'.")]
         string? rightLanguage = null,
         [Description("Prefix every declaration and statement with '// @file:line' on both sides, so a mismatch names the line it came from.")]
         bool showOrigin = false,

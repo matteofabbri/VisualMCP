@@ -11,9 +11,7 @@ public static class MetacodeTranslateTool
     [McpServerTool(Name = "metacode_translate"), Description(
         "Lower a source file into the canonical pseudocode language and print it: uppercase keywords, one statement per line, " +
         "operator precedence preserved. Reads C# (Roslyn syntax only — no compilation, no solution loaded), a Razor page " +
-        "or Blazor component (.cshtml/.razor), Java, JavaScript, Rust, Python and C/C++, plus the library's own formats: " +
-        "canonical pseudocode itself and a Ghidra headless snapshot (the `functions.json` analyze_native_binary leaves " +
-        "behind). " +
+        "or Blazor component (.cshtml/.razor), Java, JavaScript, Rust, Python and C/C++, plus canonical pseudocode itself. " +
         "JavaScript is read by an ECMAScript parser (Acornima), so an ES module, a classic script and a CommonJS file all " +
         "lower; JSX and TypeScript annotations are not ECMAScript and are reported as a syntax error at their line. " +
         "Rust is read by this library's own recursive-descent reader, so no toolchain is needed — an `impl` block becomes " +
@@ -22,24 +20,24 @@ public static class MetacodeTranslateTool
         "`clang -Xclang -ast-dump=json`; pass language='cpp'/'python' with source text to do the same, or the dump itself " +
         "to skip the external process). A construct the model has no node for is kept as `RAW[lang] text // reason` PLUS a " +
         "diagnostic (MC0001–MC0008) listed after the text, so an incomplete translation is visible instead of silent. Give " +
-        "a path — the reader is inferred from the extension, and a `.json` is sniffed for a Ghidra snapshot, a clang dump " +
+        "a path — the reader is inferred from the extension, and a `.json` is sniffed for a clang dump " +
         "or a CPython ast dump — or text plus language; passing language with a path overrides the extension. A Razor page " +
         "becomes a page class: @model and @inject are properties, @section is a method of its own, @code/@functions members " +
         "are lowered as C#, and the markup body is the body of a Render method where @if/@else, @foreach, @for, @while, " +
         "@do/while, @switch with its case/default sections, @try/catch/finally, @lock, @using and a @{ } block are model " +
         "nodes — with a braced or a brace-less body — and the HTML between them is RAW[razor]. Use it to read a page, a " +
-        "JavaScript file, a Rust file, a C++ file or a native binary's recovered functions in a neutral shape, or with " +
+        "JavaScript file, a Rust file or a C++ file in a neutral shape, or with " +
         "metacode_compare to check that two spellings of an algorithm are the same. It never " +
         "touches the loaded solution: no workspace, no compilation, no project state.")]
     public static async Task<object> Translate(
         ISourceDumpTranslationService dumps,
         [Description("Source file (.cs, .vb, .java, .js/.mjs/.cjs/.jsx, .rs, .cshtml, .razor, .py, .cpp/.cc/.cxx/.c/.hpp/.h, " +
-                     ".mc/.pseudo, or a Ghidra snapshot / clang / CPython dump .json). Omit when passing text.")]
+                     ".mc/.pseudo, or a clang / CPython dump .json). Omit when passing text.")]
         string? path = null,
-        [Description("Source text: C#, Visual Basic, Java, JavaScript, Rust, Razor, Python or C/C++ as source, or a Ghidra " +
-                     "snapshot / clang / CPython AST dump as the JSON it is.")]
+        [Description("Source text: C#, Visual Basic, Java, JavaScript, Rust, Razor, Python or C/C++ as source, or a clang / " +
+                     "CPython AST dump as the JSON it is.")]
         string? text = null,
-        [Description("For text: 'cs', 'vb', 'java', 'js', 'rust', 'cpp', 'python', 'razor', 'ghidra' or 'pseudo' (required). With a " +
+        [Description("For text: 'cs', 'vb', 'java', 'js', 'rust', 'cpp', 'python', 'razor' or 'pseudo' (required). With a " +
                      "path it overrides the extension, which is how a file with an unknown extension is read.")]
         string? language = null,
         [Description("Prefix every declaration and statement with '// @file:line', so a line of pseudocode can be traced back.")]

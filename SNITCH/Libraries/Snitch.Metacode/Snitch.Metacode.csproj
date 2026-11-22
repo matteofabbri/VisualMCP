@@ -20,9 +20,6 @@
          parser itself and not only the workspace package the engine already carries. -->
     <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic" Version="5.9.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
-    <!-- The ILSpy engine, at the version the Snitch assembly already used before the decompiler
-         moved here: decompilation is a producer of metacode, not a separate capability. -->
-    <PackageReference Include="ICSharpCode.Decompiler" Version="11.1.0.9782" />
     <!-- AddSnitchMetacode() lives in this library, next to the services it registers. -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
   </ItemGroup>

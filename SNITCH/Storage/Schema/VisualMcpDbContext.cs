@@ -74,8 +74,6 @@ public sealed class VisualMcpDbContext : DbContext
 
     public DbSet<PackageDependencyRow> PackageDependencies => Set<PackageDependencyRow>();
 
-    public DbSet<DecompiledArtifactRow> DecompiledArtifacts => Set<DecompiledArtifactRow>();
-
     public DbSet<TextIndexDocumentRow> TextIndexDocuments => Set<TextIndexDocumentRow>();
 
     public DbSet<TextIndexLineRow> TextIndexLines => Set<TextIndexLineRow>();
@@ -133,12 +131,6 @@ public sealed class VisualMcpDbContext : DbContext
             row.HasNoKey();
             row.HasIndex(edge => new { edge.Project, edge.ParentId }).HasDatabaseName("package_dependency_parent");
             row.HasIndex(edge => new { edge.Project, edge.ChildId }).HasDatabaseName("package_dependency_child");
-        });
-
-        model.Entity<DecompiledArtifactRow>(row =>
-        {
-            row.ToTable("decompiled_artifact");
-            row.HasKey(artifact => artifact.Mvid);
         });
 
         model.Entity<TextIndexDocumentRow>(row =>
@@ -211,8 +203,8 @@ public sealed class BoardDbContext : DbContext
 }
 
 /// <summary>
-/// The indexes' own database: the metacode and the symbol index (the bulk of the stored bytes), plus
-/// the native-artifact registry Ghidra's runs write. Everything here is rebuildable.
+/// The indexes' own database: the metacode and the symbol index (the bulk of the stored bytes).
+/// Everything here is rebuildable.
 /// </summary>
 public sealed class MetacodeDbContext : DbContext
 {
@@ -233,12 +225,6 @@ public sealed class MetacodeDbContext : DbContext
     public DbSet<SymbolDocumentRow> SymbolDocuments => Set<SymbolDocumentRow>();
 
     public DbSet<SymbolMetacodeRow> SymbolMetacode => Set<SymbolMetacodeRow>();
-
-    public DbSet<NativeArtifactRow> NativeArtifacts => Set<NativeArtifactRow>();
-
-    public DbSet<NativeFunctionRow> NativeFunctions => Set<NativeFunctionRow>();
-
-    public DbSet<NativeCallRow> NativeCalls => Set<NativeCallRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -305,29 +291,6 @@ public sealed class MetacodeDbContext : DbContext
             row.ToTable("si_metacode");
             row.HasKey(metacode => new { metacode.SymbolKey, metacode.Path });
             row.HasIndex(metacode => metacode.Path).HasDatabaseName("si_metacode_path");
-        });
-
-        model.Entity<NativeArtifactRow>(row =>
-        {
-            row.ToTable("native_artifact");
-            row.HasKey(artifact => artifact.Id);
-            // An inline UNIQUE in the historical table; EF states the same guarantee as a unique index.
-            row.HasIndex(artifact => artifact.Sha256).IsUnique().HasDatabaseName("native_artifact_sha256");
-        });
-
-        model.Entity<NativeFunctionRow>(row =>
-        {
-            row.ToTable("native_function");
-            row.HasKey(function => new { function.Artifact, function.Ordinal });
-            row.HasIndex(function => new { function.Artifact, function.Name }).HasDatabaseName("native_function_name");
-            row.HasIndex(function => new { function.Artifact, function.Entry }).HasDatabaseName("native_function_entry");
-        });
-
-        model.Entity<NativeCallRow>(row =>
-        {
-            row.ToTable("native_call");
-            row.HasKey(call => new { call.Artifact, call.Caller, call.Callee });
-            row.HasIndex(call => new { call.Artifact, call.Callee }).HasDatabaseName("native_call_callee");
         });
 
         VisualMcpSchemaConvention.Apply(model);

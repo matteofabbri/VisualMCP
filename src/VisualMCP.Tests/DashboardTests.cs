@@ -34,8 +34,6 @@ public sealed class DashboardTests : IDisposable
         _store.ReplacePackages("Probe", [new PackageFact("Probe", "xunit", "2.9.3", "net10.0", true)]);
         _store.ReplacePackageDependencies("Probe",
             [new PackageDependency("Probe", "xunit", "2.9.3", "net10.0", "xunit.core", "2.9.3")]);
-        _store.RecordArtifact(new DecompiledArtifact(
-            "mvid-1", "Probe.dll", "Probe", _workspace.RootDirectory, 12, DateTimeOffset.UtcNow));
 
         _database = new DashboardDatabase(_store);
     }
@@ -61,7 +59,6 @@ public sealed class DashboardTests : IDisposable
         Assert.Contains("command_log", names);
         Assert.Contains("applied_edit", names);
         Assert.Contains("package_fact", names);
-        Assert.Contains("decompiled_artifact", names);
         Assert.Contains("ti_document", names);
         Assert.Contains("ti_line", names);
         Assert.Contains("si_symbol", names);

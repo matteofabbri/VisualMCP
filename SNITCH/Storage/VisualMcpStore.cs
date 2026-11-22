@@ -31,13 +31,6 @@ public sealed record PackageDependency(
     string Project, string ParentId, string ParentVersion, string Tfm, string ChildId, string ChildVersion);
 
 /// <summary>
-/// A decompiled assembly kept on disk, keyed on the module version id: the same binary always maps to
-/// the same directory, so a second call reuses the source instead of running ILSpy again.
-/// </summary>
-public sealed record DecompiledArtifact(
-    string Mvid, string AssemblyPath, string Name, string Directory, int Types, DateTimeOffset CreatedAt);
-
-/// <summary>
 /// The project's on-disk context store, split per domain into three SQLite databases under
 /// <c>&lt;solution directory&gt;/.visualMCP/</c>: <c>visualmcp.db</c> keeps the facts that are expensive to
 /// recompute (today: the last inspection report) so they survive a restart of the server, while the
@@ -130,15 +123,6 @@ public interface IVisualMcpStore
     IReadOnlyList<PackageDependency> PackageDependencies(string? project, string? childId = null, int limit = 500);
 
     int PackageCount();
-
-    // ── decompiled artifacts ─────────────────────────────────────────────────
-    /// <summary>Records where the source of an assembly was written, keyed on its MVID.</summary>
-    void RecordArtifact(DecompiledArtifact artifact);
-
-    /// <summary>The artifact for that module version id, or null.</summary>
-    DecompiledArtifact? FindArtifact(string mvid);
-
-    IReadOnlyList<DecompiledArtifact> Artifacts(int limit = 200);
 }
 
 /// <summary>
@@ -174,7 +158,6 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
     [
         "mc_document", "mc_tree", "mc_node", "source_document",
         "si_symbol", "si_usage", "si_document", "si_metacode",
-        "native_artifact", "native_function", "native_call",
     ];
 
     /// <summary>Takes the main gate; dispose the returned scope to release it (all paths, returns included).</summary>

@@ -8,7 +8,7 @@ namespace VisualMCP.Tools.Metacode;
 public static class MetacodeIndexTool
 {
     [McpServerTool(Name = "metacode_index"), Description(
-        "The solution's METACODE, persisted in .visualMCP/visualmcp.db: every source of the solution lowered into " +
+        "The solution's METACODE, persisted in .visualMCP/metacode.db: every source of the solution lowered into " +
         "the canonical pseudocode model, one row per declaration with the file/span it came from and the structural " +
         "facts computed over the model. It is generated when the solution opens and kept in step with saved files " +
         "(the background pass compares each file's timestamp, then its content hash, so only what changed is " +
@@ -17,27 +17,23 @@ public static class MetacodeIndexTool
         "JSON config as a single `file` AST node (kind `file`, payload with its path/language/lines/chars), so nothing " +
         "the solution contains is missing from the store. Every source is stored TWICE: its native text and language in " +
         "source_document, its metacode in mc_document/mc_tree. " +
-        "PROVENANCE: every row of mc_document/mc_tree/mc_node carries source_path — the file the content came from, " +
-        "which for decompiled code is the BINARY — and a decompiled flag (true for code recovered from an assembly, a " +
-        "native binary or a Java archive, false for code read from a source file). So decompiled types " +
-        "(assembly://<file>/<type>), Java units (java://<archive>/<unit>) and native functions (native://<file>) live " +
-        "in the same tables and the same AST as the solution's own code, and a query can always tell them apart. " +
+        "PROVENANCE: every row of mc_document/mc_tree/mc_node carries source_path — the file the content came from — " +
+        "and a decompiled flag, which stays false for every row this server writes: a binary is decompiled by REA, not " +
+        "here. " +
         "The COMPLETE AST of every declaration is stored node by node in mc_node too: the parent link, the parent " +
         "property that holds the node, its position there, its depth, its span and the node's own payload as JSON — " +
         "so the tree is a SQL query, not a rendering to parse. " +
-        "action=status reports documents, sources, declarations, AST nodes, callables, types, decompiled documents and " +
+        "action=status reports documents, sources, declarations, AST nodes, callables, types and " +
         "file nodes, plus the complexity range; " +
         "action=build translates the documents whose content changed (force re-translates everything); " +
         "action=complexity ranks callables by the CYCLOMATIC and COGNITIVE complexity of their metacode — the " +
         "language-neutral metric, not the Roslyn one that complexity_report reports; action=trees returns the " +
         "stored tree of a symbol (or every tree of a file), which is what metacode_generate turns back into code; " +
         "action=ast returns the complete stored AST of the matching declarations, nested, one node per class of the " +
-        "model (If, Block, Invocation, Binary, …) with its span; " +
-        "action=assemblies lists the binaries whose decompiled code the store also holds — managed (ILSpy), native " +
-        "(Ghidra) and Java (JADX), each with its kind (metacoding action=decompile).")]
+        "model (If, Block, Invocation, Binary, …) with its span.")]
     public static async Task<object> MetacodeIndex(
         IMetacodeIndexService index,
-        [Description("status | build | complexity | trees | ast | assemblies (default: status).")]
+        [Description("status | build | complexity | trees | ast (default: status).")]
         string action = "status",
         [Description("For trees and ast: the symbol — a name ('Divide'), a qualified name ('Calculator.Divide') or a declaration key.")]
         string? symbol = null,
@@ -80,11 +76,8 @@ public static class MetacodeIndexTool
 
                 return index.Ast(symbol, path, maxNodes);
 
-            case "assemblies":
-                return index.DecompiledAssemblies();
-
             default:
-                return new { error = "action must be status, build, complexity, trees, ast or assemblies." };
+                return new { error = "action must be status, build, complexity, trees or ast." };
         }
     }
 }

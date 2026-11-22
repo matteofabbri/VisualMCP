@@ -3,7 +3,7 @@
 **Compiler-grade code intelligence for your AI client — running on your own machine.**
 
 VisualMCP is a local [Model Context Protocol](https://modelcontextprotocol.io) server for .NET. It gives
-an AI coding client — Claude Code, ZCode, or any MCP-capable tool — **429 tools** that read a solution the
+an AI coding client — Claude Code, ZCode, or any MCP-capable tool — **422 tools** that read a solution the
 way an IDE does: through Roslyn's semantic model and the real project graph, not through regular
 expressions over text files.
 
@@ -50,8 +50,8 @@ EventPipe traces, and Razor pages are analysed as markup with CWE-tagged securit
 - **The wider loop** — NuGet package facts and vulnerability fixes, .NET modernization, EF Core
   migrations, Git, GitHub, Docker, repository scaffolding, a solution-scoped kanban board, and `run_plan`
   for executing a whole dependency graph of tool calls in one round trip.
-- **Metacode** — one canonical pseudocode model for C#, Razor, decompiled .NET assemblies (ILSpy) and
-  native binaries recovered with Ghidra.
+- **Metacode** - one canonical pseudocode model for C#, Visual Basic, Java, Razor, JavaScript,
+  Rust and the Python/C++ AST dumps.
 
 ## Quick start
 
@@ -76,11 +76,11 @@ walkthrough: [Getting started](getting-started.md).
 |---|---|
 | [Getting started](getting-started.md) | Requirements, install scopes, verification, first session, upgrade and uninstall |
 | [How it works](how-it-works.md) | The process model, **the workspace boundary**, Roslyn loading, the solution store, the dashboard, the safety model, privacy |
-| [Tool catalogue](tools.md) | All 429 tools, grouped by area, with a one-line description of each |
+| [Tool catalogue](tools.md) | All 422 tools, grouped by area, with a one-line description of each |
 | [Tool arguments](reference/tool-arguments.md) | The arguments and behaviour that are not obvious from a one-line catalogue entry |
 | [Reading and analysing code](guides/code.md) | Navigation, diagnostics, audits, complexity, security, dead code, dependency analysis |
 | [Refactoring and style](guides/refactoring.md) | The refactoring catalogue, `simplify_code`, inspections and code fixes, and what "safe" means here |
-| [Razor, metacode and decompilation](guides/razor-metacode.md) | Page analysis and edits, canonical pseudocode, ILSpy and Ghidra |
+| [Razor and metacode](guides/razor-metacode.md) | Page analysis and edits, canonical pseudocode, indexing and generation |
 | [Build, test, packages and modernization](guides/runtime.md) | Build/run/test, coverage, benchmarks, NuGet, Aspire, framework and package upgrades |
 | [Profiling](guides/profiling.md) | Native CPU/GC/heap/I/O profiling, the verdict tools, artifacts and limits |
 | [Workflow and integrations](guides/workflow.md) | `run_plan`, planning, memory, Git, GitHub, Docker, files, HTTP and SignalR |
@@ -99,7 +99,7 @@ to name internal types; the pages above are not.
 | [workspace-and-store.md](workspace-and-store.md) | one process per workspace: the startup order, the boundary and its error, the store's location and lifetime, the background lease, per-instance dashboard ports, invariants and failure modes |
 | [engine-state.md](engine-state.md) | which IDE rules are rewritten, which are not and why, the structural limits of the rewrite engine, the state of the solution store |
 | [gaps.md](gaps.md) | the retired gap inventory: no open row, and the index of where each boundary is stated |
-| [metacode.md](metacode.md) | the canonical pseudocode model: grammar, frontends, decompilation, indexing, generation, limits |
+| [metacode.md](metacode.md) | the canonical pseudocode model: grammar, frontends, indexing, generation, limits |
 | [profiling.md](profiling.md) | every `profile_*` tool, what it reads, the artifacts, the known limits and the comparison with Visual Studio |
 | [razor.md](razor.md) | the Razor/Blazor analysis layer and its 28 rules |
 | [dashboard.md](dashboard.md) | the web interface (the dashboard): lifecycle, pages (including the interactive board), the store's tables one by one, query parameters, JSON API, write guard, limits |
@@ -129,7 +129,7 @@ The rule-by-rule table for the style engine is [`../CAPABILITY_MAP.md`](../CAPAB
 VisualMCP itself **does not upload anything**. It has no remote service; it opens files on your disk and
 answers over stdio. The only network traffic is what a specific tool's job requires — a NuGet restore
 during a build, a package or template upgrade, an explicit `download_file`, the GitHub CLI, a symbol
-download, the update check, or the one-time Ghidra download used by `analyze_native_binary`.
+download or the update check.
 
 That is not the same as "your code never leaves the machine". Your AI client sends the conversation —
 including the tool results it reads, such as source returned by `read_file` or `read_symbol` — to its

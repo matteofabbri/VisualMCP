@@ -4,7 +4,7 @@ namespace Snitch.Debugging;
 public sealed class DebugOptions
 {
     /// <summary>
-    /// The tools directory shared by the external tools (Ghidra, netcoredbg, …):
+    /// The tools directory the debugger's external tool (netcoredbg) is installed into:
     /// <c>%LOCALAPPDATA%\VisualMCP\tools</c> on Windows, the equivalent local data folder elsewhere.
     /// </summary>
     public string ToolsDirectory { get; set; } = Path.Combine(

@@ -136,8 +136,7 @@ cost under real load is a different question.
 | Find known vulnerabilities | `check_nuget_vulnerabilities` |
 | Fix vulnerable top-level packages | `fix_nuget_vulnerabilities` |
 | Find where a package's DLLs live | `locate_nuget_package` |
-| Read a package's public API | `inspect_package` |
-| Decompile one type from a package | `decompile_package_type` |
+| Read a package's public API | `inspect_package`, `inspect_packages` |
 | Add, remove or update one package | `add_nuget_package`, `remove_nuget_package`, `update_nuget_package` |
 | Force one version across projects | `unify_nuget_version` |
 | List, add, update, remove, enable or disable a package source | `nuget_sources` |
@@ -146,8 +145,8 @@ cost under real load is a different question.
 different versions across projects. Vulnerability results include the advisory id, severity and link,
 and include transitive packages by default — most advisories hit indirect dependencies.
 
-`inspect_package` and `decompile_package_type` are one-shot: give a package id and version, and they
-locate the cached DLL, then list its API or decompile a type. No solution needed.
+`inspect_package` and `inspect_packages` are one-shot: give a package id and version, and they
+locate the cached DLL, then list its API. No solution needed. Decompiling that DLL to C# is REA's job.
 
 `nuget_sources` goes through `dotnet nuget`, so the source lands in the same `NuGet.Config` chain the
 CLI and the build read. Credentials are passed to NuGet and **never echoed back** — the command it

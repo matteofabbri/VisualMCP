@@ -13,7 +13,7 @@ internal static class MetacodeToolHelpers
 {
     /// <summary>
     /// Reads one side of a call. A path alone is inferred by extension (<see cref="MetacodeSource.FromFile"/>,
-    /// which also sniffs a <c>.json</c> for a Ghidra snapshot or a Python/clang AST dump); an explicit
+    /// which also sniffs a <c>.json</c> for a Python/clang AST dump); an explicit
     /// language wins over the extension, and is required for text, because there is no extension to go by.
     ///
     /// A <c>.py</c> or a <c>.cpp</c> path — or the name of that language — is not a dump but the source a
@@ -55,7 +55,7 @@ internal static class MetacodeToolHelpers
 
         return tag is { } textTag
             ? FromText(text, textTag, null, side)
-            : (null, $"{side}: text needs language='cs', 'vb', 'java', 'js', 'cpp', 'python', 'rust', 'razor', 'ghidra' or 'pseudo' — there is no path to infer it from.");
+            : (null, $"{side}: text needs language='cs', 'vb', 'java', 'js', 'cpp', 'python', 'rust', 'razor' or 'pseudo' — there is no path to infer it from.");
     }
 
     /// <summary>
@@ -124,15 +124,15 @@ internal static class MetacodeToolHelpers
         };
     }
 
-    // The product's source languages are C#, Visual Basic, Java, JavaScript, Rust and Razor; pseudocode and
-    // a Ghidra snapshot are this library's own formats. Python and C++ are read from the AST dump the caller
-    // passes here (LoadDumpAsync produces it, or accepts one already made).
+    // The product's source languages are C#, Visual Basic, Java, JavaScript, Rust and Razor; pseudocode
+    // is this library's own format. Python and C++ are read from the AST dump the caller passes here
+    // (LoadDumpAsync produces it, or accepts one already made).
     private static (MetacodeSource? Source, string? Error) FromText(
         string text, string tag, string? path, string side) => tag switch
     {
         "cs" => (MetacodeSource.FromCSharp(text, path), null),
         "vb" => (MetacodeSource.FromVisualBasic(text, path), null),
-        // Java source: what JADX writes, and what a Java project's own .java file contains.
+        // Java source, read by this library's Java frontend (a Java project's own .java file).
         "java" => (MetacodeSource.FromJava(text, path), null),
         // JavaScript source, read by the ECMAScript parser and lowered by the JavaScript frontend.
         "js" => (MetacodeSource.FromJavaScript(text, path), null),
@@ -140,11 +140,9 @@ internal static class MetacodeToolHelpers
         "razor" => (MetacodeSource.FromRazor(text, path), null),
         // Rust source, read by this library's own recursive-descent reader (no toolchain needed).
         "rust" => (MetacodeSource.FromRust(text, path), null),
-        // The snapshot analyze_native_binary leaves behind, and any older one: no Ghidra needed to read it.
-        "ghidra" => (MetacodeSource.FromGhidra(text, path), null),
         "cpp" => (MetacodeSource.FromCppAst(text, path), null),
         "python" => (MetacodeSource.FromPythonAst(text, path), null),
-        _ => (null, $"{side}: unknown language '{tag}'; use 'cs', 'vb', 'java', 'js', 'cpp', 'python', 'rust', 'razor', 'ghidra' or 'pseudo'."),
+        _ => (null, $"{side}: unknown language '{tag}'; use 'cs', 'vb', 'java', 'js', 'cpp', 'python', 'rust', 'razor' or 'pseudo'."),
     };
 
     /// <summary>
@@ -207,7 +205,6 @@ internal static class MetacodeToolHelpers
         "cs" or "c#" or "csharp" => "cs",
         "pseudo" or "pseudocode" or "mc" or "metacode" => "pseudo",
         "razor" or "cshtml" or "blazor" => "razor",
-        "ghidra" or "ghidra-snapshot" or "native" => "ghidra",
         "java" or "jadx" or "jar" => "java",
         "js" or "javascript" or "mjs" or "cjs" or "jsx" or "ecmascript" => "js",
         "vb" or "vbnet" or "visualbasic" or "visual-basic" => "vb",

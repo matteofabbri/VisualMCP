@@ -6,7 +6,7 @@ use them without a loaded solution.
 
 | Project | Assembly | Used by |
 |---|---|---|
-| `Snitch.Metacode/` | `Snitch.Metacode` | the seven `metacode_*` tools, decompilation, the solution's metacode index |
+| `Snitch.Metacode/` | `Snitch.Metacode` | the `metacode_*` tools, the solution's metacode and symbol indexes |
 | `Snitch.Profiling/` | `Snitch.Profiling` | the 27 `profile_*` tools |
 | `Snitch.Profiling.Probe/` | `Snitch.Profiling.Probe` | `netstandard2.0` EventSource the instrumenter injects calls to; copied next to an instrumented assembly |
 
@@ -19,18 +19,18 @@ becomes `RAW[lang] …` plus a diagnostic (`MC0001`–`MC0008`) instead of silen
 | Folder | What it owns |
 |---|---|
 | root | the model (`MetacodeModel`, `MetacodeExpressions`, `MetacodeStatements`), the translator, the rewriter, diagnostics |
-| `Frontends/` | C# (Roslyn syntax only), Razor pages/components, canonical pseudocode, Ghidra snapshots; Python and C++ readers are opt-in and read AST JSON dumps, not source |
-| `Decompilation/` | ILSpy and the C# compactor used by `decompile_type` / `decompile_assembly` / `decompile_to_metacode`, plus the native (Ghidra) pipeline |
+| `Frontends/` | C# (Roslyn syntax only), Visual Basic, Java, Razor pages/components, JavaScript, Rust, canonical pseudocode; Python and C++ readers read the AST dump |
+| `Inspection/` | IL disassembly (metadata only) and the package inspection composite; decompilation itself belongs to REA |
 | `Indexing/` | the persisted metacode index (`mc_document` / `mc_tree`, plus the complete AST in `mc_node`) that `metacode_index` builds |
 | `Symbols/` | the symbol index (`si_symbol`, `si_usage`, `si_metacode`, `si_document`) behind `reference_index` |
-| `Coding/` | `IMetacodeCodingService`: decompile-and-store, rewrite a declaration, insert a member |
+| `Coding/` | `IMetacodeCodingService`: rewrite a declaration, insert a member |
 | `Generation/` | the C# emitter behind `metacode_generate` |
 | `Rendering/` | how a tree is printed as canonical text |
 | `Analysis/`, `Passes/` | metrics over the model and the tree passes |
 
-Tools: `metacode_translate`, `metacode_compare`, `decompile_to_metacode`,
-`analyze_native_binary`, `metacode_index`, `metacode_generate`, `metacoding`. None of them needs a
-loaded solution; `analyze_native_binary` is the only one that starts an external process (Ghidra,
+Tools: `metacode_translate`, `metacode_compare`,
+`metacode_index`, `metacode_generate`, `metacoding`. None of them needs a
+loaded solution; `metacode_translate` on a `.py`/`.cpp` path starts the dumper it needs.
 installed on demand). Grammar and limits: [`docs/metacode.md`](../../docs/metacode.md).
 
 ## Snitch.Profiling

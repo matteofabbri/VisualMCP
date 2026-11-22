@@ -20,8 +20,8 @@ Nothing else is required. The routing guard and the installer's configuration ed
 binary (`VisualMCP --hook pre-tool-use`, `VisualMCP --config …`), so no interpreter is installed or looked
 for; the Windows guard is PowerShell, which ships with the operating system. Visual Studio is not
 required either: the optional integrations light up only when their tool is present — `tsc`/`eslint` from
-`node_modules`, `clang`, `kubectl`, `helm`, `dotnet ef` — or when a tool installs one on demand (Ghidra
-and JADX download themselves, `debug_install` fetches netcoredbg, `profile_tools` the diagnostics
+`node_modules`, `clang`, `kubectl`, `helm`, `dotnet ef` — or when a tool installs one on demand (
+fetches netcoredbg, `profile_tools` the diagnostics
 toolchain).
 
 ## What a result proves
@@ -33,7 +33,7 @@ tree and on a revision and diffing the outcome test by test. Code the suite does
 `unverified`, not safe.
 
 Everything else is static analysis or process instrumentation, and the answer says what it is: a scanner
-reports patterns with a confidence, a sampled stack is statistical, a decompiled body is a reconstruction,
+reports patterns with a confidence, a sampled stack is statistical, a recovered prototype is a best effort,
 and a lexical symbol table resolves what a token can follow. Every tool names the boundary it ran into in
 its own answer — a `not-checked` binding, a `RAW` construct with a diagnostic, an `inconclusive` verdict —
 so a green run is read as "no pattern matched", never as a proof.

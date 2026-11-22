@@ -17,7 +17,7 @@ families of tools.
 
 Visual Studio is **not** required. Optional integrations light up only when their tool is present:
 Docker for the `docker_*` tools, the GitHub CLI (`gh`) for `gh_*`, a JDK 21+ for
-`analyze_native_binary` (Ghidra itself is downloaded into the per-user tools folder on first use),
+
 and `coverlet.collector` in your test projects for `get_test_coverage_map`.
 
 The server behaves the same on all three platforms: `run_command` defaults to PowerShell on Windows

@@ -8,7 +8,7 @@ namespace Snitch.Execution;
 /// Answers "where is the disk going?" and "how do I keep the next build from writing there?".
 ///
 /// <para><b>report</b> measures the folders a .NET session actually grows — the process TEMP, the NuGet
-/// caches, the .NET CLI home, the tool installs (Ghidra, netcoredbg), the MCP log, the solution store and,
+/// caches, the .NET CLI home, the tool installs (netcoredbg), the MCP log, the solution store and,
 /// with <c>deep</c>, the workspace's own bin/obj folders — and returns each with its absolute path, bytes,
 /// file count, risk and the clean target that would remove it.</para>
 ///
@@ -263,10 +263,10 @@ public sealed class DiskUsageService : IDiskUsageService
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet"),
                 false, "config", null, "CLI state and installed workloads; report only (deleting workloads breaks builds).");
 
-            Add(targets, "visualmcp-tools", "VisualMCP tools (Ghidra, netcoredbg)", "tools",
+            Add(targets, "visualmcp-tools", "VisualMCP tools (netcoredbg)", "tools",
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisualMCP", "tools"),
                 false, "reinstall", "visualmcp-tools",
-                "Downloaded on demand; deleting it makes the next analyze_native_binary/debug_install fetch again.");
+                "Downloaded on demand; deleting it makes the next debug_install fetch again.");
 
             Add(targets, "mcp-log", "VisualMCP debug log", "logs",
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -516,8 +516,8 @@ public sealed class DiskUsageService : IDiskUsageService
         if (byId.TryGetValue("visualmcp-tools", out var tools) && tools.Exists && tools.Bytes > 512L * 1024 * 1024)
         {
             Add("tool-install-large", "info",
-                $"The on-demand tool installs (Ghidra, netcoredbg) are {RoundGb(tools.Bytes)} GB.",
-                "disk_usage action=clean targets=[\"visualmcp-tools\"] dryRun=false confirm=true — the next analyze_native_binary/debug_install downloads again.",
+                $"The on-demand tool installs (netcoredbg) are {RoundGb(tools.Bytes)} GB.",
+                "disk_usage action=clean targets=[\"visualmcp-tools\"] dryRun=false confirm=true — the next debug_install downloads again.",
                 tools.Bytes, tools.Target.Path);
         }
 
@@ -726,7 +726,7 @@ public sealed class DiskUsageService : IDiskUsageService
 
         map["visualmcp-tools"] = new("visualmcp-tools", "contents",
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisualMCP", "tools"), null,
-            "Ghidra and netcoredbg are downloaded again on demand.", "reinstall");
+            "netcoredbg is downloaded again on demand.", "reinstall");
 
         map["mcp-log"] = new("mcp-log", "log",
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),

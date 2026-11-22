@@ -87,10 +87,10 @@ timestamp of its inputs**. The source on disk remains the only truth.
 | Activity | `visualmcp.db` | `command_log`, `applied_edit`, `file_snapshot`, `context` | Every tool call; every file this server wrote (with the previous text, compressed); whole-file local-history snapshots, deduplicated on their hash; cached inspection reports and small settings |
 | Board | `board.db` | `board_item`, `board_comment`, `board_history`, `board_memory` | A kanban card, its comments, its change history, the durable notes |
 | Symbol index | `metacode.db` | `si_document`, `si_symbol`, `si_usage`, `si_metacode` | Declarations, typed usages (call/read/write/…), and one metacode tree per declaration |
-| Metacode index | `metacode.db` | `mc_document`, `mc_tree`, `mc_node`, `source_document` | One pseudocode tree per declaration with its complexity, the complete AST of each declaration node by node (parent link, property slot, position, depth, span, payload), and the file as its own language writes it. Every AST row carries `source_path` (the file, or the binary for decompiled code) and a `decompiled` flag, and a text file no frontend reads is in the same AST as a single `File` node |
+| Metacode index | `metacode.db` | `mc_document`, `mc_tree`, `mc_node`, `source_document` | One pseudocode tree per declaration with its complexity, the complete AST of each declaration node by node (parent link, property slot, position, depth, span, payload), and the file as its own language writes it. Every AST row carries `source_path` (the file it came from) and a `decompiled` flag that stays false here, and a text file no frontend reads is in the same AST as a single `File` node |
 | Full-text index | `visualmcp.db` | `ti_document`, `ti_row`, `ti_line` (FTS5) | One row per line, identifiers split into words, BM25 ranking |
 | Packages | `visualmcp.db` | `package_fact`, `package_dependency` | The resolved NuGet graph from `obj/project.assets.json` |
-| Artifacts | `visualmcp.db` / `metacode.db` | `decompiled_artifact`; `native_artifact`, `native_function`, `native_call` | Decompiled assemblies keyed on their MVID; functions and call edges recovered from a native binary |
+
 
 Each domain's tables are created from its **EF Core model** (`SNITCH/Storage/Schema/VisualMcpDbContext.cs`
 declares the three contexts), which is
@@ -175,7 +175,7 @@ not to constrain these two.
 The server is local and has no remote endpoint. It does not upload source, telemetry or usage data.
 
 What does reach a remote party is the **conversation** your client sends to its model provider. That
-includes tool results — so if the model calls `read_file`, `read_symbol` or `decompile_assembly`, the
+includes tool results — so if the model calls `read_file`, `read_symbol` or `inspect_assembly`, the
 text it receives is part of that conversation. This is identical to any other MCP tool or to pasting
 code into the chat; VisualMCP cannot opt your client out of it.
 
@@ -190,10 +190,10 @@ Network access happens only when a specific job requires it:
 | `profile_symbols` | The symbol server you configure |
 | `check_for_update`, `self_update` | GitHub Releases |
 
-Everything else operates on local files, the solution store and local processes. `analyze_native_binary`
-runs Ghidra locally and downloads it once from GitHub Releases when no installation is found; the
+Everything else operates on local files and the solution store.
+
 binary never leaves the machine. The recovered functions are also written to the solution's
-`native_artifact` / `native_function` / `native_call` tables.
+
 
 ---
 

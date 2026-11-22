@@ -33,20 +33,7 @@ history.
 
 ## Snitch.Metacode (2026-10-29)
 
-`SNITCH/Libraries/Snitch.Metacode` is a separate library that brings syntax trees of different languages
-**into a single pseudocode model**, exposed by **four MCP tools**: `metacode_translate` (one source →
-canonical pseudocode, with the diagnostics at the end), `metacode_compare` (two sources → pseudocode and a
-line-by-line diff, which is the way to say "is it the same algorithm?"), `decompile_to_metacode` (a .NET
-assembly → ILSpy → C# → the same model) and `analyze_native_binary` (a native binary → Ghidra headless → the
-recovered functions in the same model). The default pipeline reads the **three source languages of the
-product** — **C#** and **Visual Basic** (Roslyn, syntax only: no compilation, no loaded solution) and
-**Razor** (`.cshtml`/`.razor`) — plus the library's own formats: **Ghidra** (the JSON snapshot the service
-exports) and the canonical text the library prints (`PseudocodeFrontend`), so any other language comes in
-simply by producing that text. **Python** (JSON dump of the `ast` module) and **C++** (`clang -ast-dump=json`)
-have a reader but are **opt-in**: no tool produces those dumps, so they are not in
-`MetacodeTranslator.Default` and `metacode_translate` does not offer the languages. Visual Basic has its own
-frontend (`VisualBasicFrontend`): `metacode_translate`, `metacode_compare`, `metacode_index` and
-`metacode_generate` read `.vb` files, and what the model does not have stays `RAW[vb]` with a diagnostic.
+`SNITCH/Libraries/Snitch.Metacode` is a separate library that brings syntax trees of different languages **into a single pseudocode model**, exposed by the MCP tools `metacode_translate` (one source -> canonical pseudocode, with the diagnostics at the end), `metacode_compare` (two sources -> pseudocode and a line-by-line diff), `metacode_index`, `metacode_generate` and `metacoding`. The default pipeline reads the **source languages of the product** - **C#** and **Visual Basic** (Roslyn, syntax only), **Java**, **Rust**, **JavaScript**, **Razor** - plus the canonical text the library prints (`PseudocodeFrontend`) and the **Python**/**C++** AST dumps, so any other language comes in simply by producing that text. Visual Basic has its own frontend (`VisualBasicFrontend`): `metacode_translate`, `metacode_compare`, `metacode_index` and `metacode_generate` read `.vb` files, and what the model does not have stays `RAW[vb]` with a diagnostic. Decompiling a binary is REA's job, not this library's.
 
 The same algorithm written in C#, Python and C++ comes out with the **same body**, line by line: that is the
 test `The_same_algorithm_prints_the_same_body_from_csharp_python_and_cpp`, which for Python and C++ builds
@@ -65,13 +52,11 @@ nested blocks flattened) and every node keeps its origin line. A construct with 
 | Diagnostics instead of silent losses | ✅ | `MC0001`–`MC0008` |
 | C++ templates, range-for, block-bodied lambda in the parser | ✅ | `MetacodeTypeParameter` reused for templates (`FUNCTION max<T>(…) : T`, `CLASS Box<T>`), `FOREACH` for range-for, block body extracted by `PseudocodeExpression.Parse` |
 | Constructs that used to fall into `RAW` | ✅ | C#: `lock`, `yield`, `event`, `foreach` with deconstruction, `await foreach`; Python: `import`/`from … import`, decorators, comprehensions (list/set/dict/generator); C++: lambdas, type aliases (`using`/`typedef`) |
-| Decompilation → metacode | ✅ | `DecompileService` implements `IDecompileService` **and** `IMetacodeDecompileService`: ILSpy's C# goes through `CSharpFrontend` and yields a `MetacodeDocument` + pseudocode per type; `decompile_to_metacode` takes one type or a page of types, with `members`/`functions`, `hidden`, `errors` |
-| Native binary → metacode | ✅ | `IGhidraService` runs Ghidra headless (temporary project, `ExportNativeGraph` script, timeout that kills the process tree, `JAVA_HOME_OVERRIDE` with one retry) and `GhidraFrontend` normalizes Ghidra's C and reads it back with `PseudocodeFrontend`; `analyze_native_binary` returns the functions with prototype and address, and the snapshot remains re-readable by `metacode_translate` |
-| MCP tools | ✅ | `metacode_translate` (path or text + language, `showOrigin`, diagnostics at the end), `metacode_compare` (two sources, LCS line-by-line diff with compressed context), `decompile_to_metacode` (assembly → pseudocode) and `analyze_native_binary` (native → pseudocode); none of the four requires a loaded solution |
+
+
 
 Documentation: [docs/metacode.md](docs/metacode.md). Tests: `src/VisualMCP.Tests/MetacodeTests.cs` (11 cases),
 `src/VisualMCP.Tests/MetacodeDepthTests.cs` (15 cases on the added constructs and on the full round trips) and
-`src/VisualMCP.Tests/DecompilationMetacodeTests.cs` (14 cases on decompilation and Ghidra). In this work batch
 they were not run — build and tests are forbidden to subagents, compilation is serialized by the workflow — so
 the first execution is the gate's.
 
@@ -87,7 +72,6 @@ protocol. Every page is read-only except `/board`.
 | Aspect | State | Notes |
 |---|:---:|---|
 | Port | ✅ | 4677, otherwise a port kept by an instance that is no longer running (one `dashboard.port.<pid>` `context` row per process), otherwise one assigned by the system; each process writes only its own row, so two live servers on the same workspace do not overwrite each other |
-| A page per table | ✅ | Tables are read from `sqlite_master`, not from a fixed list: `command_log`, `applied_edit`, `context`, `board_*`, `si_*`, `ti_*`, `package_*`, `decompiled_artifact` and any future table; the FTS5 shadow tables are hidden |
 | Interactive board | ✅ | `/board`: five columns, draggable cards, a detail panel with fields, comments and history, and a New card form; writes go through the board service behind a same-origin JSON + `X-VisualMCP: 1` guard |
 | Filter, sort, pages | ✅ | Substring on every non-blob column, sortable headers, page size 25–1000, `CSV`/`JSON` |
 | Overview | ✅ | Process (pid, uptime, memory, runtime, transport), loaded solutions with projects/documents, counts, latest calls and latest changes |
@@ -416,28 +400,13 @@ instead of ignoring the id: they are layout, team choices or semantic changes, n
 
 ---
 
-## 7. Decompilation & Reflection
+## 7. Binary inspection
 
-All decompilation lives in **`SNITCH/Libraries/Snitch.Metacode/Decompilation/`**, namespace
-`Snitch.Metacode.Decompilation`: ILSpy (`DecompileService`, `IDecompileService`, `IMetacodeDecompileService`),
-the package composite (`PackageInspectionService`) and Ghidra (`GhidraService`). `Snitch.csproj` no longer
-references `ICSharpCode.Decompiler`: the package belongs only to the project that decompiles.
-`ManagedAssemblyDetector` (PE with a CLR header) is there to refuse a native binary with an explanation
-instead of letting ILSpy fail inside the metadata.
-
-| Feature | Implemented | Notes |
-|---------|:---:|-------|
-| Decompile a type from an assembly | ✅ | `decompile_type` — **compacted** C# by default: no indentation, line breaks or comments, same tokens, about half the characters (`compact=false` for the readable form) |
-| Decompile a whole assembly | ✅ | `decompile_assembly` (single file, preview, or **a folder → one file per type** with `_index.txt`); the preview is compacted, the files written stay readable and land in `text_index` immediately |
-| List/select an assembly's types (internal ones too) | ✅ | `decompile_assembly` with `listOnly`, `nameFilter`, `namespaceFilter`, paged with `skip`/`maxTypes` |
-| Decompile a type from a NuGet package | ✅ | `decompile_package_type` |
-| Inspect an assembly's API without decompiling | ✅ | `inspect_assembly` |
-| Decompile to pseudocode (metacode) | ✅ | `decompile_to_metacode` — ILSpy → C# → the metacode model: one type or a page of types, with `hidden`/`errors` per type and the (`RAW`) diagnostics at the end |
-| Analyse a native binary (Ghidra headless) | ✅ | `analyze_native_binary` — Ghidra headless recovers the functions and returns them in pseudocode with prototype and address; a single `function` or `maxFunctions`; the snapshot (`functions.json`) can be re-read with `metacode_translate` without Ghidra |
-| View IL (Intermediate Language) | ❌ | 🎯 |
-| Decompiled diff between two versions | ❌ | 🎯 |
-
----
+Metadata inspection (`inspect_assembly`, `inspect_assemblies`, `find_assembly_api`), the IL
+view (`disassemble`) and the package composite (`inspect_package`, `inspect_packages`) live
+here. Decompilation - managed, Java and native - is REA's: the `visualmcp` skill installs
+`rea-agents` alongside this server and routes `inspect_managed_artifact`, `decompile_all`,
+`batch_decompile` and `import_managed_reconstruction` there.
 
 ## 8. Documentation
 
@@ -901,7 +870,6 @@ What remains, in order of impact:
 | Interactive debugger (breakpoints, stepping, watch, evaluate, debugging a test) | 🔴 High | ✅ closed on 2026-11-01: 20 `debug_*` tools on netcoredbg (DAP), `debug_test` included — line, function and data breakpoints, per-exception-type filters with the stopped exception's details, Set Value through `debug_evaluate newValue`, hit conditions counted by the server, and `debug_restart` with a rebuild. Edit-and-continue/hot reload is the one boundary: the adapter applies metadata deltas only over GDB/MI ([gaps §2](docs/gaps.md#2-debugger)) |
 | Language/platform scope: **XAML/WPF/WinUI/MAUI/Avalonia**, **JS/TS/HTML/CSS**, **SQL/EF Core migrations**, **Kubernetes/Helm**, **F#** | 🟡 Medium | ⚠️ closed on 2026-10-31 for XAML (dialect detection, inventory, XAML0001–0015 with the binding paths validated against their data type — including a root `<Root.DataContext>` element — the binding inspector, the element tree, navigation and four verified edits), Razor, SQL (SQL0001–SQL0012 scanner, with the DDL the scan reads as its schema model since 2026-11-01), EF migrations (`ef_migrations`, with `diff` between two migrations and `model-diff` against the snapshot since 2026-11-01), Kubernetes/Helm (`k8s_*`, with an offline kustomize render, a confirmed exec and offline chart lint since 2026-11-01) and the Node toolchain (npm/pnpm/yarn, tsc, eslint). **JS/TS** (toolchain only) and **F#** (build/test only: it is not a Roslyn language) remain without a semantic model |
 | Test flow: debugging a test, continuous testing, "which tests cover this symbol", scaffolding, mutation testing | 🟡 Medium | ✅ closed: `run_test`, `rerun_failed`, `debug_test`, `continuous_testing`, `tests_covering_symbol`, `generate_tests`, `run_mutation_tests`, `run_affected_tests`, `find_flaky_tests` |
-| Decompiled code as a workspace (go-to-definition, find usages) and IL view | 🟡 Medium | ✅ closed for navigation: `assembly_workspace` (search/source/il/references/outline over a Roslyn workspace per MVID) + `disassemble` for IL; `action=il` links the decompiled symbol and its IL. Rename and debugging in decompiled code remain impossible (there is no source to write) |
 | Diagrams and exploration: interactive type/project graph, sequence diagram, structure view, code vision, TODO explorer | 🟢 Low | ⚠️ `export_dependency_graph` (projects/namespaces/types), `call_graph`, `sequence_diagram`, `control_flow_graph`, `track_value`, `find_todos`, `find_endpoints`, `solution_map` and `find_file` exist |
 | Rest of the "create/generate" family and context actions: long tail and live/postfix/file templates | 🟡 Medium | ⚠️ `context_action` covers 26 ids; `implement_members`, `create_from_usage`, `generate_docs`, `generate_dto_from_json`, `generate_builder` cover the frequent cases; templates and the long tail remain |
 | Inspection administration (per-scope severity, suppressions, `.DotSettings`, daemon with warm compilation) | 🟡 Medium | ✅ closed: `configure_inspection`, `suppress_finding`, `read_dot_settings`, `custom_inspections`, `naming_rules`, `find_spelling_issues`, `background_analysis`/`analysis_findings`; only ReSharper's proprietary catalogue remains outside |

@@ -56,13 +56,3 @@ public sealed class PackageDependencyRow
     public string ChildVersion { get; set; } = string.Empty;
 }
 
-/// <summary>Where the source of a decompiled assembly was written, keyed on its module version id.</summary>
-public sealed class DecompiledArtifactRow
-{
-    public string Mvid { get; set; } = string.Empty;
-    public string Assembly { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public string Directory { get; set; } = string.Empty;
-    public int Types { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-}

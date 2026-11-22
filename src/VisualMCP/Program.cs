@@ -92,7 +92,7 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "nameof, typeof or a compile-time concatenation, resolved by find_reflection_usage). Source generators and the trees " +
         "they emit, which are in the compilation but in no project.Documents -> list_generated_sources (find_symbol and " +
         "read_symbol reach those declarations too). What a referenced assembly's surface is actually used for, with the " +
-        "assembly's version and path for decompile_type / assembly_workspace -> find_external_usages. Whether a change altered " +
+        "assembly's version and path -> find_external_usages. Whether a change altered " +
         "BEHAVIOUR (tests run on the working tree and on a git revision in a detached worktree, outcomes diffed per test) -> " +
         "verify_change.\n" +
         "- Architecture and quality questions: are the layer rules respected (a dependency pointing back up, with file:line) -> " +
@@ -227,18 +227,17 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "- Manage NuGet packages: versions & version conflicts -> list_nuget_packages; available upgrades -> check_nuget_updates; known CVEs/advisories -> check_nuget_vulnerabilities; find a package's DLLs in the local cache -> locate_nuget_package; search the nuget.org gallery for a package id by name/keywords -> search_nuget_packages; add/remove/update a package -> add_nuget_package / remove_nuget_package / update_nuget_package; auto-fix vulnerable packages -> fix_nuget_vulnerabilities; resolve a version conflict across projects -> unify_nuget_version.\n" +
         "- Inspect a compiled .NET assembly's public API (types, members, signatures) without running it -> inspect_assembly (great with locate_nuget_package for third-party DLLs); SEVERAL assemblies in one call -> inspect_assemblies; " +
         "find TYPES OR MEMBERS BY NAME inside one assembly with a regex (a type name returns its members, a member name returns just the matching signatures) -> find_assembly_api — use it INSTEAD OF calling inspect_assembly once per typeFilter.\n" +
-        "- Decompile a compiled .NET assembly/type back to C# (ILSpy engine) -> decompile_type (one type) / decompile_assembly (whole module) — read the real implementation of a library; several types of one assembly in one call -> decompile_types. " +
-        "To WORK inside a decompiled assembly (search its types/members with CamelHumps, read a member's source, find its uses inside the assembly, outline it) -> assembly_workspace (load once, keyed on the module version id). " +
-        "The C# in the answer is compacted (indentation, line breaks and comments dropped) unless compact=false; a file written to outputPath keeps the readable formatting and is searchable with text_index afterwards.\n" +
+        "- Decompiling a BINARY (to C#, pseudocode or native code) is not this server's job: REA, the MCP server the " +
+        "visualmcp skill depends on, owns it (inspect_managed_artifact / inspect_managed_members, decompile_all, " +
+        "batch_decompile, import_managed_reconstruction). This server reads metadata and source, and translates source " +
+        "between languages.\n" +
         "- Who calls this and what it calls, more than one level deep -> call_hierarchy (incoming + outgoing tree with a depth); find_callers stays the one-level view.\n" +
-        "- Decompile an assembly into CANONICAL PSEUDOCODE (ILSpy → C# → the metacode model: one type, or a paged set of types) -> decompile_to_metacode; to KEEP what you decompile, store every type as a metacode tree in the solution database -> metacoding action=decompile. That same action ROUTES a native binary (no CLR metadata) to Ghidra and stores the recovered functions both in the native_artifact / native_function / native_call tables (keyed on the file's SHA-256) and in the same metacode AST as everything else (native://<file>). Every stored node records the binary in source_path and is flagged decompiled; siblings=true (the default) also reads/decompiles the other files in that folder into the same AST.\n" +
-        "- Recover a NATIVE binary's functions with Ghidra headless and print them as pseudocode (a real external run, tens of seconds; Ghidra is installed on demand into the per-user tools folder; the run is also persisted in native_artifact / native_function / native_call and in the metacode AST; re-read an existing snapshot with metacode_translate) -> analyze_native_binary.\n" +
-        "- Explore a NuGet package directly by id+version (auto-locates its DLL): public API -> inspect_package; a type's C# source -> decompile_package_type; SEVERAL packages in one call -> inspect_packages.\n" +
-        "- Read code in the canonical pseudocode (C# source, Visual Basic, Java, JavaScript, Rust, a Razor page, a Ghidra " +
-        "snapshot or pseudocode itself; a construct with no node stays visible as RAW + a diagnostic) -> metacode_translate (no " +
+        "- Explore a NuGet package directly by id+version (auto-locates its DLL): public API -> inspect_package; SEVERAL packages in one call -> inspect_packages. Its source is REA's decompilation, not this server's.\n" +
+        "- Read code in the canonical pseudocode (C# source, Visual Basic, Java, JavaScript, Rust, a Razor page or pseudocode " +
+        "itself; a construct with no node stays visible as RAW + a diagnostic) -> metacode_translate (no " +
         "solution needed).\n" +
         "- Check that two spellings of the same algorithm really are the same -> metacode_compare (translates both " +
-        "sides, then diffs the canonical text line by line; any mix of C#/VB/Java/JS/Rust/Razor/Ghidra/pseudocode).\n" +
+        "sides, then diffs the canonical text line by line; any mix of C#/VB/Java/JS/Rust/Razor/pseudocode).\n" +
         "- Read a PYTHON or C/C++ file in that same pseudocode: metacode_translate / metacode_compare take a .py or " +
         ".cpp/.h path, or language=python|cpp with source text, and run the dumper for you (CPython's ast, clang " +
         "-ast-dump=json); pass the dump itself to skip that step. A real C++ file needs two arguments: filter=<a " +
@@ -250,21 +249,19 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "language=rust): the Rust reader parses the source itself, so no cargo, rustc or nightly toolchain is involved. " +
         "An impl block prints as a CLASS named after the type it implements, and a macro or the ? operator stays RAW[rs] " +
         "with a diagnostic.\n" +
-        "- The SOLUTION'S metacode, persisted in .visualMCP/visualmcp.db and generated when the solution opens " +
+        "- The SOLUTION'S metacode, persisted in .visualMCP/metacode.db and generated when the solution opens " +
         "(the background pass keeps it in step with saved files and a build refreshes it) -> metacode_index: " +
-        "action=status|build|complexity|trees|ast|assemblies. Every source of the solution is stored twice there — its native text " +
+        "action=status|build|complexity|trees|ast. Every source of the solution is stored twice there — its native text " +
         "and language (source_document) and its metacode (mc_document/mc_tree), whose COMPLETE AST is also stored " +
         "node by node in mc_node (parent, property slot, position, depth, span, payload) so action=ast answers with " +
         "the tree itself. The document set is the whole solution: every text file under it, so C#, Visual Basic and " +
         "Razor go through a frontend and a README/.csproj/JSON config becomes a single `file` node instead of being " +
-        "left out. Every row carries source_path (the file, or the BINARY for decompiled code) and a decompiled flag, " +
-        "which is what keeps decompiled types and native functions in the same tables as the solution's own code " +
-        "without anyone confusing them. Its complexity is computed over the language-neutral model " +
+        "left out. Every row carries source_path — the file it came from — and a decompiled flag that stays false " +
+        "here: a binary's code comes from REA. Its complexity is computed over the language-neutral model " +
         "(cyclomatic + cognitive); complexity_report remains the C#/Roslyn view with Halstead and the maintainability index. " +
         "Generate new C# from metacode (pseudocode text, a stored symbol, or a file) -> metacode_generate; every " +
         "construct C# cannot express is lowered with a diagnostic instead of being dropped. To WRITE through the model " +
-        "(decompile a managed OR native binary INTO the store, replace a declaration from pseudocode, add a generated " +
-        "member) -> metacoding. " +
+        "(replace a declaration from pseudocode, add a generated member) -> metacoding. " +
         "Mechanical style improvements stay with simplify_code / code_cleanup / the Refactoring tools, not metacoding.\n" +
         "- Razor pages (.cshtml) and Blazor components (.razor): what exists and how it is wired -> razor_pages; " +
         "markup, accessibility and maintainability problems -> analyze_razor_pages; security (XSS, CSRF, secrets, CSP) " +
@@ -359,8 +356,8 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "- Find code AND read it in one call: a regex whose every hit comes back as the whole declaration that contains " +
         "it (method/property/type with its XML docs; a line window for files outside the solution) -> search_code. " +
         "Prefer it to search_text followed by read_file/read_files, which is the sequence it replaces.\n" +
-        "- Find where something is USED, NAMED or DOCUMENTED anywhere in the solution — source, Markdown, configs, " +
-        "decompiled assemblies — by words rather than by symbol -> text_index (action=search): one call answers " +
+        "- Find where something is USED, NAMED or DOCUMENTED anywhere in the solution — source, Markdown, configs — " +
+        "by words rather than by symbol -> text_index (action=search): one call answers " +
         "file:line + the matching line + the files that match most, with words matched inside identifiers " +
         "('required' finds GetRequiredService). Prefer it to search_text + read_file when you do not need a regex; " +
         "it is backed by an FTS5 index in .visualMCP/visualmcp.db (built on demand, action=build to refresh).\n" +
@@ -425,9 +422,8 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) VisualMCP/1.0";
             });
 
-            // Metacode: the translator plus the ILSpy and Ghidra decompilers. Registered here because
-            // decompile_type/decompile_assembly decompile_package_type/inspect_package resolve
-            // IDecompileService and IPackageInspectionService, which AddSnitch deliberately does not.
+            // Metacode: the translator, the package inspection composite, the symbol index and the solution's
+            // metacode index. Decompilation is not registered here: it lives in REA.
             services.AddSnitchMetacode();
 
             // Self-update is VisualMCP's own deployment concern, not part of the
@@ -557,9 +553,9 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
             services.AddSingleton<Snitch.Languages.CSharp.Analysis.IRegexValidationService,
                                   Snitch.Languages.CSharp.Analysis.RegexValidationService>();
 
-            // The IL view of a compiled assembly (the C# ↔ IL toggle of the decompiled workspace).
-            services.AddSingleton<Snitch.Metacode.Decompilation.IDisassemblyService,
-                                  Snitch.Metacode.Decompilation.DisassemblyService>();
+            // The IL view of a compiled assembly: metadata only, no decompiler.
+            services.AddSingleton<Snitch.Metacode.Inspection.IDisassemblyService,
+                                  Snitch.Metacode.Inspection.DisassemblyService>();
 
             // The refactoring added with the last batch: the inverse of add_params.
             services.AddSingleton<Snitch.Languages.CSharp.Refactoring.IRemoveParamsModifierService,
@@ -571,11 +567,6 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
                                   Snitch.Languages.CSharp.Refactoring.MakeNonStaticService>();
             services.AddSingleton<Snitch.Languages.CSharp.Refactoring.ITransformParametersService,
                                   Snitch.Languages.CSharp.Refactoring.TransformParametersService>();
-
-            // Decompiled code as a place to navigate: one type per Roslyn document in an AdhocWorkspace,
-            // keyed on the module version id, so search/source/references/outline answer without decompiling again.
-            services.AddSingleton<Snitch.Metacode.Decompilation.IAssemblyWorkspaceService,
-                                  Snitch.Metacode.Decompilation.AssemblyWorkspaceService>();
 
             // Whole-solution audit: composes the packs above with compiler diagnostics and metrics.
             services.AddSingleton<VisualMCP.Analysis.ISolutionAuditService, VisualMCP.Analysis.SolutionAuditService>();

@@ -113,9 +113,9 @@ failing a tool.
 
 | File | Domain | Tables |
 |---|---|---|
-| `visualmcp.db` | the main store | `context` (facts + leases), `command_log`, `applied_edit`, `file_snapshot`, `package_*`, `decompiled_artifact`, `ti_*` |
+| `visualmcp.db` | the main store | `context` (facts + leases), `command_log`, `applied_edit`, `file_snapshot`, `package_*`, `ti_*` |
 | `board.db` | the plan | `board_item`, `board_comment`, `board_history`, `board_memory` |
-| `metacode.db` | the indexes | `mc_*`, `source_document`, `si_*`, `native_*` |
+| `metacode.db` | the indexes | `mc_*`, `source_document`, `si_*` |
 
 What survives deleting a file:
 
@@ -245,7 +245,7 @@ was considered and rejected. It does not fix the problem it appears to fix:
   the process's active solution, which is the bug; a shared file only changes where the wrong row
   lands.
 - **The keys collide.** Several tables are not workspace-qualified —
-  `package_fact(Project, Id, Tfm)`, `decompiled_artifact(Mvid)`, `context(Key)` — so two repositories
+  `package_fact(Project, Id, Tfm)`, `context(Key)` — so two repositories
   with the same project name or the same binary would overwrite each other.
 - **Every query would need a mandatory predicate.** The stores write SQL by hand; a forgotten
   `WHERE workspace = ?` in `revert_edit` would restore another project's text, and the board would mix

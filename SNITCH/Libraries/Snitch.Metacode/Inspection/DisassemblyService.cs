@@ -5,10 +5,10 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
 
-namespace Snitch.Metacode.Decompilation;
+namespace Snitch.Metacode.Inspection;
 
 /// <summary>
-/// The IL view the decompiled workspace did not have: the bytes of each method body, decoded into
+/// The IL view of a compiled assembly: the bytes of each method body, decoded into
 /// instructions with their tokens resolved against the metadata (a member reference prints its name, a
 /// string token its value). Read-only, no execution, no Roslyn: a PE and its metadata.
 /// </summary>

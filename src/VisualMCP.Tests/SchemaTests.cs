@@ -19,7 +19,7 @@ public sealed class SchemaTests
     private static readonly string[] ExpectedMainTables =
     [
         "context", "command_log", "applied_edit", "file_snapshot", "package_fact", "package_dependency",
-        "decompiled_artifact", "ti_document", "ti_row", "ti_line",
+        "ti_document", "ti_row", "ti_line",
     ];
 
     private static readonly string[] ExpectedBoardTables =
@@ -31,7 +31,6 @@ public sealed class SchemaTests
     [
         "mc_document", "mc_tree", "mc_node", "source_document",
         "si_symbol", "si_usage", "si_document", "si_metacode",
-        "native_artifact", "native_function", "native_call",
     ];
 
     [Fact]
@@ -202,7 +201,6 @@ public sealed class SchemaTests
 
         Assert.False(HasTable(database, "mc_document"));
         Assert.False(HasTable(database, "si_symbol"));
-        Assert.False(HasTable(database, "native_artifact"));
     }
 
     [Fact]
@@ -280,12 +278,6 @@ public sealed class SchemaTests
         // A deleted card must not hand its id to the next one: board_history rows reference it.
         Assert.Contains("AUTOINCREMENT", Sql(board, "board_item"), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("AUTOINCREMENT", Sql(database, "command_log"), StringComparison.OrdinalIgnoreCase);
-
-        // The artifact identity is the SHA-256 of the binary, so the database refuses a second row.
-        Assert.Contains(
-            "UNIQUE",
-            Sql(metacode, "native_artifact_sha256") ?? string.Empty,
-            StringComparison.OrdinalIgnoreCase);
 
         // Newest first: the log and the edit history are read by descending time.
         Assert.Contains("DESC", Sql(database, "command_log_at") ?? string.Empty, StringComparison.OrdinalIgnoreCase);

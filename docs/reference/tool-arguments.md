@@ -309,7 +309,7 @@ text with `language=python|cpp`, is put through the dumper first (CPython's `ast
 (`language=rust`, or a `.rs` file): the reader is this library's own, so no toolchain is involved.
 
 ```
-metacode_translate(path? | text+language=cs|vb|java|js|rust|py|cpp|razor|ghidra|pseudo,
+metacode_translate(path? | text+language=cs|vb|java|js|rust|py|cpp|razor|pseudo,
                    showOrigin=false, includeComments=true,
                    normalizeControlFlow=true, flattenNestedBlocks=true,
                    filter?, clangArgs?, timeoutSeconds=120)
@@ -335,24 +335,8 @@ the text — a substring, so pick a namespace that occurs nowhere else; without 
 `<vector>` dumps the whole standard library (304 MB of JSON for a three-line program). `clangArgs` is the
 project's own configuration, passed verbatim to clang, whose working directory is the file's folder. Clang is
 found on `PATH`, then in the LLVM toolset inside Visual Studio, then at `VISUALMCP_CLANG`.
-
-decompile_to_metacode(assemblyPath, typeFullName?, nameFilter?, namespaceFilter?,
-                      skip=0, maxTypes=0, showOrigin=false)
-                → ILSpy → C# → the metacode model, printed as pseudocode; one type
-                  or a page of types, with hidden/error counts and diagnostics
-
-analyze_native_binary(binaryPath, function?, maxFunctions=0,
-                      ghidraHome?, headlessPath?, javaHome?,
-                      timeoutSeconds=300, analysisTimeoutSeconds=240,
-                      keepProject=false, showOrigin=false)
-                → a real Ghidra headless run, then the recovered functions as
-                  pseudocode with prototype + entry address; snapshot and log paths
-                  in the header. Re-read the snapshot with metacode_translate
 ```
 
-`analyze_native_binary` is the read-only metacode tool that starts an external process (Ghidra,
-installed on demand); `metacoding action=decompile` runs Ghidra and JADX on demand the same way. The
-snapshot Ghidra leaves behind is an ordinary metacode input afterwards.
 Canonical pseudocode is itself an input (`language=pseudo`, or a `.mc` file), so a language
 without a frontend joins by emitting it. `language` is required for text and, with a path,
 overrides the extension — an unknown extension alone has no frontend. Visual Basic is a source

@@ -48,9 +48,9 @@ the failure modes — is [The workspace, the store and multiple sessions](../wor
 | `VISUALMCP_DASHBOARD` | `off`, `0`, `false` or `no` disables the dashboard |
 | `VISUALMCP_DASHBOARD_PORT` | Preferred first port (default 4677); still falls back |
 | `VISUALMCP_DASHBOARD_HOST` | Bind another interface (default `127.0.0.1`); exposing it on a LAN is a deliberate choice |
-| `GHIDRA_INSTALL_DIR` / `GHIDRA_HOME` | Where Ghidra is installed, used by `analyze_native_binary`; `ghidraHome`/`headlessPath` override it. When neither is set, Ghidra is downloaded into `<local data>\VisualMCP\tools` on first use |
-| `JAVA_HOME_OVERRIDE` | JDK handed to Ghidra (JDK 21+); `javaHome` overrides it |
-| `JADX_HOME` / `JADX_CLI` | Where JADX is installed (`bin/jadx[.bat]` inside), used by `metacoding action=decompile` on Java archives; `jadxHome`/`cliPath` on `JadxOptions` override it. When neither is set, the cross-platform `jadx-<version>.zip` is downloaded into the same `tools` folder on first use. JADX runs on the JDK `JAVA_HOME` points at, or one found under the usual install roots |
+
+
+
 | `VISUALMCP_SKIP_INSTALL_ON_BUILD` | Build-time only: stops the Visual Studio post-build target from re-running the installer |
 | `VISUALMCP_TEMP` | The root a disk policy redirects to; `disk_usage action=guard` sets it. A policy file found at startup is applied before anything spawns a build |
 
@@ -184,10 +184,10 @@ Only derived, reconstructible data with a freshness key goes in it; the source o
 | Activity | `command_log`, `applied_edit`, `context` | Tool-call log; file writes with the previous text; cached inspection reports, background leases and per-instance settings such as `dashboard.port.<pid>` |
 | Board | `board_item`, `board_comment`, `board_history` | Kanban cards, comments, change history |
 | Symbol index | `si_document`, `si_symbol`, `si_usage`, `si_metacode` | Documents with content hashes, declarations, typed usages, one metacode tree per declaration |
-| Metacode index | `mc_document`, `mc_tree`, `mc_node`, `source_document` | Pseudocode trees with their complexity, the complete AST of each declaration as one row per node, and each file as its own language writes it. Every AST row records `source_path` (the file, or the binary for decompiled code) and whether it was decompiled; a text file with no frontend is one `File` node |
+| Metacode index | `mc_document`, `mc_tree`, `mc_node`, `source_document` | Pseudocode trees with their complexity and the complete AST of each declaration, one row per node |
 | Full-text index | `ti_document`, `ti_row`, `ti_line` (FTS5) | One row per line, identifiers split into words, BM25 ranking |
 | Packages | `package_fact`, `package_dependency` | Resolved NuGet graph from `obj/project.assets.json` |
-| Artifacts | `decompiled_artifact`, `native_artifact`, `native_function`, `native_call` | Decompiled assemblies keyed on MVID; functions and call edges recovered from native binaries |
+
 
 The schema is defined once as an EF Core model (`SNITCH/Storage/Schema/VisualMcpDbContext.cs`) and created
 from it: opening a store adds the tables and indexes that file is missing, and creates no columns. The FTS5

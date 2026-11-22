@@ -10,7 +10,7 @@ public static class DiskUsageTool
     [McpServerTool(Name = "disk_usage"), Description(
         "Where the disk went, and how to keep the next build off the system drive. action=report (default) " +
         "measures every folder a .NET session grows — TEMP/TMP (MSBuild temp, testhost, NuGet scratch), the " +
-        "NuGet global-packages/http/plugins caches, the .NET CLI home, the VisualMCP tool installs (Ghidra, " +
+        "NuGet global-packages/http/plugins caches, the .NET CLI home, the VisualMCP tool installs (REA's Node, netcoredbg, " +
         "netcoredbg), the MCP log, the solution store and, with deep=true, the workspace's bin/obj — each with " +
         "its absolute path, bytes, file count, risk and the clean target that removes it, plus findings that " +
         "name the cause and the fix. action=clean deletes ONE known target (dry run by default; a real deletion " +

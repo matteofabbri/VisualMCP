@@ -1,8 +1,8 @@
-namespace Snitch.Metacode.Decompilation;
+namespace Snitch.Metacode.Inspection;
 
 /// <summary>
-/// Tells a managed assembly (a PE with a CLI header) from a native image, so decompilation can refuse
-/// machine code with an explanation instead of handing it to ILSpy.
+/// Tells a managed assembly (a PE with a CLI header) from a native image, so the metadata and IL readers
+/// can refuse machine code with an explanation instead of misreading it.
 /// </summary>
 public static class ManagedAssemblyDetector
 {
