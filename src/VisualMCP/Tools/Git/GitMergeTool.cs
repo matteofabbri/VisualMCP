@@ -12,7 +12,7 @@ public static class GitMergeTool
         "rather than create a commit) or squash (stage the changes without committing). On conflict it returns the " +
         "conflicted files; resolve them and commit, or call again with abort=true to undo the merge. " +
         "Use this INSTEAD OF shell 'git merge'.")]
-    public static Task<object> GitMerge(
+    public static Task<GitMergeResult> GitMerge(
         IGitService git,
         [Description("Branch or revision to merge into the current branch.")] string branch,
         [Description("default | no-ff | ff-only | squash")] string strategy = "default",

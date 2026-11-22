@@ -11,7 +11,7 @@ public static class GitResetTool
         "Move the branch to another commit. mode=soft keeps the changes staged; mixed (default) leaves them in the " +
         "working tree unstaged; hard discards them and REQUIRES confirm=true because uncommitted work is lost. " +
         "Use this INSTEAD OF shell 'git reset'.")]
-    public static Task<object> GitReset(
+    public static Task<GitResetResult> GitReset(
         IGitService git,
         [Description("Revision to reset to, e.g. 'HEAD~2' or a hash.")] string target,
         [Description("soft | mixed | hard")] string mode = "mixed",

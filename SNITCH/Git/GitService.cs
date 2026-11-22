@@ -39,11 +39,11 @@ public interface IGitService
     Task<GitBranchWriteResult> CheckoutAsync(string reference, bool create, string? repoPath);
 
     // integration
-    Task<object> MergeAsync(string branch, string strategy, string? message, bool abort, string? repoPath);
-    Task<object> RebaseAsync(string? onto, string action, string plan, string? repoPath);
-    Task<object> CherryPickAsync(string[] commits, string action, string? repoPath);
-    Task<object> RevertAsync(string[] commits, string? repoPath);
-    Task<object> ResetAsync(string target, string mode, bool confirm, string? repoPath);
+    Task<GitMergeResult> MergeAsync(string branch, string strategy, string? message, bool abort, string? repoPath);
+    Task<GitRebaseResult> RebaseAsync(string? onto, string action, string plan, string? repoPath);
+    Task<GitCherryPickResult> CherryPickAsync(string[] commits, string action, string? repoPath);
+    Task<GitRevertResult> RevertAsync(string[] commits, string? repoPath);
+    Task<GitResetResult> ResetAsync(string target, string mode, bool confirm, string? repoPath);
 
     // conflicts: a merge editor as data
     Task<object> ConflictsAsync(string action, string? path, string strategy, int? hunkIndex, string? content, bool stage, string? repoPath);
@@ -607,20 +607,23 @@ public sealed class GitService : IGitService
     }
 
     // ── merge / rebase / cherry-pick / revert ────────────────────────────────
-    public async Task<object> MergeAsync(string branch, string strategy, string? message, bool abort, string? repoPath)
+    public async Task<GitMergeResult> MergeAsync(string branch, string strategy, string? message, bool abort, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitMergeResult.FromError(error.Message);
 
         if (abort)
         {
             var (abortExit, _, abortOut, abortErr, _) = await GitCli.RunAsync(repoDir!, "merge --abort", 60);
-            if (abortExit != 0) return new { error = $"git merge --abort failed: {abortErr.Trim()}" };
-            return new { repoDir, aborted = true, output = ProcessRunner.Truncate((abortOut + abortErr).Trim(), 2000) };
+            if (abortExit != 0) return new GitMergeResult { Error = $"git merge --abort failed: {abortErr.Trim()}" };
+            return new GitMergeResult
+            {
+                RepoDir = repoDir, Aborted = true, Output = ProcessRunner.Truncate((abortOut + abortErr).Trim(), 2000),
+            };
         }
 
-        if (string.IsNullOrWhiteSpace(branch)) return new { error = "A branch or revision to merge is required." };
-        if (LooksLikeFlag(branch)) return new { error = $"'{branch}' is not a revision." };
+        if (string.IsNullOrWhiteSpace(branch)) return new GitMergeResult { Error = "A branch or revision to merge is required." };
+        if (LooksLikeFlag(branch)) return new GitMergeResult { Error = $"'{branch}' is not a revision." };
 
         var flag = (strategy ?? "default").Trim().ToLowerInvariant() switch
         {
@@ -631,47 +634,47 @@ public sealed class GitService : IGitService
             _ => null,
         };
 
-        if (flag is null) return new { error = $"Unknown strategy '{strategy}'. Use default, no-ff, ff-only or squash." };
+        if (flag is null) return new GitMergeResult { Error = $"Unknown strategy '{strategy}'. Use default, no-ff, ff-only or squash." };
 
         var args = "merge" + flag;
         if (!string.IsNullOrWhiteSpace(message)) args += $" -m {Q(message!)}";
         args += $" {Q(branch)}";
 
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 120);
-        if (timedOut) return new { error = "git merge timed out." };
+        if (timedOut) return new GitMergeResult { Error = "git merge timed out." };
 
         var conflicts = await UnmergedPathsAsync(repoDir!);
         var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000);
 
         if (exitCode != 0)
-            return new
+            return new GitMergeResult
             {
-                merged = false,
-                command = $"git {args}",
-                conflicts,
-                error = conflicts.Count > 0
+                Merged = false,
+                Command = $"git {args}",
+                Conflicts = conflicts,
+                Error = conflicts.Count > 0
                     ? $"Merge stopped with {conflicts.Count} conflict(s). Resolve them and commit, or call git_merge with abort=true."
                     : $"git merge failed: {stderr.Trim()}",
-                output,
+                Output = output,
             };
 
         var squashed = flag.Contains("--squash");
-        return new
+        return new GitMergeResult
         {
-            merged = true,
-            branch,
-            strategy = strategy ?? "default",
-            squashed,
-            note = squashed ? "Squash merge: the changes are staged but not committed — commit them yourself." : null,
-            command = $"git {args}",
-            output,
+            Merged = true,
+            Branch = branch,
+            Strategy = strategy ?? "default",
+            Squashed = squashed,
+            Note = squashed ? "Squash merge: the changes are staged but not committed — commit them yourself." : null,
+            Command = $"git {args}",
+            Output = output,
         };
     }
 
-    public async Task<object> RebaseAsync(string? onto, string action, string plan, string? repoPath)
+    public async Task<GitRebaseResult> RebaseAsync(string? onto, string action, string plan, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitRebaseResult.FromError(error.Message);
 
         var verb = (action ?? "start").Trim().ToLowerInvariant();
         if (verb == "plan") return await RebasePlanAsync(repoDir!, onto, plan);
@@ -686,9 +689,9 @@ public sealed class GitService : IGitService
         };
 
         if (args is null)
-            return new
+            return new GitRebaseResult
             {
-                error = verb == "start"
+                Error = verb == "start"
                     ? "A revision to rebase onto is required."
                     : $"Unknown action '{action}'. Use start, continue, abort, skip or plan.",
             };
@@ -700,26 +703,29 @@ public sealed class GitService : IGitService
             : null;
 
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 180, env);
-        if (timedOut) return new { error = "git rebase timed out (resolve conflicts, then action=continue)." };
+        if (timedOut) return new GitRebaseResult { Error = "git rebase timed out (resolve conflicts, then action=continue)." };
 
         var conflicts = await UnmergedPathsAsync(repoDir!);
         var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000);
 
         if (exitCode != 0)
-            return new
+            return new GitRebaseResult
             {
-                rebased = false,
-                action = verb,
-                command = $"git {args}",
-                conflicts,
-                error = conflicts.Count > 0
+                Rebased = false,
+                Action = verb,
+                Command = $"git {args}",
+                Conflicts = conflicts,
+                Error = conflicts.Count > 0
                     ? $"Rebase stopped with {conflicts.Count} conflict(s). Resolve them with git_conflicts, then call action=continue; or action=abort."
                     : $"git {args} failed: {stderr.Trim()}",
-                output,
+                Output = output,
             };
 
         var (_, _, branch, _, _) = await GitCli.RunAsync(repoDir!, "rev-parse --abbrev-ref HEAD", 20);
-        return new { rebased = true, action = verb, onto, branch = branch.Trim(), command = $"git {args}", output };
+        return new GitRebaseResult
+        {
+            Rebased = true, Action = verb, Onto = onto, Branch = branch.Trim(), Command = $"git {args}", Output = output,
+        };
     }
 
     /// <summary>
@@ -727,12 +733,12 @@ public sealed class GitService : IGitService
     /// through GIT_SEQUENCE_EDITOR, so the order and the action of every commit are explicit data
     /// rather than an editor session. No editor is ever opened.
     /// </summary>
-    private async Task<object> RebasePlanAsync(string repoDir, string? onto, string plan)
+    private async Task<GitRebaseResult> RebasePlanAsync(string repoDir, string? onto, string plan)
     {
         if (string.IsNullOrWhiteSpace(onto))
-            return new { error = "A base revision is required for a plan: the commit BEFORE the first one in the plan (e.g. HEAD~4 or main)." };
-        if (LooksLikeFlag(onto)) return new { error = $"'{onto}' is not a revision." };
-        if (string.IsNullOrWhiteSpace(plan)) return new { error = "A plan is required: [{ \"commit\": \"abc123\", \"action\": \"pick\" }, …]." };
+            return new GitRebaseResult { Error = "A base revision is required for a plan: the commit BEFORE the first one in the plan (e.g. HEAD~4 or main)." };
+        if (LooksLikeFlag(onto)) return new GitRebaseResult { Error = $"'{onto}' is not a revision." };
+        if (string.IsNullOrWhiteSpace(plan)) return new GitRebaseResult { Error = "A plan is required: [{ \"commit\": \"abc123\", \"action\": \"pick\" }, …]." };
 
         List<RebaseStep>? steps;
         try
@@ -742,11 +748,15 @@ public sealed class GitService : IGitService
         }
         catch (System.Text.Json.JsonException ex)
         {
-            return new { error = $"The plan is not valid JSON: {ex.Message}", expected = "[{ \"commit\": \"hash\", \"action\": \"pick|reword|squash|fixup|drop\", \"message\": \"…\" }]" };
+            return new GitRebaseResult
+            {
+                Error = $"The plan is not valid JSON: {ex.Message}",
+                Expected = "[{ \"commit\": \"hash\", \"action\": \"pick|reword|squash|fixup|drop\", \"message\": \"…\" }]",
+            };
         }
 
         if (steps is not { Count: > 0 })
-            return new { error = "The plan is empty: give at least one step." };
+            return new GitRebaseResult { Error = "The plan is empty: give at least one step." };
 
         var todo = new System.Text.StringBuilder();
         var tempFiles = new List<string>();
@@ -758,7 +768,7 @@ public sealed class GitService : IGitService
                 var step = steps[i];
                 var sha = step.Commit?.Trim();
                 if (string.IsNullOrWhiteSpace(sha) || LooksLikeFlag(sha))
-                    return new { error = $"Step {i + 1}: 'commit' must be a hash or revision.", step = i + 1 };
+                    return new GitRebaseResult { Error = $"Step {i + 1}: 'commit' must be a hash or revision.", Step = i + 1 };
 
                 var verb = (step.Action ?? "pick").Trim().ToLowerInvariant();
                 switch (verb)
@@ -773,7 +783,7 @@ public sealed class GitService : IGitService
 
                     case "reword":
                         if (string.IsNullOrWhiteSpace(step.Message))
-                            return new { error = $"Step {i + 1}: reword needs a message.", step = i + 1, action = verb };
+                            return new GitRebaseResult { Error = $"Step {i + 1}: reword needs a message.", Step = i + 1, Action = verb };
                         todo.AppendLine($"pick {sha}");
                         todo.AppendLine(ExecCommitMessage(repoDir, step.Message!, tempFiles));
                         break;
@@ -788,7 +798,11 @@ public sealed class GitService : IGitService
                         break;
 
                     default:
-                        return new { error = $"Step {i + 1}: unknown action '{step.Action}'. Use pick, reword, squash, fixup or drop.", step = i + 1 };
+                        return new GitRebaseResult
+                        {
+                            Error = $"Step {i + 1}: unknown action '{step.Action}'. Use pick, reword, squash, fixup or drop.",
+                            Step = i + 1,
+                        };
                 }
             }
 
@@ -807,41 +821,41 @@ public sealed class GitService : IGitService
 
             var args = $"rebase -i {Q(onto)}";
             var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir, args, 240, environment);
-            if (timedOut) return new { error = "git rebase -i timed out (resolve conflicts, then action=continue)." };
+            if (timedOut) return new GitRebaseResult { Error = "git rebase -i timed out (resolve conflicts, then action=continue)." };
 
             var conflicts = await UnmergedPathsAsync(repoDir);
             var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000);
 
             if (exitCode != 0)
-                return new
+                return new GitRebaseResult
                 {
-                    rebased = false,
-                    action = "plan",
-                    command = $"git {args}",
-                    plan = steps.Select((s, i) => new { step = i + 1, commit = s.Commit, action = s.Action }).ToList(),
-                    conflicts,
-                    error = conflicts.Count > 0
+                    Rebased = false,
+                    Action = "plan",
+                    Command = $"git {args}",
+                    Plan = steps.Select((s, i) => new GitRebaseStepRow(i + 1, s.Commit, s.Action)).ToList(),
+                    Conflicts = conflicts,
+                    Error = conflicts.Count > 0
                         ? $"The plan stopped with {conflicts.Count} conflict(s). Resolve them with git_conflicts, then call action=continue; or action=abort."
                         : $"git rebase -i failed: {stderr.Trim()}",
-                    output,
+                    Output = output,
                 };
 
             var (_, _, branch, _, _) = await GitCli.RunAsync(repoDir, "rev-parse --abbrev-ref HEAD", 20);
             var (_, _, head, _, _) = await GitCli.RunAsync(repoDir, "rev-parse --short HEAD", 20);
             var (_, _, subjects, _, _) = await GitCli.RunAsync(repoDir, "log -n 15 --pretty=%h %s", 20);
 
-            return new
+            return new GitRebaseResult
             {
-                rebased = true,
-                action = "plan",
-                onto,
-                branch = branch.Trim(),
-                head = head.Trim(),
-                steps = steps.Count,
-                dropped = steps.Count(s => string.Equals(s.Action, "drop", StringComparison.OrdinalIgnoreCase)),
-                command = $"git {args}",
-                history = subjects.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToList(),
-                output,
+                Rebased = true,
+                Action = "plan",
+                Onto = onto,
+                Branch = branch.Trim(),
+                Head = head.Trim(),
+                Steps = steps.Count,
+                Dropped = steps.Count(s => string.Equals(s.Action, "drop", StringComparison.OrdinalIgnoreCase)),
+                Command = $"git {args}",
+                History = subjects.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToList(),
+                Output = output,
             };
         }
         finally
@@ -868,10 +882,10 @@ public sealed class GitService : IGitService
         public string? Message { get; set; }
     }
 
-    public async Task<object> CherryPickAsync(string[] commits, string action, string? repoPath)
+    public async Task<GitCherryPickResult> CherryPickAsync(string[] commits, string action, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitCherryPickResult.FromError(error.Message);
 
         var verb = (action ?? "apply").Trim().ToLowerInvariant();
         string? args;
@@ -879,88 +893,88 @@ public sealed class GitService : IGitService
             args = $"cherry-pick --{verb}";
         else if (commits is { Length: > 0 })
         {
-            if (commits.Any(LooksLikeFlag)) return new { error = "A commit is a hash or ref; it never starts with '-'." };
+            if (commits.Any(LooksLikeFlag)) return new GitCherryPickResult { Error = "A commit is a hash or ref; it never starts with '-'." };
             args = "cherry-pick " + string.Join(" ", commits.Select(Q));
         }
-        else return new { error = "Pass one or more commits, or action=continue|abort|skip." };
+        else return new GitCherryPickResult { Error = "Pass one or more commits, or action=continue|abort|skip." };
 
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 180);
-        if (timedOut) return new { error = "git cherry-pick timed out." };
+        if (timedOut) return new GitCherryPickResult { Error = "git cherry-pick timed out." };
 
         var conflicts = await UnmergedPathsAsync(repoDir!);
         var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000);
 
         if (exitCode != 0)
-            return new
+            return new GitCherryPickResult
             {
-                picked = false,
-                action = verb,
-                conflicts,
-                error = conflicts.Count > 0
+                Picked = false,
+                Action = verb,
+                Conflicts = conflicts,
+                Error = conflicts.Count > 0
                     ? $"Cherry-pick stopped with {conflicts.Count} conflict(s). Resolve them and call action=continue, or action=abort."
                     : $"git cherry-pick failed: {stderr.Trim()}",
-                output,
+                Output = output,
             };
 
-        return new { picked = true, action = verb, commits, output };
+        return new GitCherryPickResult { Picked = true, Action = verb, Commits = [.. commits], Output = output };
     }
 
-    public async Task<object> RevertAsync(string[] commits, string? repoPath)
+    public async Task<GitRevertResult> RevertAsync(string[] commits, string? repoPath)
     {
-        if (commits is not { Length: > 0 }) return new { error = "One or more commits to revert are required." };
-        if (commits.Any(LooksLikeFlag)) return new { error = "A commit is a hash or ref; it never starts with '-'." };
+        if (commits is not { Length: > 0 }) return new GitRevertResult { Error = "One or more commits to revert are required." };
+        if (commits.Any(LooksLikeFlag)) return new GitRevertResult { Error = "A commit is a hash or ref; it never starts with '-'." };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitRevertResult.FromError(error.Message);
 
         var args = "revert --no-edit " + string.Join(" ", commits.Select(Q));
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 180);
-        if (timedOut) return new { error = "git revert timed out." };
+        if (timedOut) return new GitRevertResult { Error = "git revert timed out." };
 
         var conflicts = await UnmergedPathsAsync(repoDir!);
         var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000);
 
         if (exitCode != 0)
-            return new
+            return new GitRevertResult
             {
-                reverted = false,
-                conflicts,
-                error = conflicts.Count > 0
+                Reverted = false,
+                Conflicts = conflicts,
+                Error = conflicts.Count > 0
                     ? $"Revert stopped with {conflicts.Count} conflict(s); resolve them and commit, or run 'git revert --abort' via git_run."
                     : $"git revert failed: {stderr.Trim()}",
-                output,
+                Output = output,
             };
 
-        return new { reverted = true, commits, output };
+        return new GitRevertResult { Reverted = true, Commits = [.. commits], Output = output };
     }
 
-    public async Task<object> ResetAsync(string target, string mode, bool confirm, string? repoPath)
+    public async Task<GitResetResult> ResetAsync(string target, string mode, bool confirm, string? repoPath)
     {
-        if (string.IsNullOrWhiteSpace(target)) return new { error = "A revision to reset to is required." };
-        if (LooksLikeFlag(target)) return new { error = $"'{target}' is not a revision." };
+        if (string.IsNullOrWhiteSpace(target)) return new GitResetResult { Error = "A revision to reset to is required." };
+        if (LooksLikeFlag(target)) return new GitResetResult { Error = $"'{target}' is not a revision." };
 
         var how = (mode ?? "mixed").Trim().ToLowerInvariant();
-        if (how is not ("soft" or "mixed" or "hard")) return new { error = "mode must be soft, mixed or hard." };
+        if (how is not ("soft" or "mixed" or "hard")) return new GitResetResult { Error = "mode must be soft, mixed or hard." };
 
         if (how == "hard" && !confirm)
-            return new { error = "A hard reset discards every uncommitted change. Pass confirm=true to proceed.", target, mode = how };
+            return new GitResetResult { Error = "A hard reset discards every uncommitted change. Pass confirm=true to proceed.", Target = target, Mode = how };
 
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitResetResult.FromError(error.Message);
 
         var args = $"reset --{how} {Q(target)}";
         var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 60);
-        if (exitCode != 0) return new { error = $"git reset failed: {stderr.Trim()}", command = $"git {args}" };
+        if (exitCode != 0) return new GitResetResult { Error = $"git reset failed: {stderr.Trim()}", Command = $"git {args}" };
 
         var (_, _, head, _, _) = await GitCli.RunAsync(repoDir!, "rev-parse --short HEAD", 20);
-        return new
+        return new GitResetResult
         {
-            repoDir,
-            mode = how,
-            target,
-            head = head.Trim(),
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
-            note = how switch
+            RepoDir = repoDir,
+            Mode = how,
+            Target = target,
+            Head = head.Trim(),
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+            Note = how switch
             {
                 "soft" => "Changes from the discarded commits are staged.",
                 "mixed" => "Changes from the discarded commits are left in the working tree, unstaged.",
@@ -1814,14 +1828,14 @@ public sealed class GitService : IGitService
     }
 
     /// <summary>The files git reports as conflicted right now (empty when the tree is fine).</summary>
-    private static async Task<List<object>> UnmergedPathsAsync(string repoDir)
+    private static async Task<List<GitUnmergedPath>> UnmergedPathsAsync(string repoDir)
     {
         var (exitCode, _, stdout, _, _) = await GitCli.RunAsync(repoDir, "diff --name-only --diff-filter=U", 20);
         if (exitCode != 0) return [];
 
         return stdout
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => (object)new { path = line.TrimEnd('\r') })
+            .Select(line => new GitUnmergedPath(line.TrimEnd('\r')))
             .ToList();
     }
 

@@ -47,6 +47,86 @@ public sealed record GitSquashResult : GitResult
     public static GitSquashResult FromError(string message) => new() { Error = message };
 }
 
+/// <summary>One conflicted path, as the integration operations report it.</summary>
+public sealed record GitUnmergedPath(string Path);
+
+public sealed record GitMergeResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public bool? Merged { get; init; }
+    public bool? Aborted { get; init; }
+    public string? Branch { get; init; }
+    public string? Strategy { get; init; }
+    public bool? Squashed { get; init; }
+    public string? Note { get; init; }
+    public string? Command { get; init; }
+    public List<GitUnmergedPath>? Conflicts { get; init; }
+    public string? Output { get; init; }
+
+    public static GitMergeResult FromError(string message) => new() { Error = message };
+}
+
+/// <summary>One step of a rebase plan, as the result echoes it back.</summary>
+public sealed record GitRebaseStepRow(int Step, string? Commit, string? Action);
+
+public sealed record GitRebaseResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public bool? Rebased { get; init; }
+    public string? Action { get; init; }
+    public string? Onto { get; init; }
+    public string? Branch { get; init; }
+    public string? Head { get; init; }
+    public int? Steps { get; init; }
+    public int? Dropped { get; init; }
+    public string? Command { get; init; }
+    public List<string>? History { get; init; }
+    public List<GitRebaseStepRow>? Plan { get; init; }
+    public List<GitUnmergedPath>? Conflicts { get; init; }
+    public string? Output { get; init; }
+    public string? Note { get; init; }
+    public string? Expected { get; init; }
+    public int? Step { get; init; }
+
+    public static GitRebaseResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitCherryPickResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public bool? Picked { get; init; }
+    public string? Action { get; init; }
+    public List<string>? Commits { get; init; }
+    public List<GitUnmergedPath>? Conflicts { get; init; }
+    public string? Output { get; init; }
+
+    public static GitCherryPickResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitRevertResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public bool? Reverted { get; init; }
+    public List<string>? Commits { get; init; }
+    public List<GitUnmergedPath>? Conflicts { get; init; }
+    public string? Output { get; init; }
+
+    public static GitRevertResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitResetResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public string? Mode { get; init; }
+    public string? Target { get; init; }
+    public string? Head { get; init; }
+    public string? Output { get; init; }
+    public string? Note { get; init; }
+    public string? Command { get; init; }
+
+    public static GitResetResult FromError(string message) => new() { Error = message };
+}
+
 /// <summary>Create, delete, rename and switch all answer with the branch they touched and the result.</summary>
 public sealed record GitBranchWriteResult : GitResult
 {

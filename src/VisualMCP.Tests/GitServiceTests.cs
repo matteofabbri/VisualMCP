@@ -120,7 +120,7 @@ public sealed class GitServiceTests
 
         var merged = await repo.Service.MergeAsync("topic", "no-ff", "merge topic", abort: false, repo.Directory);
         ResultAssert.Succeeded(merged);
-        Assert.True(ResultAssert.Json(merged).GetProperty("merged").GetBoolean());
+        Assert.True(ResultAssert.Wire(merged).GetProperty("merged").GetBoolean());
 
         Assert.Equal("from topic", repo.Capture("show", "HEAD:b.txt").Trim());
         // --no-ff always produces a merge commit.

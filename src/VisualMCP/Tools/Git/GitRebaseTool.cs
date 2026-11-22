@@ -16,7 +16,7 @@ public static class GitRebaseTool
         "step (squash without one keeps the previous commit's message), and no editor is ever opened. " +
         "On a conflict it returns the conflicted files; git_conflicts resolves them. Use this INSTEAD OF shell " +
         "'git rebase' / 'git rebase -i'.")]
-    public static Task<object> GitRebase(
+    public static Task<GitRebaseResult> GitRebase(
         IGitService git,
         [Description("start | continue | abort | skip | plan")] string action = "start",
         [Description("For start and plan: the revision to rebase onto / the commit before the first step (e.g. 'origin/main', 'HEAD~4').")] string? onto = null,

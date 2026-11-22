@@ -47,7 +47,7 @@ public sealed class GitRebasePlanTests
         var result = await repo.Service.RebaseAsync(root, "plan", plan, repo.Directory);
         ResultAssert.Succeeded(result);
 
-        var json = ResultAssert.Json(result);
+        var json = ResultAssert.Wire(result);
         Assert.True(json.GetProperty("rebased").GetBoolean());
         Assert.Equal(1, json.GetProperty("dropped").GetInt32());
 
