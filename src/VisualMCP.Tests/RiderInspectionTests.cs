@@ -220,6 +220,146 @@ public sealed class RiderInspectionTests
     }
 
     [Fact]
+    public async Task AssignmentInsteadOfDiscard_reports_an_assignment_that_binds_to_a_real_underscore()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    var _ = 0;
+                    _ = Compute();
+                }
+
+                private int Compute() => 42;
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source, new AssignmentInsteadOfDiscardAnalyzer());
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("AssignmentInsteadOfDiscard", diagnostic.Id);
+    }
+
+    [Fact]
+    public async Task AssignmentInsteadOfDiscard_ignores_a_real_discard_assignment()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    _ = Compute();
+                }
+
+                private int Compute() => 42;
+            }
+            """;
+
+        Assert.Empty(await AnalyzeAsync(source, new AssignmentInsteadOfDiscardAnalyzer()));
+    }
+
+    [Fact]
+    public async Task AssignmentInsteadOfDiscard_reports_an_out_argument_that_binds_to_a_real_underscore()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    var _ = 0;
+                    TryGet(out _);
+                }
+
+                private bool TryGet(out int value)
+                {
+                    value = 42;
+                    return true;
+                }
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source, new AssignmentInsteadOfDiscardAnalyzer());
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("AssignmentInsteadOfDiscard", diagnostic.Id);
+    }
+
+    [Fact]
+    public async Task AssignmentInsteadOfDiscard_ignores_the_out_discard()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    TryGet(out _);
+                }
+
+                private bool TryGet(out int value)
+                {
+                    value = 42;
+                    return true;
+                }
+            }
+            """;
+
+        Assert.Empty(await AnalyzeAsync(source, new AssignmentInsteadOfDiscardAnalyzer()));
+    }
+
+    [Fact]
+    public async Task AssignmentInsteadOfDiscard_reports_a_tuple_component_that_binds_to_a_real_underscore()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    var _ = 0;
+                    (_, var other) = Pair();
+                }
+
+                private (int, int) Pair() => (1, 2);
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source, new AssignmentInsteadOfDiscardAnalyzer());
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("AssignmentInsteadOfDiscard", diagnostic.Id);
+    }
+
+    [Fact]
+    public async Task AssignmentInsteadOfDiscard_ignores_a_compound_assignment_and_a_value_used_assignment()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public int M()
+                {
+                    var _ = 0;
+                    _ += 1;
+                    return (_ = 2) + _;
+                }
+            }
+            """;
+
+        Assert.Empty(await AnalyzeAsync(source, new AssignmentInsteadOfDiscardAnalyzer()));
+    }
+
+    [Fact]
     public async Task ConvertToConstant_ignores_a_local_that_is_written_later()
     {
         const string source = """
@@ -600,6 +740,90 @@ public sealed class RiderInspectionTests
     }
 
     [Fact]
+    public async Task AssignmentInsteadOfDiscard_fix_turns_the_out_argument_into_a_declaration()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    var _ = 0;
+                    TryGet(out _);
+                }
+
+                private bool TryGet(out int value)
+                {
+                    value = 42;
+                    return true;
+                }
+            }
+            """;
+
+        var text = await ApplyFixAsync(source, new AssignmentInsteadOfDiscardAnalyzer());
+
+        Assert.Contains("TryGet(out var _);", text);
+    }
+
+    [Fact]
+    public async Task AssignmentInsteadOfDiscard_fix_turns_the_tuple_component_into_a_declaration()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    var _ = 0;
+                    (_, var other) = Pair();
+                }
+
+                private (int, int) Pair() => (1, 2);
+            }
+            """;
+
+        var text = await ApplyFixAsync(source, new AssignmentInsteadOfDiscardAnalyzer());
+
+        Assert.Contains("(var _, var other) = Pair();", text);
+    }
+
+    [Fact]
+    public async Task AssignmentInsteadOfDiscard_fix_is_not_offered_for_a_plain_assignment()
+    {
+        const string source = """
+            namespace Probe;
+
+            internal class C
+            {
+                public void M()
+                {
+                    var _ = 0;
+                    _ = Compute();
+                }
+
+                private int Compute() => 42;
+            }
+            """;
+
+        using var workspace = FakeWorkspace.Create(("C.cs", source));
+        var solution = await workspace.EnsureSolutionLoadedAsync();
+        var document = solution!.Projects.Single().Documents.Single();
+
+        var compilation = await document.Project.GetCompilationAsync();
+        var diagnostic = (await compilation!.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(
+                new AssignmentInsteadOfDiscardAnalyzer()))
+            .GetAnalyzerDiagnosticsAsync()).Single();
+
+        var actions = new List<CodeAction>();
+        await new RiderCodeFixProvider().RegisterCodeFixesAsync(new CodeFixContext(
+            document, diagnostic, (action, _) => actions.Add(action), CancellationToken.None));
+
+        Assert.Empty(actions);
+    }
+
+    [Fact]
     public async Task ReplaceWithStringIsNullOrEmpty_fix_writes_the_call_and_its_negation()
     {
         const string positive = """
@@ -693,6 +917,19 @@ public sealed class RiderInspectionTests
                 public bool Merged(int value) => value is > 0 && value is < 10;
 
                 public bool Empty(string value) => value == null || value.Length == 0;
+
+                public void DiscardUse()
+                {
+                    var _ = Setup();
+                }
+
+                public void DiscardBinds()
+                {
+                    var _ = 0;
+                    _ = Setup();
+                }
+
+                private int Setup() => 1;
             }
             """));
 
@@ -706,6 +943,8 @@ public sealed class RiderInspectionTests
         Assert.Contains("RedundantPatternParentheses", ids);
         Assert.Contains("MergeIntoPattern", ids);
         Assert.Contains("ReplaceWithStringIsNullOrEmpty", ids);
+        Assert.Contains("UseDiscardAssignment", ids);
+        Assert.Contains("AssignmentInsteadOfDiscard", ids);
     }
 
     [Fact]
@@ -735,7 +974,7 @@ public sealed class RiderInspectionTests
         var result = ResultAssert.Json(await new ResharperInspectionMapService().ReportAsync(includeInstall: false));
 
         Assert.True(result.GetProperty("curatedCount").GetInt32() >= 40);
-        Assert.Equal(19, result.GetProperty("byKind").GetProperty("rider").GetInt32());
+        Assert.Equal(21, result.GetProperty("byKind").GetProperty("rider").GetInt32());
         Assert.True(result.GetProperty("byKind").GetProperty("none").GetInt32() > 0);
 
         var uncovered = result.GetProperty("uncovered").EnumerateArray().Select(entry => entry.GetString()).ToList();
@@ -759,6 +998,8 @@ public sealed class RiderInspectionTests
         Assert.Contains("RedundantPatternParentheses", riderEntries);
         Assert.Contains("MergeIntoPattern", riderEntries);
         Assert.Contains("ReplaceWithStringIsNullOrEmpty", riderEntries);
+        Assert.Contains("UseDiscardAssignment", riderEntries);
+        Assert.Contains("AssignmentInsteadOfDiscard", riderEntries);
     }
 
     [Fact]

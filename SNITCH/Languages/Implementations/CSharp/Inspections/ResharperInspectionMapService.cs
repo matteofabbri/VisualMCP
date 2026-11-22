@@ -35,6 +35,8 @@ public sealed class ResharperInspectionMapService : IResharperInspectionMapServi
         ("RedundantPatternParentheses", "rider pack: RedundantPatternParenthesesAnalyzer", "rider", "parentheses pattern precedence does not need; ported from RedundantPatternParenthesesProblemAnalyzer"),
         ("MergeIntoPattern", "rider pack: MergeIntoPatternAnalyzer", "rider", "x is A && x is B → x is A and B; ported from SequentialPatternCheck / MergeIntoPatternWarning"),
         ("ReplaceWithStringIsNullOrEmpty", "rider pack: ReplaceWithStringIsNullOrEmptyAnalyzer", "rider", "s == null || s.Length == 0 → string.IsNullOrEmpty(s), and the negated form; ported from ReplaceWithStringIsNullOrEmptyWarning"),
+        ("UseDiscardAssignment", "rider pack: UseDiscardAssignmentAnalyzer", "rider", "a discard-named var never read → _ = …; ported from UseDiscardAssignmentProblemAnalyzer + UseDiscardAssignmentWarning"),
+        ("AssignmentInsteadOfDiscard", "rider pack: AssignmentInsteadOfDiscardAnalyzer", "rider", "_ = … and out _ look like discards but resolve to a declared element; ported from Regular/OutParameterAssignmentInsteadOfDiscardProblemAnalyzer + AssignmentInsteadOfDiscardWarning"),
 
         // The style engine rewrites these under their IDE ids.
         ("RedundantCast", "simplify_code IDE0004", "style", "unnecessary cast"),

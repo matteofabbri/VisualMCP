@@ -34,6 +34,7 @@ public sealed class RiderCodeFixProvider : CodeFixProvider
         "MergeIntoPattern",
         "ReplaceWithStringIsNullOrEmpty",
         "UseDiscardAssignment",
+        "AssignmentInsteadOfDiscard",
     ];
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
@@ -51,6 +52,11 @@ public sealed class RiderCodeFixProvider : CodeFixProvider
 
         // Removing a positional argument is only sound when nothing after it is positional.
         if (diagnostic.Id == "RedundantArgument" && !CanRemoveArgument(node)) return;
+
+        // Only the shapes JetBrains rewrites are offered; a plain assignment destination stays a hint.
+        if (diagnostic.Id == "AssignmentInsteadOfDiscard" &&
+            !await CanMakeDiscardAsync(context.Document, FindDiscardIdentifier(node), context.CancellationToken))
+            return;
 
         context.RegisterCodeFix(
             CodeAction.Create(
@@ -79,6 +85,7 @@ public sealed class RiderCodeFixProvider : CodeFixProvider
         "MergeIntoPattern" => "Merge the checks into one pattern",
         "ReplaceWithStringIsNullOrEmpty" => "Use string.IsNullOrEmpty",
         "UseDiscardAssignment" => "Use a discard assignment",
+        "AssignmentInsteadOfDiscard" => "Make it a discard",
         _ => null,
     };
 
@@ -116,6 +123,7 @@ public sealed class RiderCodeFixProvider : CodeFixProvider
             "MergeIntoPattern" => MergeIntoPatternAsync(document, root, node, cancellationToken),
             "ReplaceWithStringIsNullOrEmpty" => ReplaceWithIsNullOrEmptyAsync(document, root, node, cancellationToken),
             "UseDiscardAssignment" => UseDiscardAsync(document, root, node, cancellationToken),
+            "AssignmentInsteadOfDiscard" => MakeItDiscardAsync(document, root, node, cancellationToken),
             _ => Task.FromResult(document),
         });
     }
@@ -405,6 +413,66 @@ public sealed class RiderCodeFixProvider : CodeFixProvider
         return WithNodeAsync(document, root, statement, assignment
             .WithLeadingTrivia(statement.GetLeadingTrivia())
             .WithTrailingTrivia(statement.GetTrailingTrivia()), cancellationToken);
+    }
+
+    /// <summary>The <c>_</c> reference the diagnostic points at, whatever node the span resolved to.</summary>
+    private static IdentifierNameSyntax? FindDiscardIdentifier(SyntaxNode node) =>
+        node is IdentifierNameSyntax identifier && identifier.Identifier.ValueText == "_"
+            ? identifier
+            : node.DescendantNodes().OfType<IdentifierNameSyntax>()
+                .FirstOrDefault(candidate => candidate.Identifier.ValueText == "_");
+
+    /// <summary>
+    /// The shapes JetBrains' "Make it a discard" rewrites: an <c>out</c> argument becomes
+    /// <c>out var _</c> (except in an expression tree, where a declaration is not allowed) and a tuple
+    /// component becomes a discard designation (C# 10). A plain assignment destination has no mechanical
+    /// repair — Rider renames the variable in a hotspot — so no action is offered for it.
+    /// </summary>
+    private static async Task<bool> CanMakeDiscardAsync(
+        Document document, IdentifierNameSyntax? identifier, CancellationToken cancellationToken)
+    {
+        if (identifier is null) return false;
+
+        if (identifier.Parent is ArgumentSyntax argument && argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword))
+            return !await IsInExpressionTreeAsync(document, identifier, cancellationToken);
+
+        if (identifier.Parent is ArgumentSyntax { Parent: TupleExpressionSyntax { Parent: AssignmentExpressionSyntax } })
+            return document.Project.ParseOptions is CSharpParseOptions { LanguageVersion: >= LanguageVersion.CSharp10 };
+
+        return false;
+    }
+
+    /// <summary>A lambda or anonymous method converted to <c>System.Linq.Expressions.Expression&lt;T&gt;</c>.</summary>
+    private static async Task<bool> IsInExpressionTreeAsync(
+        Document document, SyntaxNode node, CancellationToken cancellationToken)
+    {
+        var lambda = node.AncestorsAndSelf().FirstOrDefault(ancestor =>
+            ancestor is LambdaExpressionSyntax or AnonymousMethodExpressionSyntax);
+        if (lambda is null) return false;
+
+        var model = await document.GetSemanticModelAsync(cancellationToken);
+        return model?.GetTypeInfo(lambda, cancellationToken).ConvertedType is INamedTypeSymbol type &&
+               type.OriginalDefinition.MetadataName == "Expression`1" &&
+               type.ContainingNamespace.ToDisplayString() == "System.Linq.Expressions";
+    }
+
+    /// <summary>
+    /// Replaces the resolved <c>_</c> with a discard declaration: <c>out _</c> becomes <c>out var _</c>,
+    /// and a tuple component becomes <c>var _</c> (both are discards by syntax, where <c>_</c> alone
+    /// rebinds to the declared element).
+    /// </summary>
+    private static Task<Document> MakeItDiscardAsync(
+        Document document, SyntaxNode root, SyntaxNode node, CancellationToken cancellationToken)
+    {
+        var identifier = FindDiscardIdentifier(node);
+        if (identifier is null) return Task.FromResult(document);
+
+        var declaration = SyntaxFactory.DeclarationExpression(
+                SyntaxFactory.IdentifierName("var").WithTrailingTrivia(SyntaxFactory.Space),
+                SyntaxFactory.SingleVariableDesignation(SyntaxFactory.Identifier("_")))
+            .WithTriviaFrom(identifier);
+
+        return WithNodeAsync(document, root, identifier, declaration, cancellationToken);
     }
 
     private static Task<Document> WithNodeAsync(

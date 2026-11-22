@@ -217,7 +217,8 @@ internal static class InspectionPackCatalog
                                     new Rider.RedundantPatternParenthesesAnalyzer(),
                                     new Rider.MergeIntoPatternAnalyzer(),
                                     new Rider.ReplaceWithStringIsNullOrEmptyAnalyzer(),
-                                    new Rider.UseDiscardAssignmentAnalyzer()),
+                                    new Rider.UseDiscardAssignmentAnalyzer(),
+                                    new Rider.AssignmentInsteadOfDiscardAnalyzer()),
                                 ImmutableArray<DiagnosticAnalyzer>.Empty,
                                 ImmutableArray.Create<CodeFixProvider>(new Rider.RiderCodeFixProvider())),
                     _ => (ImmutableArray.Create<DiagnosticAnalyzer>(

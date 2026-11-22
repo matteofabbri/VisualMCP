@@ -13,8 +13,8 @@ the boundaries that are not catalogue ids are in [Cross-cutting boundaries](resh
 | Installation | JetBrains Rider 2026.2.1 |
 | Read on | 2026-11-01 |
 | Ids declared | 1,560 |
-| Answered by a capability here | 49 |
-| **With no capability** | **1,511** |
+| Answered by a capability here | 51 |
+| **With no capability** | **1,509** |
 
 The ids are read from the installation's own metadata — each `ConfigurableSeverityHighlighting`
 argument, linked to the `ElementProblemAnalyzer` that produces it — so the denominator is the engine's
@@ -102,7 +102,7 @@ produces it is reported by `resharper_inspection_map`.
 | `ArrangeVarKeywordsInDeconstructingDeclaration` | — | — |
 | `AssignNullToNotNullAttribute` | Possible '{0}' assignment to non-nullable entity | — |
 | `AssignmentInConditionalExpression` | Assignment in conditional expression; did you mean to use '==' instead of '='? | — |
-| `AssignmentInsteadOfDiscard` | The expression looks like a discard pattern but actually assigns a local variable '_' | — |
+| `AssignmentInsteadOfDiscard` | The expression looks like a discard pattern but actually assigns a local variable '_' | ✅ |
 | `AssignmentIsFullyDiscarded` | Assignment results are fully discarded | — |
 | `AsyncIteratorInvocationWithoutAwaitForeach` | Because the result of asynchronous iterator call is not being iterated, execution of the current method continues before the call is completed. Consider using the 'await foreach' over the result of the call. | — |
 | `AsyncMethodWithoutAwait` | This async method lacks 'await' operators and will run synchronously. Consider using 'await' for non-blocking API calls, or remove the 'async' modifier to avoid generating a state machine for this method. | — |
@@ -808,7 +808,7 @@ produces it is reported by `resharper_inspection_map`.
 | `UseConfigureAwaitFalse` | Missing '.{0}({1})' in library code | — |
 | `UseConfigureAwaitFalseForAsyncDisposable` | Missing '.{0}({1})' for async disposable in library code | — |
 | `UseDeconstruction` | Use deconstruction | ✅ |
-| `UseDiscardAssignment` | Use discard assignment | — |
+| `UseDiscardAssignment` | Use discard assignment | ✅ |
 | `UseEmptyTypesField` | Use 'Type.EmptyTypes' | — |
 | `UseEventArgsEmptyField` | Use 'EventArgs.Empty' | — |
 | `UseIndexFromEndExpression` | Use index from end expression | — |

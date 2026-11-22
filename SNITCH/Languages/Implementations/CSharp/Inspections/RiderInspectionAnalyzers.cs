@@ -1192,3 +1192,89 @@ public sealed class UseDiscardAssignmentAnalyzer : DiagnosticAnalyzer
             .Where(other => !other.Span.IntersectsWith(declaration.Span))
             .Any(other => other.Variables.Any(variable => variable.Identifier.ValueText == "_"));
 }
+
+/// <summary>
+/// AssignmentInsteadOfDiscard: <c>_ = expression;</c> and <c>out _</c> look like discards, but when a
+/// declared element named <c>_</c> is in scope they write that element instead. Ported from
+/// <c>RegularAssignmentInsteadOfDiscardProblemAnalyzer</c> and
+/// <c>OutParameterAssignmentInsteadOfDiscardProblemAnalyzer</c>: both report under the one
+/// <c>AssignmentInsteadOfDiscard</c> highlighting id, only for a simple assignment used as a statement
+/// (not a compound one) and for an <c>out</c> argument, and only when the reference resolves.
+/// </summary>
+public sealed class AssignmentInsteadOfDiscardAnalyzer : DiagnosticAnalyzer
+{
+    internal static readonly DiagnosticDescriptor Rule = RiderRules.Rule(
+        "AssignmentInsteadOfDiscard", "Assignment instead of discard",
+        "The expression looks like a discard pattern but actually assigns a local variable '_'",
+        DiagnosticSeverity.Info);
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.EnableConcurrentExecution();
+        context.RegisterSyntaxNodeAction(AnalyzeAssignment, SyntaxKind.SimpleAssignmentExpression);
+        context.RegisterSyntaxNodeAction(AnalyzeArgument, SyntaxKind.Argument);
+    }
+
+    private static void AnalyzeAssignment(SyntaxNodeAnalysisContext context)
+    {
+        var assignment = (AssignmentExpressionSyntax)context.Node;
+
+        // JetBrains' shape: the assignment is the whole statement, so its value is not read. A compound
+        // assignment reads the destination, which is the opposite of what a discard would express.
+        if (assignment.Parent is not ExpressionStatementSyntax) return;
+        if (!IsCSharp7(context.Node)) return;
+
+        Visit(assignment.Left, assignment, context);
+    }
+
+    /// <summary>A destination is a reference, or a tuple of destinations, each reported on its own.</summary>
+    private static void Visit(
+        ExpressionSyntax target, AssignmentExpressionSyntax assignment, SyntaxNodeAnalysisContext context)
+    {
+        if (target is IdentifierNameSyntax identifier)
+        {
+            if (!Resolves(identifier, context)) return;
+
+            // JetBrains highlights `_ =` for a direct destination and the reference alone inside a tuple.
+            var span = ReferenceEquals(target, assignment.Left)
+                ? TextSpan.FromBounds(identifier.SpanStart, assignment.OperatorToken.Span.End)
+                : identifier.Span;
+            context.ReportDiagnostic(Diagnostic.Create(Rule, Location.Create(target.SyntaxTree, span)));
+            return;
+        }
+
+        if (target is TupleExpressionSyntax tuple)
+            foreach (var argument in tuple.Arguments)
+                Visit(argument.Expression, assignment, context);
+    }
+
+    private static void AnalyzeArgument(SyntaxNodeAnalysisContext context)
+    {
+        var argument = (ArgumentSyntax)context.Node;
+        if (!argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword)) return;
+        if (argument.Expression is not IdentifierNameSyntax identifier) return;
+        if (!IsCSharp7(context.Node)) return;
+        if (!Resolves(identifier, context)) return;
+
+        var span = TextSpan.FromBounds(argument.RefKindKeyword.SpanStart, identifier.Span.End);
+        context.ReportDiagnostic(Diagnostic.Create(Rule, Location.Create(argument.SyntaxTree, span)));
+    }
+
+    /// <summary>
+    /// The reference is a discard only when it binds to nothing. A symbol of one of the declared kinds
+    /// means <c>_</c> is an ordinary name; a discard symbol (or no symbol) is the discard case.
+    /// </summary>
+    private static bool Resolves(IdentifierNameSyntax identifier, SyntaxNodeAnalysisContext context)
+    {
+        if (identifier.Identifier.ValueText != "_") return false;
+
+        return context.SemanticModel.GetSymbolInfo(identifier, context.CancellationToken).Symbol is
+            ILocalSymbol or IParameterSymbol or IFieldSymbol or IPropertySymbol;
+    }
+
+    private static bool IsCSharp7(SyntaxNode node) =>
+        node.SyntaxTree.Options is CSharpParseOptions { LanguageVersion: >= LanguageVersion.CSharp7 };
+}
