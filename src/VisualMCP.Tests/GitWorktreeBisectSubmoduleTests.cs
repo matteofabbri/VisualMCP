@@ -84,11 +84,11 @@ public sealed class GitWorktreeBisectSubmoduleTests
         var wt = Path.Combine(Path.GetTempPath(), "vmcp-wt-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var added = ResultAssert.Json(await repo.Service.WorktreeAsync("add", wt, "feature", newBranch: true, force: false, repo.Directory));
+            var added = ResultAssert.Wire(await repo.Service.WorktreeAsync("add", wt, "feature", newBranch: true, force: false, repo.Directory));
             Assert.True(added.GetProperty("added").GetBoolean());
             Assert.Equal("feature", added.GetProperty("branch").GetString());
 
-            var listed = ResultAssert.Json(await repo.Service.WorktreeAsync("list", null, null, false, false, repo.Directory));
+            var listed = ResultAssert.Wire(await repo.Service.WorktreeAsync("list", null, null, false, false, repo.Directory));
             var worktrees = listed.GetProperty("worktrees");
             Assert.True(worktrees.GetArrayLength() >= 2, "the main tree plus the new worktree");
 
@@ -100,7 +100,7 @@ public sealed class GitWorktreeBisectSubmoduleTests
             Assert.Contains("feature", entry.GetProperty("branch").GetString());
             Assert.False(entry.GetProperty("detached").GetBoolean());
 
-            var removed = ResultAssert.Json(await repo.Service.WorktreeAsync("remove", wt, null, false, false, repo.Directory));
+            var removed = ResultAssert.Wire(await repo.Service.WorktreeAsync("remove", wt, null, false, false, repo.Directory));
             Assert.True(removed.GetProperty("removed").GetBoolean());
         }
         finally
@@ -121,17 +121,17 @@ public sealed class GitWorktreeBisectSubmoduleTests
         var c3 = repo.Commit("bad too");
         repo.Capture("checkout", "-q", c3);
 
-        var started = ResultAssert.Json(await repo.Service.BisectAsync("start", bad: "HEAD", good: c1, repo.Directory));
+        var started = ResultAssert.Wire(await repo.Service.BisectAsync("start", bad: "HEAD", good: c1, repo.Directory));
         Assert.True(started.GetProperty("succeeded").GetBoolean());
 
         // HEAD is now c2 (the middle commit); marking it bad finishes the bisection.
-        var bad = ResultAssert.Json(await repo.Service.BisectAsync("bad", null, null, repo.Directory));
+        var bad = ResultAssert.Wire(await repo.Service.BisectAsync("bad", null, null, repo.Directory));
         Assert.True(bad.GetProperty("finished").GetBoolean());
 
-        var log = ResultAssert.Json(await repo.Service.BisectAsync("log", null, null, repo.Directory));
+        var log = ResultAssert.Wire(await repo.Service.BisectAsync("log", null, null, repo.Directory));
         Assert.Contains("git bisect start", log.GetProperty("output").GetString());
 
-        var reset = ResultAssert.Json(await repo.Service.BisectAsync("reset", null, null, repo.Directory));
+        var reset = ResultAssert.Wire(await repo.Service.BisectAsync("reset", null, null, repo.Directory));
         Assert.True(reset.GetProperty("succeeded").GetBoolean());
     }
 
@@ -142,7 +142,7 @@ public sealed class GitWorktreeBisectSubmoduleTests
         repo.Write("a.txt", "1");
         repo.Commit("first");
 
-        var status = ResultAssert.Json(await repo.Service.SubmoduleAsync("status", repo.Directory));
+        var status = ResultAssert.Wire(await repo.Service.SubmoduleAsync("status", repo.Directory));
         Assert.True(status.GetProperty("succeeded").GetBoolean());
         Assert.Equal(0, status.GetProperty("count").GetInt32());
     }

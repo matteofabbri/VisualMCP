@@ -46,10 +46,10 @@ public interface IGitService
     Task<GitResetResult> ResetAsync(string target, string mode, bool confirm, string? repoPath);
 
     // conflicts: a merge editor as data
-    Task<object> ConflictsAsync(string action, string? path, string strategy, int? hunkIndex, string? content, bool stage, string? repoPath);
+    Task<GitConflictsResult> ConflictsAsync(string action, string? path, string strategy, int? hunkIndex, string? content, bool stage, string? repoPath);
 
     // patches: named shelves on disk
-    Task<object> PatchAsync(string action, string? name, string? target, string? path, bool reverse, bool check, bool confirm, string? directory, string? repoPath);
+    Task<GitPatchResult> PatchAsync(string action, string? name, string? target, string? path, bool reverse, bool check, bool confirm, string? directory, string? repoPath);
 
     // stash, tags, remotes
     Task<GitStashResult> StashAsync(string action, string? message, string? name, string? repoPath);
@@ -61,9 +61,9 @@ public interface IGitService
     Task<GitRunResult> RunAsync(string args, string? repoPath, int timeoutSeconds);
 
     // worktrees, bisect, submodules
-    Task<object> WorktreeAsync(string action, string? path, string? branch, bool newBranch, bool force, string? repoPath);
-    Task<object> BisectAsync(string action, string? bad, string? good, string? repoPath);
-    Task<object> SubmoduleAsync(string action, string? repoPath);
+    Task<GitWorktreeResult> WorktreeAsync(string action, string? path, string? branch, bool newBranch, bool force, string? repoPath);
+    Task<GitBisectResult> BisectAsync(string action, string? bad, string? good, string? repoPath);
+    Task<GitSubmoduleResult> SubmoduleAsync(string action, string? repoPath);
 }
 
 /// <summary>Default <see cref="IGitService"/> implementation, shelling out to the git CLI.</summary>
@@ -1148,81 +1148,88 @@ public sealed class GitService : IGitService
 
     // ── worktrees ─────────────────────────────────────────────────────────────
     /// <summary>List/add/remove worktrees; the porcelain list output is parsed into structured rows.</summary>
-    public async Task<object> WorktreeAsync(string action, string? path, string? branch, bool newBranch, bool force, string? repoPath)
+    public async Task<GitWorktreeResult> WorktreeAsync(string action, string? path, string? branch, bool newBranch, bool force, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitWorktreeResult.FromError(error.Message);
 
         var verb = (action ?? "list").Trim().ToLowerInvariant();
 
         if (verb is "list" or "prune")
         {
             var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, $"worktree {verb} --porcelain", 30);
-            if (exitCode != 0) return new { error = $"git worktree {verb} failed: {stderr.Trim()}" };
+            if (exitCode != 0) return new GitWorktreeResult { Error = $"git worktree {verb} failed: {stderr.Trim()}" };
 
             if (verb == "prune")
-                return new { repoDir, action = verb, pruned = true, output = ProcessRunner.Truncate(stdout.Trim(), 2000) };
+                return new GitWorktreeResult
+                {
+                    RepoDir = repoDir, Action = verb, Pruned = true, Output = ProcessRunner.Truncate(stdout.Trim(), 2000),
+                };
 
             var worktrees = ParseWorktrees(stdout);
-            return new { repoDir, count = worktrees.Count, worktrees };
+            return new GitWorktreeResult { RepoDir = repoDir, Count = worktrees.Count, Worktrees = worktrees };
         }
 
         if (verb == "add")
         {
-            if (string.IsNullOrWhiteSpace(path)) return new { error = "A target path for the new worktree is required." };
-            if (LooksLikeFlag(path)) return new { error = $"'{path}' is not a path." };
+            if (string.IsNullOrWhiteSpace(path)) return new GitWorktreeResult { Error = "A target path for the new worktree is required." };
+            if (LooksLikeFlag(path)) return new GitWorktreeResult { Error = $"'{path}' is not a path." };
 
             var args = "worktree add";
             if (!string.IsNullOrWhiteSpace(branch))
             {
-                if (LooksLikeFlag(branch)) return new { error = $"'{branch}' is not a branch name." };
+                if (LooksLikeFlag(branch)) return new GitWorktreeResult { Error = $"'{branch}' is not a branch name." };
                 args += newBranch ? $" -b {Q(branch!)}" : $" {Q(branch!)}";
             }
             args += $" {Q(path!)}";
 
             var (addExit, _, addOut, addErr, _) = await GitCli.RunAsync(repoDir!, args, 60);
-            if (addExit != 0) return new { error = $"git {args} failed: {addErr.Trim()}", command = $"git {args}" };
+            if (addExit != 0)
+                return new GitWorktreeResult { Error = $"git {args} failed: {addErr.Trim()}", Command = $"git {args}" };
 
-            return new
+            return new GitWorktreeResult
             {
-                repoDir, added = true, path, branch, newBranch,
-                command = $"git {args}",
-                output = ProcessRunner.Truncate((addOut + addErr).Trim(), 2000),
+                RepoDir = repoDir, Added = true, Path = path, Branch = branch, NewBranch = newBranch,
+                Command = $"git {args}", Output = ProcessRunner.Truncate((addOut + addErr).Trim(), 2000),
             };
         }
 
         if (verb == "remove")
         {
-            if (string.IsNullOrWhiteSpace(path)) return new { error = "The worktree path to remove is required." };
-            if (LooksLikeFlag(path)) return new { error = $"'{path}' is not a path." };
+            if (string.IsNullOrWhiteSpace(path)) return new GitWorktreeResult { Error = "The worktree path to remove is required." };
+            if (LooksLikeFlag(path)) return new GitWorktreeResult { Error = $"'{path}' is not a path." };
 
             var args = $"worktree remove {Q(path!)}{(force ? " --force" : "")}";
             var (rmExit, _, rmOut, rmErr, _) = await GitCli.RunAsync(repoDir!, args, 60);
             if (rmExit != 0)
-                return new
+                return new GitWorktreeResult
                 {
-                    error = $"git {args} failed: {rmErr.Trim()}",
-                    hint = force ? null : "The worktree may hold uncommitted changes; pass force=true to remove it anyway.",
-                    command = $"git {args}",
+                    Error = $"git {args} failed: {rmErr.Trim()}",
+                    Hint = force ? null : "The worktree may hold uncommitted changes; pass force=true to remove it anyway.",
+                    Command = $"git {args}",
                 };
 
-            return new { repoDir, removed = true, path, force, command = $"git {args}", output = ProcessRunner.Truncate((rmOut + rmErr).Trim(), 2000) };
+            return new GitWorktreeResult
+            {
+                RepoDir = repoDir, Removed = true, Path = path, Force = force,
+                Command = $"git {args}", Output = ProcessRunner.Truncate((rmOut + rmErr).Trim(), 2000),
+            };
         }
 
-        return new { error = $"Unknown action '{action}'. Use list, add, remove or prune." };
+        return new GitWorktreeResult { Error = $"Unknown action '{action}'. Use list, add, remove or prune." };
     }
 
     /// <summary>Parses <c>git worktree list --porcelain</c> into one row per worktree.</summary>
-    private static List<object> ParseWorktrees(string porcelain)
+    private static List<GitWorktreeInfo> ParseWorktrees(string porcelain)
     {
-        var worktrees = new List<object>();
+        var worktrees = new List<GitWorktreeInfo>();
         string? path = null, branch = null, head = null;
         var detached = false;
 
         void Flush()
         {
             if (path is not null)
-                worktrees.Add(new { path, branch = detached ? null : branch, head, detached });
+                worktrees.Add(new GitWorktreeInfo(path, detached ? null : branch, head, detached));
             path = branch = head = null;
             detached = false;
         }
@@ -1241,14 +1248,14 @@ public sealed class GitService : IGitService
     }
 
     // ── bisect ────────────────────────────────────────────────────────────────
-    public async Task<object> BisectAsync(string action, string? bad, string? good, string? repoPath)
+    public async Task<GitBisectResult> BisectAsync(string action, string? bad, string? good, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitBisectResult.FromError(error.Message);
 
         var verb = (action ?? "log").Trim().ToLowerInvariant();
-        if (bad is { } b && LooksLikeFlag(b)) return new { error = $"'{bad}' is not a revision." };
-        if (good is { } g && LooksLikeFlag(g)) return new { error = $"'{good}' is not a revision." };
+        if (bad is { } b && LooksLikeFlag(b)) return new GitBisectResult { Error = $"'{bad}' is not a revision." };
+        if (good is { } g && LooksLikeFlag(g)) return new GitBisectResult { Error = $"'{good}' is not a revision." };
 
         string? args = verb switch
         {
@@ -1265,31 +1272,35 @@ public sealed class GitService : IGitService
         };
 
         if (args is null)
-            return new { error = $"Unknown action '{action}'. Use start, good, bad, skip, log, view or reset." };
+            return new GitBisectResult { Error = $"Unknown action '{action}'. Use start, good, bad, skip, log, view or reset." };
 
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 60);
-        if (timedOut) return new { error = $"git {args} timed out." };
+        if (timedOut) return new GitBisectResult { Error = $"git {args} timed out." };
 
         var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 4000);
         if (exitCode != 0)
-            return new { succeeded = false, action = verb, command = $"git {args}", error = $"git {args} failed: {stderr.Trim()}", output };
+            return new GitBisectResult
+            {
+                Succeeded = false, Action = verb, Command = $"git {args}",
+                Error = $"git {args} failed: {stderr.Trim()}", Output = output,
+            };
 
         // When marking a commit finishes the bisection, git says "X is the first bad commit".
         var finished = verb is "good" or "bad" or "skip" &&
                        (stdout + stderr).Contains("first bad commit", StringComparison.OrdinalIgnoreCase);
 
-        return new
+        return new GitBisectResult
         {
-            repoDir, succeeded = true, action = verb, command = $"git {args}", finished, output,
-            note = finished ? "The bisection is complete; call git_bisect with action=reset to leave the bisecting state." : null,
+            RepoDir = repoDir, Succeeded = true, Action = verb, Command = $"git {args}", Finished = finished, Output = output,
+            Note = finished ? "The bisection is complete; call git_bisect with action=reset to leave the bisecting state." : null,
         };
     }
 
     // ── submodules ────────────────────────────────────────────────────────────
-    public async Task<object> SubmoduleAsync(string action, string? repoPath)
+    public async Task<GitSubmoduleResult> SubmoduleAsync(string action, string? repoPath)
     {
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitSubmoduleResult.FromError(error.Message);
 
         var verb = (action ?? "status").Trim().ToLowerInvariant();
         var args = verb switch
@@ -1302,16 +1313,20 @@ public sealed class GitService : IGitService
             _ => "",
         };
         if (args.Length == 0)
-            return new { error = $"Unknown action '{action}'. Use status, update, init, sync or deinit." };
+            return new GitSubmoduleResult { Error = $"Unknown action '{action}'. Use status, update, init, sync or deinit." };
 
         var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 120);
-        if (timedOut) return new { error = $"git {args} timed out (network for update/sync?)." };
+        if (timedOut) return new GitSubmoduleResult { Error = $"git {args} timed out (network for update/sync?)." };
 
         var output = ProcessRunner.Truncate((stdout + stderr).Trim(), 12_000);
         if (exitCode != 0)
-            return new { succeeded = false, action = verb, command = $"git {args}", error = $"git {args} failed: {stderr.Trim()}", output };
+            return new GitSubmoduleResult
+            {
+                Succeeded = false, Action = verb, Command = $"git {args}",
+                Error = $"git {args} failed: {stderr.Trim()}", Output = output,
+            };
 
-        var submodules = new List<object>();
+        var submodules = new List<GitSubmoduleInfo>();
         if (verb == "status")
         {
             foreach (var raw in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -1329,11 +1344,15 @@ public sealed class GitService : IGitService
                 var content = line.TrimStart();
                 var space = content.IndexOf(' ');
                 if (space < 0) continue;
-                submodules.Add(new { sha = content[..space], path = content[(space + 1)..], state });
+                submodules.Add(new GitSubmoduleInfo(content[..space], content[(space + 1)..], state));
             }
         }
 
-        return new { repoDir, succeeded = true, action = verb, command = $"git {args}", count = submodules.Count, submodules, output };
+        return new GitSubmoduleResult
+        {
+            RepoDir = repoDir, Succeeded = true, Action = verb, Command = $"git {args}",
+            Count = submodules.Count, Submodules = submodules, Output = output,
+        };
     }
 
     // ── escape hatch ─────────────────────────────────────────────────────────
@@ -1373,26 +1392,26 @@ public sealed class GitService : IGitService
     }
 
     // ── conflicts ────────────────────────────────────────────────────────────
-    public async Task<object> ConflictsAsync(string action, string? path, string strategy, int? hunkIndex,
+    public async Task<GitConflictsResult> ConflictsAsync(string action, string? path, string strategy, int? hunkIndex,
         string? content, bool stage, string? repoPath)
     {
         var verb = (action ?? "list").Trim().ToLowerInvariant();
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitConflictsResult.FromError(error.Message);
 
         if (verb == "list")
         {
-            var files = new List<object>();
+            var files = new List<GitConflictFileInfo>();
             foreach (var relative in await UnmergedFileListAsync(repoDir!))
                 files.Add(Summarize(await ParseConflictFileAsync(repoDir!, relative)));
 
-            return new
+            return new GitConflictListResult
             {
-                repoDir,
-                operation = await OperationInProgressAsync(repoDir!),
-                conflictCount = files.Count,
-                files,
-                note = files.Count == 0
+                RepoDir = repoDir,
+                Operation = await OperationInProgressAsync(repoDir!),
+                ConflictCount = files.Count,
+                Files = files,
+                Note = files.Count == 0
                     ? "No conflicted files: there is no merge, rebase, cherry-pick or revert waiting for a resolution."
                     : "Resolve a whole file or one hunk with action=resolve, then commit (merge) or action=continue (rebase/cherry-pick).",
             };
@@ -1400,56 +1419,54 @@ public sealed class GitService : IGitService
 
         if (verb == "show")
         {
-            if (string.IsNullOrWhiteSpace(path)) return new { error = "A file path is required for show." };
+            if (string.IsNullOrWhiteSpace(path)) return new GitConflictsResult { Error = "A file path is required for show." };
             var (full, relative, pathError) = ResolveInsideRepo(repoDir!, path!);
             if (pathError is not null) return pathError;
-            if (!File.Exists(full)) return new { error = $"File not found in the working tree: {relative}" };
+            if (!File.Exists(full)) return new GitConflictsResult { Error = $"File not found in the working tree: {relative}", Path = relative };
 
             var parsed = await ParseConflictFileAsync(repoDir!, relative);
-            return new
+            return new GitConflictShowResult
             {
-                repoDir,
-                path = relative,
-                parsed.Binary,
-                parsed.TooLarge,
-                parsed.LineCount,
-                conflictCount = parsed.Hunks.Count,
-                hunks = parsed.Hunks.Select(hunk => new
-                {
-                    index = hunk.Index,
-                    startLine = hunk.StartLine,
-                    endLine = hunk.EndLine,
-                    oursLabel = hunk.OursLabel,
-                    baseLabel = hunk.BaseLabel,
-                    theirsLabel = hunk.TheirsLabel,
-                    oursLineCount = hunk.OursLineCount,
-                    baseLineCount = hunk.BaseLineCount,
-                    theirsLineCount = hunk.TheirsLineCount,
-                    ours = ProcessRunner.Truncate(string.Join("\n", hunk.Ours), 6000),
-                    baseText = ProcessRunner.Truncate(string.Join("\n", hunk.Base), 6000),
-                    theirs = ProcessRunner.Truncate(string.Join("\n", hunk.Theirs), 6000),
-                    text = ProcessRunner.Truncate(ConflictModel.Render(hunk), 12_000),
-                }).ToList(),
+                RepoDir = repoDir,
+                Path = relative,
+                Binary = parsed.Binary,
+                TooLarge = parsed.TooLarge,
+                LineCount = parsed.LineCount,
+                ConflictCount = parsed.Hunks.Count,
+                Hunks = parsed.Hunks.Select(hunk => new GitConflictHunk(
+                    hunk.Index,
+                    hunk.StartLine,
+                    hunk.EndLine,
+                    hunk.OursLabel,
+                    hunk.BaseLabel,
+                    hunk.TheirsLabel,
+                    hunk.OursLineCount,
+                    hunk.BaseLineCount,
+                    hunk.TheirsLineCount,
+                    ProcessRunner.Truncate(string.Join("\n", hunk.Ours), 6000),
+                    ProcessRunner.Truncate(string.Join("\n", hunk.Base), 6000),
+                    ProcessRunner.Truncate(string.Join("\n", hunk.Theirs), 6000),
+                    ProcessRunner.Truncate(ConflictModel.Render(hunk), 12_000))).ToList(),
             };
         }
 
         if (verb != "resolve")
-            return new { error = $"Unknown action '{action}'. Use list, show or resolve." };
+            return new GitConflictsResult { Error = $"Unknown action '{action}'. Use list, show or resolve." };
 
-        if (string.IsNullOrWhiteSpace(path)) return new { error = "A file path is required for resolve." };
+        if (string.IsNullOrWhiteSpace(path)) return new GitConflictsResult { Error = "A file path is required for resolve." };
 
         var (targetFile, targetRelative, resolveError) = ResolveInsideRepo(repoDir!, path!);
         if (resolveError is not null) return resolveError;
-        if (!File.Exists(targetFile)) return new { error = $"File not found in the working tree: {targetRelative}" };
+        if (!File.Exists(targetFile)) return new GitConflictsResult { Error = $"File not found in the working tree: {targetRelative}", Path = targetRelative };
 
         var (text, encoding) = await ReadTextPreservingBomAsync(targetFile);
         var (hunks, _, _) = ConflictModel.Parse(text);
         if (hunks.Count == 0)
-            return new
+            return new GitConflictsResult
             {
-                error = "No conflict markers in this file: it is already resolved. " +
+                Error = "No conflict markers in this file: it is already resolved. " +
                         "If git still lists it as unmerged, stage it with git_stage.",
-                path = targetRelative,
+                Path = targetRelative,
             };
 
         var chosen = string.IsNullOrEmpty(content)
@@ -1457,30 +1474,30 @@ public sealed class GitService : IGitService
             : ConflictModel.Custom;
 
         if (chosen.Length == 0)
-            return new
+            return new GitConflictFailureResult
             {
-                error = "A strategy is required: ours, theirs, both (ours then theirs), base (needs merge.conflictStyle=diff3) or custom (with content).",
-                path = targetRelative,
-                hunks = hunks.Count,
+                Error = "A strategy is required: ours, theirs, both (ours then theirs), base (needs merge.conflictStyle=diff3) or custom (with content).",
+                Path = targetRelative,
+                Hunks = hunks.Count,
             };
 
         if (!ConflictModel.IsStrategy(chosen))
-            return new { error = $"Unknown strategy '{strategy}'. Use ours, theirs, both, base or custom.", path = targetRelative };
+            return new GitConflictsResult { Error = $"Unknown strategy '{strategy}'. Use ours, theirs, both, base or custom.", Path = targetRelative };
 
         if (chosen == ConflictModel.Base && hunks.Any(h => !h.HasBase))
-            return new
+            return new GitConflictsResult
             {
-                error = "This file has no ||||||| base section, so 'base' cannot be chosen. " +
+                Error = "This file has no ||||||| base section, so 'base' cannot be chosen. " +
                         "Set merge.conflictStyle=diff3 (or zdiff3) and redo the merge to get one.",
-                path = targetRelative,
+                Path = targetRelative,
             };
 
         if (hunkIndex is { } index && (index < 0 || index >= hunks.Count))
-            return new
+            return new GitConflictFailureResult
             {
-                error = $"There is no hunk {index} in this file: it has {hunks.Count} (0-based).",
-                path = targetRelative,
-                hunks = hunks.Count,
+                Error = $"There is no hunk {index} in this file: it has {hunks.Count} (0-based).",
+                Path = targetRelative,
+                Hunks = hunks.Count,
             };
 
         var (rewritten, resolved, remaining) = ConflictModel.Resolve(text, hunks, chosen, hunkIndex, content);
@@ -1495,17 +1512,17 @@ public sealed class GitService : IGitService
             if (addExit != 0) stageError = addErr.Trim();
         }
 
-        return new
+        return new GitConflictResolveResult
         {
-            repoDir,
-            path = targetRelative,
-            strategy = chosen,
-            resolvedHunks = resolved,
-            remainingHunks = remaining,
-            staged,
-            stageError,
-            operation = await OperationInProgressAsync(repoDir!),
-            note = remaining == 0 && !stage
+            RepoDir = repoDir,
+            Path = targetRelative,
+            Strategy = chosen,
+            ResolvedHunks = resolved,
+            RemainingHunks = remaining,
+            Staged = staged,
+            StageError = stageError,
+            Operation = await OperationInProgressAsync(repoDir!),
+            Note = remaining == 0 && !stage
                 ? "The file has no markers left; stage it with git_stage to mark it resolved."
                 : remaining > 0
                     ? "Other hunks remain in this file: call resolve again (optionally with blockIndex) or resolve the rest at once."
@@ -1514,28 +1531,24 @@ public sealed class GitService : IGitService
     }
 
     /// <summary>One file's conflict summary, as <c>git_conflicts action=list</c> reports it.</summary>
-    private static object Summarize(ParsedConflictFile parsed) => new
-    {
-        path = parsed.Path,
-        binary = parsed.Binary,
-        tooLarge = parsed.TooLarge,
-        lineCount = parsed.LineCount,
-        hunks = parsed.Hunks.Count,
-        preview = parsed.Hunks.Count > 0
-            ? parsed.Hunks.Select(h => new
-            {
-                index = h.Index,
-                startLine = h.StartLine,
-                endLine = h.EndLine,
-                oursLabel = h.OursLabel,
-                theirsLabel = h.TheirsLabel,
-                oursLineCount = h.OursLineCount,
-                theirsLineCount = h.TheirsLineCount,
-                oursFirstLine = h.Ours.FirstOrDefault(),
-                theirsFirstLine = h.Theirs.FirstOrDefault(),
-            }).ToList()
-            : null,
-    };
+    private static GitConflictFileInfo Summarize(ParsedConflictFile parsed) => new(
+        parsed.Path,
+        parsed.Binary,
+        parsed.TooLarge,
+        parsed.LineCount,
+        parsed.Hunks.Count,
+        parsed.Hunks.Count > 0
+            ? parsed.Hunks.Select(h => new GitConflictHunkPreview(
+                h.Index,
+                h.StartLine,
+                h.EndLine,
+                h.OursLabel,
+                h.TheirsLabel,
+                h.OursLineCount,
+                h.TheirsLineCount,
+                h.Ours.FirstOrDefault(),
+                h.Theirs.FirstOrDefault())).ToList()
+            : null);
 
     private static async Task<ParsedConflictFile> ParseConflictFileAsync(string repoDir, string relative)
     {
@@ -1585,14 +1598,14 @@ public sealed class GitService : IGitService
     }
 
     /// <summary>Paths the user gives are always relative to (or inside) the repository being acted on.</summary>
-    private static (string Full, string Relative, object? Error) ResolveInsideRepo(string repoDir, string path)
+    private static (string Full, string Relative, GitConflictsResult? Error) ResolveInsideRepo(string repoDir, string path)
     {
         var full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(repoDir, path));
         var relative = Path.GetRelativePath(repoDir, full);
 
         if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
             Path.IsPathRooted(relative))
-            return (full, relative, new { error = $"'{path}' is outside the repository ({repoDir})." });
+            return (full, relative, new GitConflictsResult { Error = $"'{path}' is outside the repository ({repoDir}).", Path = path });
 
         return (full, relative.Replace('\\', '/'), null);
     }
@@ -1615,12 +1628,12 @@ public sealed class GitService : IGitService
     }
 
     // ── patches ──────────────────────────────────────────────────────────────
-    public async Task<object> PatchAsync(string action, string? name, string? target, string? path,
+    public async Task<GitPatchResult> PatchAsync(string action, string? name, string? target, string? path,
         bool reverse, bool check, bool confirm, string? directory, string? repoPath)
     {
         var verb = (action ?? "list").Trim().ToLowerInvariant();
         var (repoDir, error) = await ResolveAsync(repoPath);
-        if (error is not null) return error;
+        if (error is not null) return GitPatchResult.FromError(error.Message);
 
         var patches = await PatchDirectoryAsync(repoDir!, directory);
         if (patches.Error is not null) return patches.Error;
@@ -1636,16 +1649,24 @@ public sealed class GitService : IGitService
                     args += " --cached";
                 else if (!string.Equals(source, "working", StringComparison.OrdinalIgnoreCase) && source.Length > 0)
                 {
-                    if (LooksLikeFlag(source)) return new { error = $"'{source}' is not a revision or range." };
+                    if (LooksLikeFlag(source))
+                        return new GitPatchCreateResult { Error = $"'{source}' is not a revision or range.", Source = source };
                     args += $" {source}";
                 }
 
                 if (!string.IsNullOrWhiteSpace(path)) args += $" -- {Q(path!)}";
 
                 var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir!, args, 60);
-                if (timedOut) return new { error = "git diff timed out." };
-                if (exitCode != 0) return new { error = $"git diff failed: {stderr.Trim()}", command = $"git {args}" };
-                if (string.IsNullOrWhiteSpace(stdout)) return new { error = "There is no diff to capture: the tree (or the range) is empty.", source, command = $"git {args}" };
+                if (timedOut) return new GitPatchCreateResult { Error = "git diff timed out." };
+                if (exitCode != 0)
+                    return new GitPatchCreateResult { Error = $"git diff failed: {stderr.Trim()}", Command = $"git {args}" };
+                if (string.IsNullOrWhiteSpace(stdout))
+                    return new GitPatchCreateResult
+                    {
+                        Error = "There is no diff to capture: the tree (or the range) is empty.",
+                        Source = source,
+                        Command = $"git {args}",
+                    };
 
                 var (fileName, nameError) = PatchFileName(name);
                 if (nameError is not null) return nameError;
@@ -1653,17 +1674,17 @@ public sealed class GitService : IGitService
                 var full = Path.Combine(patches.Directory!, fileName);
                 await File.WriteAllTextAsync(full, stdout, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-                return new
+                return new GitPatchCreateResult
                 {
-                    repoDir,
-                    action = "create",
-                    name = fileName,
-                    path = full,
-                    source,
-                    bytes = new FileInfo(full).Length,
-                    files = PatchFiles(stdout),
-                    command = $"git {args}",
-                    note = "Apply it later with git_patch action=apply (and reverse=true to undo it).",
+                    RepoDir = repoDir,
+                    Action = "create",
+                    Name = fileName,
+                    Path = full,
+                    Source = source,
+                    Bytes = new FileInfo(full).Length,
+                    Files = PatchFiles(stdout),
+                    Command = $"git {args}",
+                    Note = "Apply it later with git_patch action=apply (and reverse=true to undo it).",
                 };
             }
 
@@ -1673,33 +1694,31 @@ public sealed class GitService : IGitService
                     .EnumerateFiles()
                     .Where(f => f.Extension is ".patch" or ".diff")
                     .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .Select(f => (object)new
-                    {
-                        name = f.Name,
-                        path = f.FullName,
-                        bytes = f.Length,
-                        modified = f.LastWriteTimeUtc.ToString("u"),
-                        files = CountPatchFiles(f.FullName),
-                    })
+                    .Select(f => new GitPatchEntry(
+                        f.Name, f.FullName, f.Length, f.LastWriteTimeUtc.ToString("u"), CountPatchFiles(f.FullName)))
                     .ToList();
 
-                return new { repoDir, directory = patches.Directory, count = entries.Count, patches = entries };
+                return new GitPatchListResult
+                {
+                    RepoDir = repoDir, Directory = patches.Directory, Count = entries.Count, Patches = entries,
+                };
             }
 
             case "show":
             {
                 var (full, fileError) = ResolvePatch(patches.Directory!, name);
                 if (fileError is not null) return fileError;
-                if (!File.Exists(full)) return new { error = $"Patch not found: {name}", directory = patches.Directory };
+                if (!File.Exists(full))
+                    return new GitPatchResult { Error = $"Patch not found: {name}", Directory = patches.Directory };
 
                 var text = await File.ReadAllTextAsync(full);
-                return new
+                return new GitPatchShowResult
                 {
-                    path = full,
-                    name = Path.GetFileName(full),
-                    bytes = new FileInfo(full).Length,
-                    files = PatchFiles(text),
-                    text = ProcessRunner.Truncate(text, 32_000),
+                    Path = full,
+                    Name = Path.GetFileName(full),
+                    Bytes = new FileInfo(full).Length,
+                    Files = PatchFiles(text),
+                    Text = ProcessRunner.Truncate(text, 32_000),
                 };
             }
 
@@ -1707,11 +1726,12 @@ public sealed class GitService : IGitService
             {
                 var (full, fileError) = ResolvePatch(patches.Directory!, name);
                 if (fileError is not null) return fileError;
-                if (!File.Exists(full)) return new { error = $"Patch not found: {name}", directory = patches.Directory };
+                if (!File.Exists(full))
+                    return new GitPatchResult { Error = $"Patch not found: {name}", Directory = patches.Directory };
 
                 var baseArgs = "apply" + (check ? " --check" : "") + (reverse ? " --reverse" : "");
                 var first = await GitCli.RunAsync(repoDir!, $"{baseArgs} {Q(full)}", 120);
-                if (first.timedOut) return new { error = "git apply timed out." };
+                if (first.timedOut) return new GitPatchApplyResult { Error = "git apply timed out." };
 
                 var usedThreeWay = false;
                 var result = first;
@@ -1720,7 +1740,7 @@ public sealed class GitService : IGitService
                 if (first.exitCode != 0 && !check)
                 {
                     var retry = await GitCli.RunAsync(repoDir!, $"{baseArgs} --3way {Q(full)}", 120);
-                    if (retry.timedOut) return new { error = "git apply --3way timed out." };
+                    if (retry.timedOut) return new GitPatchApplyResult { Error = "git apply --3way timed out." };
                     if (retry.exitCode == 0) { usedThreeWay = true; result = retry; }
                 }
 
@@ -1728,33 +1748,33 @@ public sealed class GitService : IGitService
                 if (result.exitCode != 0)
                 {
                     var conflicts = await UnmergedPathsAsync(repoDir!);
-                    return new
+                    return new GitPatchApplyResult
                     {
-                        applied = false,
-                        checkOnly = check,
-                        reversed = reverse,
-                        name = Path.GetFileName(full),
-                        command = $"git {baseArgs} {Q(full)}",
-                        conflicts,
-                        error = conflicts.Count > 0
+                        Applied = false,
+                        CheckOnly = check,
+                        Reversed = reverse,
+                        Name = Path.GetFileName(full),
+                        Command = $"git {baseArgs} {Q(full)}",
+                        Conflicts = conflicts,
+                        Error = conflicts.Count > 0
                             ? $"The 3-way apply stopped with {conflicts.Count} conflict(s). Resolve them with git_conflicts."
                             : $"git apply failed: {result.stderr.Trim()}",
-                        hint = reverse ? null : "The tree may already contain this change (try reverse=true) or hold conflicting edits.",
-                        output,
+                        Hint = reverse ? null : "The tree may already contain this change (try reverse=true) or hold conflicting edits.",
+                        Output = output,
                     };
                 }
 
-                return new
+                return new GitPatchApplyResult
                 {
-                    applied = !check,
-                    checkOnly = check,
-                    reversed = reverse,
-                    threeWay = usedThreeWay,
-                    name = Path.GetFileName(full),
-                    files = PatchFiles(await File.ReadAllTextAsync(full)),
-                    command = $"git {baseArgs}{(usedThreeWay ? " --3way" : "")} {Q(full)}",
-                    firstAttempt = usedThreeWay ? ProcessRunner.Truncate((first.stdout + first.stderr).Trim(), 2000) : null,
-                    output,
+                    Applied = !check,
+                    CheckOnly = check,
+                    Reversed = reverse,
+                    ThreeWay = usedThreeWay,
+                    Name = Path.GetFileName(full),
+                    Files = PatchFiles(await File.ReadAllTextAsync(full)),
+                    Command = $"git {baseArgs}{(usedThreeWay ? " --3way" : "")} {Q(full)}",
+                    FirstAttempt = usedThreeWay ? ProcessRunner.Truncate((first.stdout + first.stderr).Trim(), 2000) : null,
+                    Output = output,
                 };
             }
 
@@ -1762,20 +1782,26 @@ public sealed class GitService : IGitService
             {
                 var (full, fileError) = ResolvePatch(patches.Directory!, name);
                 if (fileError is not null) return fileError;
-                if (!File.Exists(full)) return new { error = $"Patch not found: {name}", directory = patches.Directory };
-                if (!confirm) return new { error = "Deleting a patch is irreversible. Pass confirm=true to proceed.", name = Path.GetFileName(full) };
+                if (!File.Exists(full))
+                    return new GitPatchResult { Error = $"Patch not found: {name}", Directory = patches.Directory };
+                if (!confirm)
+                    return new GitPatchResult
+                    {
+                        Error = "Deleting a patch is irreversible. Pass confirm=true to proceed.",
+                        Name = Path.GetFileName(full),
+                    };
 
                 File.Delete(full);
-                return new { deleted = true, name = Path.GetFileName(full), directory = patches.Directory };
+                return new GitPatchDeleteResult { Deleted = true, Name = Path.GetFileName(full), Directory = patches.Directory };
             }
 
             default:
-                return new { error = $"Unknown action '{action}'. Use create, list, show, apply or delete." };
+                return new GitPatchResult { Error = $"Unknown action '{action}'. Use create, list, show, apply or delete." };
         }
     }
 
     /// <summary>The patch folder: <paramref name="directory"/> when given, else <c>&lt;git-dir&gt;/visualmcp-patches</c>.</summary>
-    private static async Task<(string? Directory, object? Error)> PatchDirectoryAsync(string repoDir, string? directory)
+    private static async Task<(string? Directory, GitPatchResult? Error)> PatchDirectoryAsync(string repoDir, string? directory)
     {
         if (!string.IsNullOrWhiteSpace(directory))
         {
@@ -1785,21 +1811,22 @@ public sealed class GitService : IGitService
         }
 
         var (exitCode, _, stdout, stderr, _) = await GitCli.RunAsync(repoDir, "rev-parse --absolute-git-dir", 20);
-        if (exitCode != 0) return (null, new { error = $"Could not locate the git directory: {stderr.Trim()}" });
+        if (exitCode != 0)
+            return (null, new GitPatchResult { Error = $"Could not locate the git directory: {stderr.Trim()}" });
 
         var dir = Path.Combine(stdout.Trim(), "visualmcp-patches");
         Directory.CreateDirectory(dir);
         return (dir, null);
     }
 
-    private static (string Name, object? Error) PatchFileName(string? name)
+    private static (string Name, GitPatchResult? Error) PatchFileName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
             return ($"patch-{DateTime.UtcNow:yyyyMMdd-HHmmss}.patch", null);
 
         var trimmed = name!.Trim();
         if (trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains("..") || Path.IsPathRooted(trimmed))
-            return (trimmed, new { error = "A patch name is a file name, not a path: no separators and no '..'." });
+            return (trimmed, new GitPatchResult { Error = "A patch name is a file name, not a path: no separators and no '..'." });
 
         if (!trimmed.EndsWith(".patch", StringComparison.OrdinalIgnoreCase) &&
             !trimmed.EndsWith(".diff", StringComparison.OrdinalIgnoreCase))
@@ -1808,9 +1835,10 @@ public sealed class GitService : IGitService
         return (trimmed, null);
     }
 
-    private static (string Full, object? Error) ResolvePatch(string directory, string? name)
+    private static (string Full, GitPatchResult? Error) ResolvePatch(string directory, string? name)
     {
-        if (string.IsNullOrWhiteSpace(name)) return ("", new { error = "A patch name is required (see action=list)." });
+        if (string.IsNullOrWhiteSpace(name))
+            return ("", new GitPatchResult { Error = "A patch name is required (see action=list)." });
 
         var (fileName, nameError) = PatchFileName(name);
         if (nameError is not null) return ("", nameError);

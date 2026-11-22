@@ -13,7 +13,7 @@ public static class GitBisectTool
         "skip an untestable commit, read the bisect log, view the remaining range, or reset to leave the " +
         "bisecting state. The answer reports when the bisection is finished ('first bad commit'). Use this " +
         "INSTEAD OF shell 'git bisect ...'.")]
-    public static Task<object> GitBisect(
+    public static Task<GitBisectResult> GitBisect(
         IGitService git,
         [Description("start | good | bad | skip | log | view | reset (default log).")] string action = "log",
         [Description("For start: the known-bad boundary revision. For bad: the revision to mark bad (default HEAD).")] string? bad = null,

@@ -11,7 +11,7 @@ public static class GitWorktreeTool
         "Manage linked working trees: list them (structured: path, branch, HEAD, detached), add one " +
         "(optionally on a new branch with newBranch=true), remove one (force=true discards its uncommitted " +
         "changes) or prune the stale metadata. Use this INSTEAD OF shell 'git worktree ...'.")]
-    public static Task<object> GitWorktree(
+    public static Task<GitWorktreeResult> GitWorktree(
         IGitService git,
         [Description("list (default) | add | remove | prune.")] string action = "list",
         [Description("For add: the directory for the new worktree. For remove: the worktree path to remove.")] string? path = null,

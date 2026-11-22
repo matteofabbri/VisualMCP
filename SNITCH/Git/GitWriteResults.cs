@@ -191,6 +191,174 @@ public sealed record GitRunResult : GitResult
     public static GitRunResult FromError(string message) => new() { Error = message };
 }
 
+/// <summary>One file's conflict summary, as <c>git_conflicts action=list</c> reports it.</summary>
+public sealed record GitConflictFileInfo(
+    string Path, bool Binary, bool TooLarge, int LineCount, int Hunks,
+    List<GitConflictHunkPreview>? Preview);
+
+public sealed record GitConflictHunkPreview(
+    int Index, int StartLine, int EndLine, string? OursLabel, string? TheirsLabel,
+    int OursLineCount, int TheirsLineCount, string? OursFirstLine, string? TheirsFirstLine);
+
+/// <summary>One hunk of <c>git_conflicts action=show</c>, with all three sides and the rendered text.</summary>
+public sealed record GitConflictHunk(
+    int Index, int StartLine, int EndLine, string? OursLabel, string? BaseLabel, string? TheirsLabel,
+    int OursLineCount, int BaseLineCount, int TheirsLineCount,
+    string Ours, string BaseText, string Theirs, string Text);
+
+/// <summary>The merge editor as data: list, show and resolve share the base and add their own members.</summary>
+public record GitConflictsResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public string? Operation { get; init; }
+    public string? Path { get; init; }
+    public string? Note { get; init; }
+
+    public static GitConflictsResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitConflictListResult : GitConflictsResult
+{
+    public int? ConflictCount { get; init; }
+    public List<GitConflictFileInfo>? Files { get; init; }
+}
+
+public sealed record GitConflictShowResult : GitConflictsResult
+{
+    public bool? Binary { get; init; }
+    public bool? TooLarge { get; init; }
+    public int? LineCount { get; init; }
+    public int? ConflictCount { get; init; }
+    public List<GitConflictHunk>? Hunks { get; init; }
+}
+
+public sealed record GitConflictResolveResult : GitConflictsResult
+{
+    public string? Strategy { get; init; }
+    public int? ResolvedHunks { get; init; }
+    public int? RemainingHunks { get; init; }
+    public bool? Staged { get; init; }
+    public string? StageError { get; init; }
+}
+
+/// <summary>A refusal that names how many hunks the file has (a number, where show has a list).</summary>
+public sealed record GitConflictFailureResult : GitConflictsResult
+{
+    public int? Hunks { get; init; }
+}
+
+/// <summary>One stored patch of <c>git_patch action=list</c>.</summary>
+public sealed record GitPatchEntry(string Name, string Path, long Bytes, string Modified, int Files);
+
+/// <summary>
+/// The patch shelf as data. A base for every refusal, one record per action; <c>hunks</c>-style key
+/// collisions do not exist here, so each record carries only the members its action emits.
+/// </summary>
+public record GitPatchResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public string? Name { get; init; }
+    public string? Directory { get; init; }
+
+    public static GitPatchResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitPatchCreateResult : GitPatchResult
+{
+    public string? Action { get; init; }
+    public string? Path { get; init; }
+    public string? Source { get; init; }
+    public long? Bytes { get; init; }
+    public List<string>? Files { get; init; }
+    public string? Command { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed record GitPatchListResult : GitPatchResult
+{
+    public int? Count { get; init; }
+    public List<GitPatchEntry>? Patches { get; init; }
+}
+
+public sealed record GitPatchShowResult : GitPatchResult
+{
+    public string? Path { get; init; }
+    public long? Bytes { get; init; }
+    public List<string>? Files { get; init; }
+    public string? Text { get; init; }
+}
+
+public sealed record GitPatchApplyResult : GitPatchResult
+{
+    public bool? Applied { get; init; }
+    public bool? CheckOnly { get; init; }
+    public bool? Reversed { get; init; }
+    public bool? ThreeWay { get; init; }
+    public List<string>? Files { get; init; }
+    public string? Command { get; init; }
+    public string? FirstAttempt { get; init; }
+    public List<GitUnmergedPath>? Conflicts { get; init; }
+    public string? Hint { get; init; }
+    public string? Output { get; init; }
+}
+
+public sealed record GitPatchDeleteResult : GitPatchResult
+{
+    public bool? Deleted { get; init; }
+}
+
+/// <summary>One worktree of <c>git_worktree action=list</c>.</summary>
+public sealed record GitWorktreeInfo(string Path, string? Branch, string? Head, bool Detached);
+
+public sealed record GitWorktreeResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public string? Action { get; init; }
+    public bool? Pruned { get; init; }
+    public string? Output { get; init; }
+    public int? Count { get; init; }
+    public List<GitWorktreeInfo>? Worktrees { get; init; }
+    public bool? Added { get; init; }
+    public string? Path { get; init; }
+    public string? Branch { get; init; }
+    public bool? NewBranch { get; init; }
+    public bool? Removed { get; init; }
+    public bool? Force { get; init; }
+    public string? Command { get; init; }
+    public string? Hint { get; init; }
+
+    public static GitWorktreeResult FromError(string message) => new() { Error = message };
+}
+
+public sealed record GitBisectResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public bool? Succeeded { get; init; }
+    public string? Action { get; init; }
+    public string? Command { get; init; }
+    public bool? Finished { get; init; }
+    public string? Output { get; init; }
+    public string? Note { get; init; }
+
+    public static GitBisectResult FromError(string message) => new() { Error = message };
+}
+
+/// <summary>One submodule of <c>git_submodule action=status</c>.</summary>
+public sealed record GitSubmoduleInfo(string Sha, string Path, string State);
+
+public sealed record GitSubmoduleResult : GitResult
+{
+    public string? RepoDir { get; init; }
+    public bool? Succeeded { get; init; }
+    public string? Action { get; init; }
+    public string? Command { get; init; }
+    public int? Count { get; init; }
+    public List<GitSubmoduleInfo>? Submodules { get; init; }
+    public string? Output { get; init; }
+
+    public static GitSubmoduleResult FromError(string message) => new() { Error = message };
+}
+
 /// <summary>Create, delete, rename and switch all answer with the branch they touched and the result.</summary>
 public sealed record GitBranchWriteResult : GitResult
 {

@@ -16,7 +16,7 @@ public static class GitConflictsTool
         "file, and stages the file when no markers remain (stage=false to keep it unstaged). After a merge, commit; " +
         "after a rebase/cherry-pick, git_rebase/git_cherry_pick action=continue. Use this INSTEAD OF editing " +
         "'<<<<<<<' blocks by hand or shell 'git checkout --ours/--theirs'.")]
-    public static Task<object> GitConflicts(
+    public static Task<GitConflictsResult> GitConflicts(
         IGitService git,
         [Description("list | show | resolve")] string action = "list",
         [Description("The conflicted file, relative to the repository (required for show and resolve).")] string? path = null,

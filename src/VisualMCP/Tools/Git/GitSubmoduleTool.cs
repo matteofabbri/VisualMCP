@@ -12,7 +12,7 @@ public static class GitSubmoduleTool
         "update (--init --recursive: clones the submodules and checks out the recorded commits), init, " +
         "sync (aligns the remote URLs with .gitmodules) or deinit. Use this INSTEAD OF shell " +
         "'git submodule ...'.")]
-    public static Task<object> GitSubmodule(
+    public static Task<GitSubmoduleResult> GitSubmodule(
         IGitService git,
         [Description("status (default) | update | init | sync | deinit.")] string action = "status",
         [Description("Repository path. Defaults to the loaded solution's repository.")] string? repoPath = null)

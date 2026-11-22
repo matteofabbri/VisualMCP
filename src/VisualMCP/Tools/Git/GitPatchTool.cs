@@ -15,7 +15,7 @@ public static class GitPatchTool
         "'git apply' (check=true only validates, reverse=true undoes the change, --3way is used when a plain apply " +
         "fails); action=delete removes one (confirm=true). Patches live in <git-dir>/visualmcp-patches unless " +
         "directory is given. Use this INSTEAD OF shell 'git diff > file.patch' + 'git apply'.")]
-    public static Task<object> GitPatch(
+    public static Task<GitPatchResult> GitPatch(
         IGitService git,
         [Description("create | list | show | apply | delete")] string action = "list",
         [Description("The patch file name, e.g. 'wip-api.patch' (create: optional, defaults to a timestamp; show/apply/delete: required).")] string? name = null,

@@ -35,7 +35,7 @@ public sealed class GitConflictTests
         using var repo = new TestGitRepo();
         MakeConflict(repo);
 
-        var list = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var list = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "list", null, "ours", null, null, stage: true, repo.Directory));
 
         Assert.Equal("merge", list.GetProperty("operation").GetString());
@@ -58,11 +58,12 @@ public sealed class GitConflictTests
         repo.Write("a.txt", "clean\n");
         repo.Commit("only commit");
 
-        var list = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var list = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "list", null, "ours", null, null, stage: true, repo.Directory));
 
         Assert.Equal(0, list.GetProperty("conflictCount").GetInt32());
-        Assert.Null(list.GetProperty("operation").GetString());
+        // A null member is absent on the wire (the serializer drops it).
+        Assert.False(list.TryGetProperty("operation", out _));
     }
 
     [Fact]
@@ -71,7 +72,7 @@ public sealed class GitConflictTests
         using var repo = new TestGitRepo();
         MakeConflict(repo);
 
-        var show = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var show = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "show", "a.txt", "ours", null, null, stage: true, repo.Directory));
 
         var hunk = show.GetProperty("hunks")[0];
@@ -92,7 +93,7 @@ public sealed class GitConflictTests
         using var repo = new TestGitRepo();
         MakeConflict(repo);
 
-        var result = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var result = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "resolve", "a.txt", "theirs", null, null, stage: true, repo.Directory));
 
         Assert.Equal(1, result.GetProperty("resolvedHunks").GetInt32());
@@ -121,16 +122,16 @@ public sealed class GitConflictTests
         repo.Commit("main");
         Assert.NotEqual(0, repo.Run("merge", "topic").exitCode);
 
-        var first = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var first = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "list", null, "ours", null, null, stage: true, repo.Directory));
         Assert.Equal(2, first.GetProperty("files")[0].GetProperty("hunks").GetInt32());
 
-        var one = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var one = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "resolve", "a.txt", "ours", hunkIndex: 0, content: null, stage: false, repo.Directory));
         Assert.Equal(1, one.GetProperty("remainingHunks").GetInt32());
         Assert.False(one.GetProperty("staged").GetBoolean());
 
-        var two = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var two = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "resolve", "a.txt", "theirs", hunkIndex: 0, content: null, stage: true, repo.Directory));
         Assert.Equal(0, two.GetProperty("remainingHunks").GetInt32());
 
@@ -178,11 +179,11 @@ public sealed class GitConflictTests
         using var repo = new TestGitRepo();
         MakeConflict(repo, diff3: true);
 
-        var show = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var show = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "show", "a.txt", "ours", null, null, stage: true, repo.Directory));
         Assert.Equal("shared", show.GetProperty("hunks")[0].GetProperty("baseText").GetString());
 
-        var result = ResultAssert.Json(await repo.Service.ConflictsAsync(
+        var result = ResultAssert.Wire(await repo.Service.ConflictsAsync(
             "resolve", "a.txt", "base", null, null, stage: true, repo.Directory));
         Assert.Equal(0, result.GetProperty("remainingHunks").GetInt32());
         Assert.Equal(Base, repo.Read("a.txt").Replace("\r\n", "\n"));
