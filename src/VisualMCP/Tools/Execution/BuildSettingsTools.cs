@@ -54,7 +54,7 @@ public static class NuGetSourcesTool
         "back (the reported command has the password redacted; NuGet encrypts it by default, and " +
         "storePasswordInClearText=true is only for a feed that requires it). Use this instead of editing " +
         "NuGet.Config by hand or shipping a password in a plain-text file.")]
-    public static Task<object> NuGetSources(
+    public static async Task<NuGetSourceResult> NuGetSources(
         INuGetSourcesService svc,
         [Description("list (default) | add | update | remove | enable | disable.")] string action = "list",
         [Description("Source name, e.g. nuget.org or a private feed name.")] string? name = null,
@@ -64,26 +64,32 @@ public static class NuGetSourcesTool
         [Description("Store the password in clear text instead of NuGet's encrypted form. Only for feeds that require it.")] bool storePasswordInClearText = false,
         [Description("A specific NuGet.Config to operate on (--configfile). Omit for the repository's config chain.")] string? configFile = null,
         [Description("Timeout in seconds (default 120).")] int timeoutSeconds = 120)
-        => action.Trim().ToLowerInvariant() switch
+    {
+        switch (action.Trim().ToLowerInvariant())
         {
-            "list" => svc.ListAsync(configFile, timeoutSeconds),
-            "add" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "A source name is required for action=add." })
-                : svc.AddAsync(name, url ?? "", username, password, storePasswordInClearText, configFile, timeoutSeconds),
-            "update" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "A source name is required for action=update." })
-                : svc.UpdateAsync(name, url, username, password, storePasswordInClearText, configFile, timeoutSeconds),
-            "remove" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "A source name is required for action=remove." })
-                : svc.RemoveAsync(name, configFile, timeoutSeconds),
-            "enable" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "A source name is required for action=enable." })
-                : svc.ToggleAsync(name, enable: true, configFile, timeoutSeconds),
-            "disable" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "A source name is required for action=disable." })
-                : svc.ToggleAsync(name, enable: false, configFile, timeoutSeconds),
-            _ => Task.FromResult<object>(new { error = $"Unknown action '{action}'. Use list, add, update, remove, enable or disable." }),
-        };
+            case "list":
+                return await svc.ListAsync(configFile, timeoutSeconds);
+            case "add" when !string.IsNullOrWhiteSpace(name):
+                return await svc.AddAsync(name, url ?? "", username, password, storePasswordInClearText, configFile,
+                    timeoutSeconds);
+            case "update" when !string.IsNullOrWhiteSpace(name):
+                return await svc.UpdateAsync(name, url, username, password, storePasswordInClearText, configFile,
+                    timeoutSeconds);
+            case "remove" when !string.IsNullOrWhiteSpace(name):
+                return await svc.RemoveAsync(name, configFile, timeoutSeconds);
+            case "enable" when !string.IsNullOrWhiteSpace(name):
+                return await svc.ToggleAsync(name, enable: true, configFile, timeoutSeconds);
+            case "disable" when !string.IsNullOrWhiteSpace(name):
+                return await svc.ToggleAsync(name, enable: false, configFile, timeoutSeconds);
+            case "add" or "update" or "remove" or "enable" or "disable":
+                return new NuGetSourceFailure { Error = $"A source name is required for action={action}." };
+            default:
+                return new NuGetSourceFailure
+                {
+                    Error = $"Unknown action '{action}'. Use list, add, update, remove, enable or disable.",
+                };
+        }
+    }
 }
 
 [McpServerToolType]
@@ -95,7 +101,7 @@ public static class BinlogAnalysisTool
         "graph the build walked. Pass binlogPath to read an existing '.binlog'; omit it to run 'dotnet build -bl' " +
         "first (the log is written under .visualMCP/binlogs and can be analysed again later). A target's duration " +
         "includes the projects it builds, so compare it with its children in the graph before calling it the problem.")]
-    public static Task<object> AnalyzeBinlog(
+    public static Task<BinlogAnalysisResult> AnalyzeBinlog(
         IBinlogAnalysisService svc,
         [Description("Path to an existing .binlog. Omit to build the solution (or projectName) and analyse that log.")] string? binlogPath = null,
         [Description("Build only this project (when binlogPath is omitted).")] string? projectName = null,
@@ -114,7 +120,7 @@ public static class RunConfigurationTool
         "configName='<name>' applies them instead of retyping the arguments on every call. The file is the source " +
         "of truth and can be committed or edited by hand; a value passed explicitly to run_project still wins. " +
         "action=list | save | delete.")]
-    public static Task<object> RunConfig(
+    public static async Task<RunConfigurationResult> RunConfig(
         IRunConfigurationService svc,
         [Description("list (default) | save | delete.")] string action = "list",
         [Description("Configuration name, e.g. 'api-dev'.")] string? name = null,
@@ -123,17 +129,21 @@ public static class RunConfigurationTool
         [Description("For save: the build configuration (e.g. Debug, Release).")] string? configuration = null,
         [Description("For save: pass --no-build.")] bool noBuild = false,
         [Description("For save: environment variables for the launched process, e.g. {\"ASPNETCORE_ENVIRONMENT\":\"Development\"}.")] Dictionary<string, string>? environment = null)
-        => action.Trim().ToLowerInvariant() switch
+    {
+        switch (action.Trim().ToLowerInvariant())
         {
-            "list" => svc.ListAsync(),
-            "save" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "A configuration name is required for action=save." })
-                : svc.SaveAsync(name, project, args, configuration, noBuild, environment),
-            "delete" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "A configuration name is required for action=delete." })
-                : svc.DeleteAsync(name),
-            _ => Task.FromResult<object>(new { error = $"Unknown action '{action}'. Use list, save or delete." }),
-        };
+            case "list":
+                return await svc.ListAsync();
+            case "save" when !string.IsNullOrWhiteSpace(name):
+                return await svc.SaveAsync(name, project, args, configuration, noBuild, environment);
+            case "delete" when !string.IsNullOrWhiteSpace(name):
+                return await svc.DeleteAsync(name);
+            case "save" or "delete":
+                return new RunConfigurationFailure { Error = $"A configuration name is required for action={action}." };
+            default:
+                return new RunConfigurationFailure { Error = $"Unknown action '{action}'. Use list, save or delete." };
+        }
+    }
 }
 
 [McpServerToolType]

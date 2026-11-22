@@ -10,13 +10,13 @@ namespace Snitch.Languages.CSharp.Packages;
 /// </summary>
 public interface INuGetSourcesService
 {
-    Task<object> ListAsync(string? configFile, int timeoutSeconds);
-    Task<object> AddAsync(string name, string url, string? username, string? password,
+    Task<NuGetSourcesListResult> ListAsync(string? configFile, int timeoutSeconds);
+    Task<NuGetSourceAddResult> AddAsync(string name, string url, string? username, string? password,
         bool storePasswordInClearText, string? configFile, int timeoutSeconds);
-    Task<object> UpdateAsync(string name, string? url, string? username, string? password,
+    Task<NuGetSourceUpdateResult> UpdateAsync(string name, string? url, string? username, string? password,
         bool storePasswordInClearText, string? configFile, int timeoutSeconds);
-    Task<object> RemoveAsync(string name, string? configFile, int timeoutSeconds);
-    Task<object> ToggleAsync(string name, bool enable, string? configFile, int timeoutSeconds);
+    Task<NuGetSourceRemoveResult> RemoveAsync(string name, string? configFile, int timeoutSeconds);
+    Task<NuGetSourceToggleResult> ToggleAsync(string name, bool enable, string? configFile, int timeoutSeconds);
 }
 
 public sealed class NuGetSourcesService : INuGetSourcesService
@@ -26,34 +26,43 @@ public sealed class NuGetSourcesService : INuGetSourcesService
         RegexOptions.CultureInvariant);
 
     // ── list ──────────────────────────────────────────────────────────────────
-    public async Task<object> ListAsync(string? configFile, int timeoutSeconds)
+    public async Task<NuGetSourcesListResult> ListAsync(string? configFile, int timeoutSeconds)
     {
         var arguments = ListArguments(configFile);
         var (ok, command, stdout, stderr, error) = await RunAsync(arguments, arguments, timeoutSeconds);
 
         if (!ok || error is not null)
-            return new { error = error ?? $"dotnet nuget list source failed.", command, output = Truncate(stdout, stderr) };
+            return new NuGetSourcesListResult
+            {
+                Error = error ?? "dotnet nuget list source failed.",
+                Command = command,
+                Output = Truncate(stdout, stderr),
+            };
 
-        return new
+        return new NuGetSourcesListResult
         {
-            sources = ParseSources(stdout),
-            command,
-            note = configFile is null
+            Sources = ParseSources(stdout),
+            Command = command,
+            Note = configFile is null
                 ? "These are the sources the repository's NuGet.Config chain resolves to, with their enabled state."
                 : $"Read from {configFile}.",
-            output = ProcessRunner.Truncate(stdout.Trim(), 4000),
+            Output = ProcessRunner.Truncate(stdout.Trim(), 4000),
         };
     }
 
     // ── add ───────────────────────────────────────────────────────────────────
-    public async Task<object> AddAsync(
+    public async Task<NuGetSourceAddResult> AddAsync(
         string name, string url, string? username, string? password,
         bool storePasswordInClearText, string? configFile, int timeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A source name is required." };
-        if (string.IsNullOrWhiteSpace(url)) return new { error = "A source URL (or local folder) is required." };
+        if (string.IsNullOrWhiteSpace(name)) return new NuGetSourceAddResult { Error = "A source name is required." };
+        if (string.IsNullOrWhiteSpace(url))
+            return new NuGetSourceAddResult { Error = "A source URL (or local folder) is required." };
         if (password is not null && string.IsNullOrWhiteSpace(username))
-            return new { error = "A password needs a username: NuGet stores the credential pair together." };
+            return new NuGetSourceAddResult
+            {
+                Error = "A password needs a username: NuGet stores the credential pair together.",
+            };
 
         var arguments = new List<string> { "nuget", "add", "source", Quote(url), "--name", Quote(name) };
         AppendCredentials(arguments, username, password, storePasswordInClearText);
@@ -61,29 +70,37 @@ public sealed class NuGetSourcesService : INuGetSourcesService
 
         var (ok, command, stdout, stderr, error) = await RunAsync(arguments, Redacted(arguments), timeoutSeconds);
         if (!ok || error is not null)
-            return new { error = error ?? "dotnet nuget add source failed.", command, output = Truncate(stdout, stderr) };
+            return new NuGetSourceAddResult
+            {
+                Error = error ?? "dotnet nuget add source failed.",
+                Command = command,
+                Output = Truncate(stdout, stderr),
+            };
 
-        return new
+        return new NuGetSourceAddResult
         {
-            name,
-            url,
-            credentials = CredentialState(username, password, storePasswordInClearText),
-            command,
-            note = "The source is now part of the NuGet.Config chain this repository resolves; push and restore use it immediately.",
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+            Name = name,
+            Url = url,
+            Credentials = CredentialState(username, password, storePasswordInClearText),
+            Command = command,
+            Note = "The source is now part of the NuGet.Config chain this repository resolves; push and restore use it immediately.",
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
         };
     }
 
     // ── update ────────────────────────────────────────────────────────────────
-    public async Task<object> UpdateAsync(
+    public async Task<NuGetSourceUpdateResult> UpdateAsync(
         string name, string? url, string? username, string? password,
         bool storePasswordInClearText, string? configFile, int timeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A source name is required." };
+        if (string.IsNullOrWhiteSpace(name)) return new NuGetSourceUpdateResult { Error = "A source name is required." };
         if (url is null && username is null && password is null)
-            return new { error = "Nothing to update: pass url, username and/or password." };
+            return new NuGetSourceUpdateResult { Error = "Nothing to update: pass url, username and/or password." };
         if (password is not null && string.IsNullOrWhiteSpace(username))
-            return new { error = "A password needs a username: NuGet stores the credential pair together." };
+            return new NuGetSourceUpdateResult
+            {
+                Error = "A password needs a username: NuGet stores the credential pair together.",
+            };
 
         var arguments = new List<string> { "nuget", "update", "source", Quote(name) };
         if (url is not null) { arguments.Add("--source"); arguments.Add(Quote(url)); }
@@ -92,54 +109,75 @@ public sealed class NuGetSourcesService : INuGetSourcesService
 
         var (ok, command, stdout, stderr, error) = await RunAsync(arguments, Redacted(arguments), timeoutSeconds);
         if (!ok || error is not null)
-            return new { error = error ?? "dotnet nuget update source failed.", command, output = Truncate(stdout, stderr) };
+            return new NuGetSourceUpdateResult
+            {
+                Error = error ?? "dotnet nuget update source failed.",
+                Command = command,
+                Output = Truncate(stdout, stderr),
+            };
 
-        return new
+        return new NuGetSourceUpdateResult
         {
-            name,
-            url,
-            credentials = CredentialState(username, password, storePasswordInClearText),
-            command,
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+            Name = name,
+            Url = url,
+            Credentials = CredentialState(username, password, storePasswordInClearText),
+            Command = command,
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
         };
     }
 
     // ── remove ────────────────────────────────────────────────────────────────
-    public async Task<object> RemoveAsync(string name, string? configFile, int timeoutSeconds)
+    public async Task<NuGetSourceRemoveResult> RemoveAsync(string name, string? configFile, int timeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A source name is required." };
+        if (string.IsNullOrWhiteSpace(name)) return new NuGetSourceRemoveResult { Error = "A source name is required." };
 
         var arguments = new List<string> { "nuget", "remove", "source", Quote(name) };
         AppendConfigFile(arguments, configFile);
 
         var (ok, command, stdout, stderr, error) = await RunAsync(arguments, arguments, timeoutSeconds);
         if (!ok || error is not null)
-            return new { error = error ?? "dotnet nuget remove source failed.", command, output = Truncate(stdout, stderr) };
+            return new NuGetSourceRemoveResult
+            {
+                Error = error ?? "dotnet nuget remove source failed.",
+                Command = command,
+                Output = Truncate(stdout, stderr),
+            };
 
-        return new { name, removed = true, command, output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000) };
+        return new NuGetSourceRemoveResult
+        {
+            Name = name,
+            Removed = true,
+            Command = command,
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+        };
     }
 
     // ── enable / disable ─────────────────────────────────────────────────────
-    public async Task<object> ToggleAsync(string name, bool enable, string? configFile, int timeoutSeconds)
+    public async Task<NuGetSourceToggleResult> ToggleAsync(string name, bool enable, string? configFile, int timeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A source name is required." };
+        if (string.IsNullOrWhiteSpace(name)) return new NuGetSourceToggleResult { Error = "A source name is required." };
 
         var arguments = new List<string> { "nuget", enable ? "enable" : "disable", "source", Quote(name) };
         AppendConfigFile(arguments, configFile);
 
         var (ok, command, stdout, stderr, error) = await RunAsync(arguments, arguments, timeoutSeconds);
         if (!ok || error is not null)
-            return new { error = error ?? $"dotnet nuget {(enable ? "enable" : "disable")} source failed.", command, output = Truncate(stdout, stderr) };
+            return new NuGetSourceToggleResult
+            {
+                Error = error ?? $"dotnet nuget {(enable ? "enable" : "disable")} source failed.",
+                Command = command,
+                Output = Truncate(stdout, stderr),
+            };
 
-        return new
+        return new NuGetSourceToggleResult
         {
-            name,
-            enabled = enable,
-            command,
-            note = enable
+            Name = name,
+            Enabled = enable,
+            Command = command,
+            Note = enable
                 ? "Restores and pushes from this source are attempted again."
                 : "The source stays configured but is skipped by restore and push until it is enabled again.",
-            output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
+            Output = ProcessRunner.Truncate((stdout + stderr).Trim(), 2000),
         };
     }
 
@@ -148,9 +186,9 @@ public sealed class NuGetSourcesService : INuGetSourcesService
     /// Parses <c>dotnet nuget list source --format detailed</c>: a numbered name with its state, then
     /// the URL on the following line. A row whose URL line is missing still comes back, with a null url.
     /// </summary>
-    public static IReadOnlyList<object> ParseSources(string output)
+    public static IReadOnlyList<NuGetSourceRow> ParseSources(string output)
     {
-        var sources = new List<object>();
+        var sources = new List<NuGetSourceRow>();
         foreach (Match row in SourceRow.Matches(output).Cast<Match>())
         {
             var rest = output[(row.Index + row.Length)..];
@@ -161,12 +199,10 @@ public sealed class NuGetSourcesService : INuGetSourcesService
 
             var url = nextLine is not null && !SourceRow.IsMatch(nextLine) ? nextLine : null;
 
-            sources.Add(new
-            {
-                name = row.Groups["name"].Value.Trim(),
-                enabled = IsEnabled(row.Groups["state"].Value),
-                url,
-            });
+            sources.Add(new NuGetSourceRow(
+                row.Groups["name"].Value.Trim(),
+                IsEnabled(row.Groups["state"].Value),
+                url));
         }
 
         return sources;

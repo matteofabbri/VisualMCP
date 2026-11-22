@@ -149,7 +149,7 @@ public sealed class NuGetSourceParsingTests
         var result = await service.ListAsync(config, 60);
 
         ResultAssert.Succeeded(result);
-        var json = ResultAssert.Json(result);
+        var json = ResultAssert.Wire(result);
         Assert.Contains(json.GetProperty("sources").EnumerateArray(),
             source => source.GetProperty("name").GetString() == "local-folder");
     }
@@ -191,7 +191,7 @@ public sealed class RunConfigurationTests
         await service.SaveAsync("api", "Probe", "--first", null, false, null);
         var second = await service.SaveAsync("api", "Probe", "--second", null, false, null);
 
-        Assert.True(ResultAssert.Json(second).GetProperty("replaced").GetBoolean());
+        Assert.True(ResultAssert.Wire(second).GetProperty("replaced").GetBoolean());
         var (configuration, _) = await service.ResolveAsync("api");
         Assert.Equal("--second", configuration!.Args);
     }
@@ -219,7 +219,7 @@ public sealed class RunConfigurationTests
         var deleted = await service.DeleteAsync("one");
         ResultAssert.Succeeded(deleted);
 
-        var json = ResultAssert.Json(await service.ListAsync());
+        var json = ResultAssert.Wire(await service.ListAsync());
         Assert.Single(json.GetProperty("configs").EnumerateArray());
         Assert.Equal("two", json.GetProperty("configs")[0].GetProperty("name").GetString());
     }
@@ -233,7 +233,7 @@ public sealed class RunConfigurationTests
         var (configuration, error) = await service.ResolveAsync("nope");
 
         Assert.Null(configuration);
-        Assert.True(ResultAssert.Json(error!).TryGetProperty("knownConfigs", out _));
+        Assert.True(ResultAssert.Wire(error!).TryGetProperty("knownConfigs", out var known));
     }
 }
 
@@ -488,10 +488,10 @@ public sealed class BinlogAnalysisTests
 
         var result = await service.AnalyzeAsync(null, "Probe", "Debug", 10, 180);
 
-        if (ResultAssert.Json(result).TryGetProperty("error", out var error))
+        if (ResultAssert.Wire(result).TryGetProperty("error", out var error))
             Assert.Fail("binlog analysis failed: " + error.GetString());
 
-        var json = ResultAssert.Json(result);
+        var json = ResultAssert.Wire(result);
         var summary = json.GetProperty("summary");
         Assert.False(summary.GetProperty("succeeded").GetBoolean());
         Assert.True(summary.GetProperty("errors").GetInt32() > 0);

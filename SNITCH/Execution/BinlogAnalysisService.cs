@@ -14,7 +14,7 @@ namespace Snitch.Execution;
 /// </summary>
 public interface IBinlogAnalysisService
 {
-    Task<object> AnalyzeAsync(
+    Task<BinlogAnalysisResult> AnalyzeAsync(
         string? binlogPath, string? projectName, string configuration, int top, int timeoutSeconds);
 }
 
@@ -24,13 +24,13 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
 
     public BinlogAnalysisService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> AnalyzeAsync(
+    public async Task<BinlogAnalysisResult> AnalyzeAsync(
         string? binlogPath, string? projectName, string configuration, int top, int timeoutSeconds)
     {
         top = top < 1 ? 25 : top > 500 ? 500 : top;
         configuration = string.IsNullOrWhiteSpace(configuration) ? "Debug" : configuration.Trim();
 
-        object? build = null;
+        BinlogBuildInfo? build = null;
         var path = binlogPath;
 
         if (string.IsNullOrWhiteSpace(path))
@@ -44,7 +44,11 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
                 var project = solution?.Projects.FirstOrDefault(candidate =>
                     string.Equals(candidate.Name, projectName, StringComparison.OrdinalIgnoreCase));
                 if (project?.FilePath is null)
-                    return new { error = $"Project '{projectName}' not found in the solution.", knownProjects = solution?.Projects.Select(candidate => candidate.Name) };
+                    return new BinlogAnalysisResult
+                    {
+                        Error = $"Project '{projectName}' not found in the solution.",
+                        KnownProjects = solution?.Projects.Select(candidate => candidate.Name),
+                    };
 
                 target = project.FilePath;
                 root = Path.GetDirectoryName(_workspace.LoadedSolutionPath ?? _workspace.DiscoverSolutionPath() ?? target)!;
@@ -53,7 +57,10 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
             {
                 var solutionPath = _workspace.LoadedSolutionPath ?? _workspace.DiscoverSolutionPath() ?? solution?.FilePath;
                 if (solutionPath is null)
-                    return new { error = "No C# solution could be auto-located, so there is nothing to build. Pass binlogPath to analyse an existing log." };
+                    return new BinlogAnalysisResult
+                    {
+                        Error = "No C# solution could be auto-located, so there is nothing to build. Pass binlogPath to analyse an existing log.",
+                    };
 
                 target = solutionPath;
                 root = Path.GetDirectoryName(solutionPath)!;
@@ -68,18 +75,25 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
                 "dotnet", arguments, Path.GetDirectoryName(target)!, Clamp(timeoutSeconds));
 
             if (timedOut)
-                return new { error = $"dotnet build timed out after {Clamp(timeoutSeconds)}s; no complete binlog was produced.", command = $"dotnet {arguments}", binlog = path };
+                return new BinlogAnalysisResult
+                {
+                    Error = $"dotnet build timed out after {Clamp(timeoutSeconds)}s; no complete binlog was produced.",
+                    Command = $"dotnet {arguments}",
+                    Binlog = path,
+                };
 
-            build = new
-            {
+            build = new BinlogBuildInfo(
                 exitCode,
-                durationMs = (long)elapsed.TotalMilliseconds,
-                output = ProcessRunner.Truncate((stdout + "\n" + stderr).Trim(), 4000),
-            };
+                (long)elapsed.TotalMilliseconds,
+                ProcessRunner.Truncate((stdout + "\n" + stderr).Trim(), 4000));
         }
 
         if (!File.Exists(path))
-            return new { error = $"Binary log '{path}' does not exist.", generated = build is not null };
+            return new BinlogAnalysisResult
+            {
+                Error = $"Binary log '{path}' does not exist.",
+                Generated = build is not null,
+            };
 
         Facts facts;
         try
@@ -88,84 +102,72 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
         }
         catch (Exception exception)
         {
-            return new
+            return new BinlogAnalysisResult
             {
-                error = $"Could not read the binary log: {exception.Message}",
-                binlog = path,
-                note = "The MSBuild reader must match the compiler that wrote the log. Re-generate it with " +
+                Error = $"Could not read the binary log: {exception.Message}",
+                Binlog = path,
+                Note = "The MSBuild reader must match the compiler that wrote the log. Re-generate it with " +
                        "'dotnet build -bl:file.binlog' on this machine (or call this tool without binlogPath).",
             };
         }
 
-        return new
+        return new BinlogAnalysisResult
         {
-            binlog = path,
-            generatedByThisCall = build is not null,
-            build,
-            summary = new
-            {
-                succeeded = facts.ErrorCount == 0,
-                durationMs = (long)Math.Max(0, facts.Duration.TotalMilliseconds),
-                startTime = facts.Start,
-                endTime = facts.End,
-                projects = facts.Projects.Count,
-                targets = facts.Targets.Count,
-                errors = facts.ErrorCount,
-                warnings = facts.WarningCount,
-            },
-            slowestProjects = facts.Projects
+            Binlog = path,
+            GeneratedByThisCall = build is not null,
+            Build = build,
+            Summary = new BinlogSummary(
+                facts.ErrorCount == 0,
+                (long)Math.Max(0, facts.Duration.TotalMilliseconds),
+                facts.Start,
+                facts.End,
+                facts.Projects.Count,
+                facts.Targets.Count,
+                facts.ErrorCount,
+                facts.WarningCount),
+            SlowestProjects = facts.Projects
                 .OrderByDescending(project => project.Duration)
                 .Take(top)
-                .Select(project => new
-                {
-                    project = project.Name,
-                    file = project.File,
-                    durationMs = (long)project.Duration.TotalMilliseconds,
-                    succeeded = project.Succeeded,
-                    parent = facts.Projects.FirstOrDefault(candidate => candidate.ContextId == project.ParentContextId)?.Name,
-                    targets = facts.Targets.Count(target => target.ProjectContextId == project.ContextId),
-                })
+                .Select(project => new BinlogProjectTiming(
+                    project.Name,
+                    project.File,
+                    (long)project.Duration.TotalMilliseconds,
+                    project.Succeeded,
+                    facts.Projects.FirstOrDefault(candidate => candidate.ContextId == project.ParentContextId)?.Name,
+                    facts.Targets.Count(target => target.ProjectContextId == project.ContextId)))
                 .ToList(),
-            slowestTargets = facts.Targets
+            SlowestTargets = facts.Targets
                 .OrderByDescending(target => target.Duration)
                 .Take(top)
-                .Select(target => new
-                {
-                    project = target.Project,
-                    target = target.Name,
-                    durationMs = (long)target.Duration.TotalMilliseconds,
-                    succeeded = target.Succeeded,
-                })
+                .Select(target => new BinlogTargetTiming(
+                    target.Project,
+                    target.Name,
+                    (long)target.Duration.TotalMilliseconds,
+                    target.Succeeded))
                 .ToList(),
-            targetTotals = facts.Targets
+            TargetTotals = facts.Targets
                 .GroupBy(target => target.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(group => new
-                {
-                    target = group.Key,
-                    runs = group.Count(),
-                    totalMs = (long)group.Sum(target => target.Duration.TotalMilliseconds),
-                    averageMs = (long)group.Average(target => target.Duration.TotalMilliseconds),
-                })
-                .OrderByDescending(row => row.totalMs)
+                .Select(group => new BinlogTargetTotal(
+                    group.Key,
+                    group.Count(),
+                    (long)group.Sum(target => target.Duration.TotalMilliseconds),
+                    (long)group.Average(target => target.Duration.TotalMilliseconds)))
+                .OrderByDescending(row => row.TotalMs)
                 .Take(top)
                 .ToList(),
-            errors = facts.Errors.Take(top).ToList(),
-            warnings = facts.Warnings.Take(top).ToList(),
-            graph = new
-            {
-                nodes = facts.Projects.Select(project => project.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-                edges = facts.Projects
+            Errors = facts.Errors.Take(top).ToList(),
+            Warnings = facts.Warnings.Take(top).ToList(),
+            Graph = new BinlogGraph(
+                facts.Projects.Select(project => project.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                facts.Projects
                     .Where(project => project.ParentContextId is not null &&
                                       facts.Projects.Any(parent => parent.ContextId == project.ParentContextId))
-                    .Select(project => new
-                    {
-                        from = facts.Projects.First(parent => parent.ContextId == project.ParentContextId).Name,
-                        to = project.Name,
-                    })
+                    .Select(project => new BinlogEdge(
+                        facts.Projects.First(parent => parent.ContextId == project.ParentContextId).Name,
+                        project.Name))
                     .Distinct()
-                    .ToList(),
-            },
-            note = facts.ErrorCount > 0
+                    .ToList()),
+            Note = facts.ErrorCount > 0
                 ? "The build failed: the errors below carry the project, file and line that produced them."
                 : "Self time is not reported — a target's duration includes the projects it builds; compare it with its children in the graph before treating it as the problem.",
         };
@@ -252,29 +254,25 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
         source.ErrorRaised += (_, args) =>
         {
             facts.ErrorCount++;
-            facts.Errors.Add(new
-            {
-                project = ProjectName(args.ProjectFile, args.BuildEventContext, projects),
-                file = args.File,
-                line = args.LineNumber,
-                column = args.ColumnNumber,
-                code = args.Code,
-                message = args.Message,
-            });
+            facts.Errors.Add(new BinlogDiagnostic(
+                ProjectName(args.ProjectFile, args.BuildEventContext, projects),
+                args.File,
+                args.LineNumber,
+                args.ColumnNumber,
+                args.Code,
+                args.Message));
         };
 
         source.WarningRaised += (_, args) =>
         {
             facts.WarningCount++;
-            facts.Warnings.Add(new
-            {
-                project = ProjectName(args.ProjectFile, args.BuildEventContext, projects),
-                file = args.File,
-                line = args.LineNumber,
-                column = args.ColumnNumber,
-                code = args.Code,
-                message = args.Message,
-            });
+            facts.Warnings.Add(new BinlogDiagnostic(
+                ProjectName(args.ProjectFile, args.BuildEventContext, projects),
+                args.File,
+                args.LineNumber,
+                args.ColumnNumber,
+                args.Code,
+                args.Message));
         };
 
         source.Replay(path);
@@ -306,8 +304,8 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
         public DateTime? End { get; set; }
         public List<ProjectFacts> Projects { get; } = [];
         public List<TargetFacts> Targets { get; } = [];
-        public List<object> Errors { get; } = [];
-        public List<object> Warnings { get; } = [];
+        public List<BinlogDiagnostic> Errors { get; } = [];
+        public List<BinlogDiagnostic> Warnings { get; } = [];
         public int ErrorCount { get; set; }
         public int WarningCount { get; set; }
 

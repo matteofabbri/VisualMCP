@@ -21,12 +21,12 @@ public sealed record RunConfiguration(
 /// </summary>
 public interface IRunConfigurationService
 {
-    Task<object> ListAsync();
-    Task<object> SaveAsync(
+    Task<RunConfigurationListResult> ListAsync();
+    Task<RunConfigurationSaveResult> SaveAsync(
         string name, string? project, string? args, string? configuration, bool noBuild,
         Dictionary<string, string>? environment);
-    Task<object> DeleteAsync(string name);
-    Task<(RunConfiguration? Configuration, object? Error)> ResolveAsync(string name);
+    Task<RunConfigurationDeleteResult> DeleteAsync(string name);
+    Task<(RunConfiguration? Configuration, RunConfigurationProblem? Error)> ResolveAsync(string name);
 }
 
 public sealed class RunConfigurationService : IRunConfigurationService
@@ -47,48 +47,49 @@ public sealed class RunConfigurationService : IRunConfigurationService
     public RunConfigurationService(IRoslynWorkspace workspace) => _workspace = workspace;
 
     // ── list ──────────────────────────────────────────────────────────────────
-    public async Task<object> ListAsync()
+    public async Task<RunConfigurationListResult> ListAsync()
     {
         var (path, store) = await ReadAsync();
         if (store is null)
-            return new
+            return new RunConfigurationListResult
             {
-                configsPath = path,
-                exists = false,
-                configs = Array.Empty<object>(),
-                note = "No run configuration has been saved for this solution yet. Save one with action=save.",
+                ConfigsPath = path,
+                Exists = false,
+                Configs = [],
+                Note = "No run configuration has been saved for this solution yet. Save one with action=save.",
             };
 
-        return new
+        return new RunConfigurationListResult
         {
-            configsPath = path,
-            exists = true,
-            configs = store.Configs
+            ConfigsPath = path,
+            Exists = true,
+            Configs = store.Configs
                 .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(pair => (object)new
-                {
-                    name = pair.Key,
-                    project = pair.Value.Project,
-                    args = pair.Value.Args,
-                    configuration = pair.Value.Configuration,
-                    noBuild = pair.Value.NoBuild,
-                    environment = pair.Value.Environment,
-                })
+                .Select(pair => new RunConfigurationRow(
+                    pair.Key,
+                    pair.Value.Project,
+                    pair.Value.Args,
+                    pair.Value.Configuration,
+                    pair.Value.NoBuild,
+                    pair.Value.Environment))
                 .ToList(),
         };
     }
 
     // ── save (upsert) ─────────────────────────────────────────────────────────
-    public async Task<object> SaveAsync(
+    public async Task<RunConfigurationSaveResult> SaveAsync(
         string name, string? project, string? args, string? configuration, bool noBuild,
         Dictionary<string, string>? environment)
     {
         if (string.IsNullOrWhiteSpace(name))
-            return new { error = "A configuration name is required." };
+            return new RunConfigurationSaveResult { Error = "A configuration name is required." };
 
         name = name.Trim();
         if (name.Any(character => !char.IsLetterOrDigit(character) && character is not ('.' or '-' or '_')))
-            return new { error = $"'{name}' is not a usable configuration name: use letters, digits, '.', '-' or '_'." };
+            return new RunConfigurationSaveResult
+            {
+                Error = $"'{name}' is not a usable configuration name: use letters, digits, '.', '-' or '_'.",
+            };
 
         if (!string.IsNullOrWhiteSpace(project))
         {
@@ -96,10 +97,10 @@ public sealed class RunConfigurationService : IRunConfigurationService
             var known = solution?.Projects.FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, project, StringComparison.OrdinalIgnoreCase));
             if (solution is not null && known is null)
-                return new
+                return new RunConfigurationSaveResult
                 {
-                    error = $"Project '{project}' not found in the solution.",
-                    knownProjects = solution.Projects.Select(candidate => candidate.Name),
+                    Error = $"Project '{project}' not found in the solution.",
+                    KnownProjects = solution.Projects.Select(candidate => candidate.Name),
                 };
         }
 
@@ -120,38 +121,54 @@ public sealed class RunConfigurationService : IRunConfigurationService
 
         await WriteAsync(path, store);
 
-        return new
+        return new RunConfigurationSaveResult
         {
-            saved = true,
-            replaced,
-            name,
-            configsPath = path,
-            config = store.Configs[name],
-            next = $"Run it with run_project configName='{name}'.",
+            Saved = true,
+            Replaced = replaced,
+            Name = name,
+            ConfigsPath = path,
+            Config = new RunConfigurationRow(
+                name,
+                store.Configs[name].Project,
+                store.Configs[name].Args,
+                store.Configs[name].Configuration,
+                store.Configs[name].NoBuild,
+                store.Configs[name].Environment),
+            Next = $"Run it with run_project configName='{name}'.",
         };
     }
 
     // ── delete ────────────────────────────────────────────────────────────────
-    public async Task<object> DeleteAsync(string name)
+    public async Task<RunConfigurationDeleteResult> DeleteAsync(string name)
     {
         var (path, store) = await ReadAsync();
         if (store is null || string.IsNullOrWhiteSpace(name) || !store.Configs.Remove(name))
-            return new { error = $"No run configuration named '{name}'.", configsPath = path };
+            return new RunConfigurationDeleteResult
+            {
+                Error = $"No run configuration named '{name}'.",
+                ConfigsPath = path,
+            };
 
         await WriteAsync(path, store);
-        return new { removed = true, name, configsPath = path, remaining = store.Configs.Keys.ToList() };
+        return new RunConfigurationDeleteResult
+        {
+            Removed = true,
+            Name = name,
+            ConfigsPath = path,
+            Remaining = store.Configs.Keys.ToList(),
+        };
     }
 
     // ── resolve (used by run_project) ────────────────────────────────────────
-    public async Task<(RunConfiguration? Configuration, object? Error)> ResolveAsync(string name)
+    public async Task<(RunConfiguration? Configuration, RunConfigurationProblem? Error)> ResolveAsync(string name)
     {
         var (path, store) = await ReadAsync();
         if (store is null || !store.Configs.TryGetValue(name, out var entry))
-            return (null, new
+            return (null, new RunConfigurationProblem
             {
-                error = $"No run configuration named '{name}'.",
-                configsPath = path,
-                knownConfigs = store?.Configs.Keys.ToList() ?? new List<string>(),
+                Error = $"No run configuration named '{name}'.",
+                ConfigsPath = path,
+                KnownConfigs = store?.Configs.Keys.ToList() ?? [],
             });
 
         return (new RunConfiguration(
