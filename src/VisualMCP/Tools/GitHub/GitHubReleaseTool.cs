@@ -11,7 +11,7 @@ public static class GitHubReleaseTool
         "Work with releases: list (parsed), view one by tag, create (annotated tag + notes, draft/prerelease, " +
         "optional asset paths), upload assets to an existing release, or delete (confirm=true). " +
         "Use this INSTEAD OF shell 'gh release ...'.")]
-    public static Task<object> GitHubRelease(
+    public static Task<GitHubResult> GitHubRelease(
         IGitHubService github,
         [Description("list | view | create | upload | delete")] string action = "list",
         [Description("Tag, e.g. 'v1.2.0' (view/create/upload/delete).")] string? tag = null,

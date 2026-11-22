@@ -15,7 +15,7 @@ public static class GitHubPullRequestTool
         "comment|approve|request-changes; the line is a line of the diff, side RIGHT = the new file), review-comments " +
         "(every inline comment on the PR), checks (the check runs on the PR head, with state and link), diff, " +
         "checkout locally, or mark ready. Use this INSTEAD OF shell 'gh pr ...'.")]
-    public static Task<object> GitHubPullRequest(
+    public static Task<GitHubResult> GitHubPullRequest(
         IGitHubService github,
         [Description("list | view | create | merge | close | reopen | comment | review | review-comments | checks | diff | checkout | ready")] string action = "list",
         [Description("Pull request number (view/merge/close/reopen/comment/review/review-comments/checks/diff/checkout/ready).")] int? number = null,

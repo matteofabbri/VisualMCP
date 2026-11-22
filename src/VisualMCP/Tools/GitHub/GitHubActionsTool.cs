@@ -11,7 +11,7 @@ public static class GitHubActionsTool
         "Inspect and drive GitHub Actions: list recent runs (parsed, filterable by workflow/branch), view one run " +
         "with its jobs, download its logs, rerun (only the failed jobs if failedOnly), cancel, list workflows, or " +
         "dispatch one. rerun/cancel/dispatch require confirm=true. Use this INSTEAD OF shell 'gh run ...'.")]
-    public static Task<object> GitHubActions(
+    public static Task<GitHubResult> GitHubActions(
         IGitHubService github,
         [Description("list | view | logs | rerun | cancel | workflows | dispatch")] string action = "list",
         [Description("Run id (view/logs/rerun/cancel).")] string? runId = null,

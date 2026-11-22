@@ -4,13 +4,22 @@ using System.Text.Json.Serialization;
 namespace Snitch.GitHub;
 
 /// <summary>
+/// The common shape of a GitHub answer: a gh invocation, a confirm gate before one ran, or a
+/// branch-protection read. The concrete record below says which, and every member stays nullable so
+/// the MCP serializer drops the ones a branch does not set.
+/// </summary>
+public abstract record GitHubResult
+{
+    public string? Error { get; init; }
+}
+
+/// <summary>
 /// What one gh invocation returns: the command and where it ran, the parsed JSON when <c>--json</c>
 /// was asked for, the truncated streams, and the failure facts (timeout, non-zero exit, gh missing).
 /// Every member is nullable and the MCP serializer drops nulls, so each branch keeps its shape.
 /// </summary>
-public sealed record GitHubCommandResult
+public sealed record GitHubCommandResult : GitHubResult
 {
-    public string? Error { get; init; }
     public string? Command { get; init; }
     public string? WorkingDirectory { get; init; }
     public int? ExitCode { get; init; }
@@ -26,9 +35,8 @@ public sealed record GitHubCommandResult
 /// A refusal before anything ran: the confirm guards answer with the error and the key that names
 /// what the caller must confirm (a pull request number, a repository, a tag, a secret, a run).
 /// </summary>
-public sealed record GitHubGateResult
+public sealed record GitHubGateResult : GitHubResult
 {
-    public string? Error { get; init; }
     public int? Number { get; init; }
     public string? Repo { get; init; }
     public string? Tag { get; init; }
@@ -43,9 +51,8 @@ public sealed record GitHubGateResult
 /// refusals (no admin token, not protected). One record, nullable members, nulls dropped — the
 /// <c>protected</c> key keeps its lowercase GitHub spelling.
 /// </summary>
-public sealed record GitHubBranchProtectionResult
+public sealed record GitHubBranchProtectionResult : GitHubResult
 {
-    public string? Error { get; init; }
     public string? Hint { get; init; }
     public string? Note { get; init; }
     public string? Branch { get; init; }

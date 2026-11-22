@@ -14,12 +14,12 @@ namespace Snitch.GitHub;
 public interface IGitHubService
 {
     Task<GitHubCommandResult> RunAsync(string args, string? workingDirectory, int timeoutSeconds);
-    Task<object> RepoAsync(string action, string? name, string? description, string? visibility, bool confirm, string? repo, string? directory, bool push);
-    Task<object> PullRequestAsync(string action, int? number, string? title, string? body, string? baseBranch, string? headBranch, string? mergeMethod, bool deleteBranch, bool confirm, string? repo, string? commentsJson = null, string? reviewEvent = null);
-    Task<object> IssueAsync(string action, int? number, string? title, string? body, string? labels, bool confirm, string? repo);
-    Task<object> ReleaseAsync(string action, string? tag, string? title, string? notes, string? asset, bool draft, bool prerelease, bool confirm, string? repo);
-    Task<object> ActionsAsync(string action, string? runId, string? workflow, string? branch, bool failedOnly, bool confirm, string? repo);
-    Task<object> SecretsAsync(string action, string? name, string? value, bool confirm, string? repo);
+    Task<GitHubResult> RepoAsync(string action, string? name, string? description, string? visibility, bool confirm, string? repo, string? directory, bool push);
+    Task<GitHubResult> PullRequestAsync(string action, int? number, string? title, string? body, string? baseBranch, string? headBranch, string? mergeMethod, bool deleteBranch, bool confirm, string? repo, string? commentsJson = null, string? reviewEvent = null);
+    Task<GitHubResult> IssueAsync(string action, int? number, string? title, string? body, string? labels, bool confirm, string? repo);
+    Task<GitHubResult> ReleaseAsync(string action, string? tag, string? title, string? notes, string? asset, bool draft, bool prerelease, bool confirm, string? repo);
+    Task<GitHubResult> ActionsAsync(string action, string? runId, string? workflow, string? branch, bool failedOnly, bool confirm, string? repo);
+    Task<GitHubResult> SecretsAsync(string action, string? name, string? value, bool confirm, string? repo);
 
     /// <summary>Branch protection as GitHub reports it: rules, required status checks, rulesets.</summary>
     Task<GitHubBranchProtectionResult> BranchProtectionAsync(string action, string? branch, string? repo);
@@ -41,7 +41,7 @@ public sealed class GitHubService : IGitHubService
     }
 
     // ── repositories ─────────────────────────────────────────────────────────
-    public async Task<object> RepoAsync(string action, string? name, string? description, string? visibility,
+    public async Task<GitHubResult> RepoAsync(string action, string? name, string? description, string? visibility,
         bool confirm, string? repo, string? directory, bool push)
     {
         var verb = (action ?? "list").Trim().ToLowerInvariant();
@@ -59,7 +59,7 @@ public sealed class GitHubService : IGitHubService
 
             case "create":
             {
-                if (string.IsNullOrWhiteSpace(name)) return new { error = "A repository name is required." };
+                if (string.IsNullOrWhiteSpace(name)) return new GitHubGateResult { Error = "A repository name is required." };
                 var args = $"repo create {name}";
                 if (!string.IsNullOrWhiteSpace(description)) args += $" --description {Q(description!)}";
                 args += string.Equals(visibility, "public", StringComparison.OrdinalIgnoreCase) ? " --public" : " --private";
@@ -73,36 +73,36 @@ public sealed class GitHubService : IGitHubService
             }
 
             case "fork":
-                if (string.IsNullOrWhiteSpace(repo)) return new { error = "The repository to fork is required (owner/name)." };
+                if (string.IsNullOrWhiteSpace(repo)) return new GitHubGateResult { Error = "The repository to fork is required (owner/name)." };
                 return await ExecuteAsync($"repo fork {repo} --clone=false", null, 180, json: false);
 
             case "clone":
-                if (string.IsNullOrWhiteSpace(repo)) return new { error = "The repository to clone is required (owner/name)." };
+                if (string.IsNullOrWhiteSpace(repo)) return new GitHubGateResult { Error = "The repository to clone is required (owner/name)." };
                 return await ExecuteAsync($"repo clone {repo}{(string.IsNullOrWhiteSpace(directory) ? "" : $" {Q(directory!)}")}",
                     null, 300, json: false);
 
             case "edit":
             {
-                if (string.IsNullOrWhiteSpace(repo)) return new { error = "The repository is required (owner/name)." };
+                if (string.IsNullOrWhiteSpace(repo)) return new GitHubGateResult { Error = "The repository is required (owner/name)." };
                 var args = $"repo edit {repo}";
                 if (!string.IsNullOrWhiteSpace(description)) args += $" --description {Q(description!)}";
                 if (!string.IsNullOrWhiteSpace(visibility)) args += $" --visibility {visibility!.ToLowerInvariant()} --accept-visibility-change-consequences";
-                if (args == $"repo edit {repo}") return new { error = "Nothing to edit: pass description and/or visibility." };
+                if (args == $"repo edit {repo}") return new GitHubGateResult { Error = "Nothing to edit: pass description and/or visibility." };
                 return await ExecuteAsync(args, null, 120, json: false);
             }
 
             case "delete":
-                if (string.IsNullOrWhiteSpace(repo)) return new { error = "The repository is required (owner/name)." };
+                if (string.IsNullOrWhiteSpace(repo)) return new GitHubGateResult { Error = "The repository is required (owner/name)." };
                 if (!confirm) return new GitHubGateResult { Error = "Deleting a repository is irreversible. Pass confirm=true to proceed.", Repo = repo };
                 return await ExecuteAsync($"repo delete {repo} --yes", null, 120, json: false);
 
             default:
-                return new { error = $"Unknown action '{action}'. Use list, view, create, fork, clone, edit or delete." };
+                return new GitHubGateResult { Error = $"Unknown action '{action}'. Use list, view, create, fork, clone, edit or delete." };
         }
     }
 
     // ── pull requests ────────────────────────────────────────────────────────
-    public async Task<object> PullRequestAsync(string action, int? number, string? title, string? body,
+    public async Task<GitHubResult> PullRequestAsync(string action, int? number, string? title, string? body,
         string? baseBranch, string? headBranch, string? mergeMethod, bool deleteBranch, bool confirm, string? repo,
         string? commentsJson = null, string? reviewEvent = null)
     {
@@ -117,14 +117,14 @@ public sealed class GitHubService : IGitHubService
                     null, 60, json: true);
 
             case "view":
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 return await ExecuteAsync(
                     $"pr view {number}{target} --json number,title,body,state,isDraft,author,baseRefName,headRefName,mergeable,mergeStateStatus,url,comments,reviews",
                     null, 60, json: true);
 
             case "create":
             {
-                if (string.IsNullOrWhiteSpace(title)) return new { error = "A title is required." };
+                if (string.IsNullOrWhiteSpace(title)) return new GitHubGateResult { Error = "A title is required." };
                 var args = $"pr create --title {Q(title!)}";
                 args += string.IsNullOrWhiteSpace(body) ? " --body \"\"" : $" --body {Q(body!)}";
                 if (!string.IsNullOrWhiteSpace(baseBranch)) args += $" --base {Q(baseBranch!)}";
@@ -134,7 +134,7 @@ public sealed class GitHubService : IGitHubService
 
             case "merge":
             {
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 if (!confirm) return new GitHubGateResult { Error = "Merging is visible to others. Pass confirm=true to proceed.", Number = number };
                 var method = (mergeMethod ?? "merge").Trim().ToLowerInvariant() switch
                 {
@@ -143,25 +143,25 @@ public sealed class GitHubService : IGitHubService
                     "rebase" => "--rebase",
                     _ => null,
                 };
-                if (method is null) return new { error = "mergeMethod must be merge, squash or rebase." };
+                if (method is null) return new GitHubGateResult { Error = "mergeMethod must be merge, squash or rebase." };
                 return await ExecuteAsync($"pr merge {number} {method}{(deleteBranch ? " --delete-branch" : string.Empty)}{target}",
                     null, 180, json: false);
             }
 
             case "close":
             case "reopen":
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 if (!confirm) return new GitHubGateResult { Error = $"Pass confirm=true to {verb} pull request #{number}.", Number = number };
                 return await ExecuteAsync($"pr {verb} {number}{target}", null, 120, json: false);
 
             case "comment":
-                if (number is null) return new { error = "A pull request number is required." };
-                if (string.IsNullOrWhiteSpace(body)) return new { error = "A comment body is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
+                if (string.IsNullOrWhiteSpace(body)) return new GitHubGateResult { Error = "A comment body is required." };
                 return await ExecuteAsync($"pr comment {number} --body {Q(body!)}{target}", null, 120, json: false);
 
             case "review":
             {
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 if (!confirm) return new GitHubGateResult { Error = "Posting a review is visible to others. Pass confirm=true to proceed.", Number = number };
 
                 var (payload, payloadError) = BuildReviewPayload(body, reviewEvent, commentsJson);
@@ -179,30 +179,30 @@ public sealed class GitHubService : IGitHubService
             }
 
             case "review-comments":
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 return await ExecuteAsync(
                     $"api \"repos/{RepoPath(repo)}/pulls/{number}/comments?per_page=100\"", null, 90, json: true);
 
             case "checks":
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 // gh exits non-zero when a check failed; the JSON is still the answer.
                 return await ExecuteAsync($"pr checks {number}{target} --json name,state,bucket,link,description,event",
                     null, 120, json: true);
 
             case "diff":
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 return await ExecuteAsync($"pr diff {number}{target}", null, 120, json: false);
 
             case "checkout":
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 return await ExecuteAsync($"pr checkout {number}{target}", null, 180, json: false);
 
             case "ready":
-                if (number is null) return new { error = "A pull request number is required." };
+                if (number is null) return new GitHubGateResult { Error = "A pull request number is required." };
                 return await ExecuteAsync($"pr ready {number}{target}", null, 120, json: false);
 
             default:
-                return new { error = $"Unknown action '{action}'. Use list, view, create, merge, close, reopen, comment, review, review-comments, checks, diff, checkout or ready." };
+                return new GitHubGateResult { Error = $"Unknown action '{action}'. Use list, view, create, merge, close, reopen, comment, review, review-comments, checks, diff, checkout or ready." };
         }
     }
 
@@ -382,7 +382,7 @@ public sealed class GitHubService : IGitHubService
     }
 
     // ── issues ───────────────────────────────────────────────────────────────
-    public async Task<object> IssueAsync(string action, int? number, string? title, string? body,
+    public async Task<GitHubResult> IssueAsync(string action, int? number, string? title, string? body,
         string? labels, bool confirm, string? repo)
     {
         var verb = (action ?? "list").Trim().ToLowerInvariant();
@@ -396,13 +396,13 @@ public sealed class GitHubService : IGitHubService
                     null, 60, json: true);
 
             case "view":
-                if (number is null) return new { error = "An issue number is required." };
+                if (number is null) return new GitHubGateResult { Error = "An issue number is required." };
                 return await ExecuteAsync($"issue view {number}{target} --json number,title,body,state,author,labels,comments,url",
                     null, 60, json: true);
 
             case "create":
             {
-                if (string.IsNullOrWhiteSpace(title)) return new { error = "A title is required." };
+                if (string.IsNullOrWhiteSpace(title)) return new GitHubGateResult { Error = "A title is required." };
                 var args = $"issue create --title {Q(title!)}";
                 args += string.IsNullOrWhiteSpace(body) ? " --body \"\"" : $" --body {Q(body!)}";
                 if (!string.IsNullOrWhiteSpace(labels)) args += $" --label {Q(labels!)}";
@@ -411,22 +411,22 @@ public sealed class GitHubService : IGitHubService
 
             case "close":
             case "reopen":
-                if (number is null) return new { error = "An issue number is required." };
+                if (number is null) return new GitHubGateResult { Error = "An issue number is required." };
                 if (!confirm) return new GitHubGateResult { Error = $"Pass confirm=true to {verb} issue #{number}.", Number = number };
                 return await ExecuteAsync($"issue {verb} {number}{target}", null, 120, json: false);
 
             case "comment":
-                if (number is null) return new { error = "An issue number is required." };
-                if (string.IsNullOrWhiteSpace(body)) return new { error = "A comment body is required." };
+                if (number is null) return new GitHubGateResult { Error = "An issue number is required." };
+                if (string.IsNullOrWhiteSpace(body)) return new GitHubGateResult { Error = "A comment body is required." };
                 return await ExecuteAsync($"issue comment {number} --body {Q(body!)}{target}", null, 120, json: false);
 
             default:
-                return new { error = $"Unknown action '{action}'. Use list, view, create, close, reopen or comment." };
+                return new GitHubGateResult { Error = $"Unknown action '{action}'. Use list, view, create, close, reopen or comment." };
         }
     }
 
     // ── releases ─────────────────────────────────────────────────────────────
-    public async Task<object> ReleaseAsync(string action, string? tag, string? title, string? notes,
+    public async Task<GitHubResult> ReleaseAsync(string action, string? tag, string? title, string? notes,
         string? asset, bool draft, bool prerelease, bool confirm, string? repo)
     {
         var verb = (action ?? "list").Trim().ToLowerInvariant();
@@ -439,13 +439,13 @@ public sealed class GitHubService : IGitHubService
                     null, 60, json: true);
 
             case "view":
-                if (string.IsNullOrWhiteSpace(tag)) return new { error = "A tag is required." };
+                if (string.IsNullOrWhiteSpace(tag)) return new GitHubGateResult { Error = "A tag is required." };
                 return await ExecuteAsync($"release view {tag}{target} --json tagName,name,body,isDraft,isPrerelease,publishedAt,assets,url",
                     null, 60, json: true);
 
             case "create":
             {
-                if (string.IsNullOrWhiteSpace(tag)) return new { error = "A tag is required (e.g. v1.2.0)." };
+                if (string.IsNullOrWhiteSpace(tag)) return new GitHubGateResult { Error = "A tag is required (e.g. v1.2.0)." };
                 var args = $"release create {tag}";
                 if (!string.IsNullOrWhiteSpace(title)) args += $" --title {Q(title!)}";
                 args += string.IsNullOrWhiteSpace(notes) ? " --generate-notes" : $" --notes {Q(notes!)}";
@@ -457,21 +457,21 @@ public sealed class GitHubService : IGitHubService
 
             case "upload":
                 if (string.IsNullOrWhiteSpace(tag) || string.IsNullOrWhiteSpace(asset))
-                    return new { error = "Both a tag and one or more asset paths are required." };
+                    return new GitHubGateResult { Error = "Both a tag and one or more asset paths are required." };
                 return await ExecuteAsync($"release upload {tag} {asset}{target}", null, 600, json: false);
 
             case "delete":
-                if (string.IsNullOrWhiteSpace(tag)) return new { error = "A tag is required." };
+                if (string.IsNullOrWhiteSpace(tag)) return new GitHubGateResult { Error = "A tag is required." };
                 if (!confirm) return new GitHubGateResult { Error = "Deleting a release is irreversible. Pass confirm=true to proceed.", Tag = tag };
                 return await ExecuteAsync($"release delete {tag} --yes{target}", null, 120, json: false);
 
             default:
-                return new { error = $"Unknown action '{action}'. Use list, view, create, upload or delete." };
+                return new GitHubGateResult { Error = $"Unknown action '{action}'. Use list, view, create, upload or delete." };
         }
     }
 
     // ── actions ──────────────────────────────────────────────────────────────
-    public async Task<object> ActionsAsync(string action, string? runId, string? workflow, string? branch,
+    public async Task<GitHubResult> ActionsAsync(string action, string? runId, string? workflow, string? branch,
         bool failedOnly, bool confirm, string? repo)
     {
         var verb = (action ?? "list").Trim().ToLowerInvariant();
@@ -488,21 +488,21 @@ public sealed class GitHubService : IGitHubService
             }
 
             case "view":
-                if (string.IsNullOrWhiteSpace(runId)) return new { error = "A run id is required (see action=list)." };
+                if (string.IsNullOrWhiteSpace(runId)) return new GitHubGateResult { Error = "A run id is required (see action=list)." };
                 return await ExecuteAsync($"run view {runId}{target} --json databaseId,name,status,conclusion,headBranch,event,jobs,url",
                     null, 90, json: true);
 
             case "logs":
-                if (string.IsNullOrWhiteSpace(runId)) return new { error = "A run id is required (see action=list)." };
+                if (string.IsNullOrWhiteSpace(runId)) return new GitHubGateResult { Error = "A run id is required (see action=list)." };
                 return await ExecuteAsync($"run view {runId}{target} --log", null, 180, json: false);
 
             case "rerun":
-                if (string.IsNullOrWhiteSpace(runId)) return new { error = "A run id is required (see action=list)." };
+                if (string.IsNullOrWhiteSpace(runId)) return new GitHubGateResult { Error = "A run id is required (see action=list)." };
                 if (!confirm) return new GitHubGateResult { Error = "Rerunning a workflow is visible to others. Pass confirm=true to proceed.", RunId = runId };
                 return await ExecuteAsync($"run rerun {runId}{(failedOnly ? " --failed" : string.Empty)}{target}", null, 120, json: false);
 
             case "cancel":
-                if (string.IsNullOrWhiteSpace(runId)) return new { error = "A run id is required (see action=list)." };
+                if (string.IsNullOrWhiteSpace(runId)) return new GitHubGateResult { Error = "A run id is required (see action=list)." };
                 if (!confirm) return new GitHubGateResult { Error = "Cancelling a run is visible to others. Pass confirm=true to proceed.", RunId = runId };
                 return await ExecuteAsync($"run cancel {runId}{target}", null, 120, json: false);
 
@@ -511,7 +511,7 @@ public sealed class GitHubService : IGitHubService
 
             case "dispatch":
             {
-                if (string.IsNullOrWhiteSpace(workflow)) return new { error = "A workflow (name or file) is required." };
+                if (string.IsNullOrWhiteSpace(workflow)) return new GitHubGateResult { Error = "A workflow (name or file) is required." };
                 if (!confirm) return new GitHubGateResult { Error = "Dispatching a workflow is visible to others. Pass confirm=true to proceed.", Workflow = workflow };
                 var args = $"workflow run {Q(workflow!)}";
                 if (!string.IsNullOrWhiteSpace(branch)) args += $" --ref {Q(branch!)}";
@@ -519,12 +519,12 @@ public sealed class GitHubService : IGitHubService
             }
 
             default:
-                return new { error = $"Unknown action '{action}'. Use list, view, logs, rerun, cancel, workflows or dispatch." };
+                return new GitHubGateResult { Error = $"Unknown action '{action}'. Use list, view, logs, rerun, cancel, workflows or dispatch." };
         }
     }
 
     // ── secrets ──────────────────────────────────────────────────────────────
-    public async Task<object> SecretsAsync(string action, string? name, string? value, bool confirm, string? repo)
+    public async Task<GitHubResult> SecretsAsync(string action, string? name, string? value, bool confirm, string? repo)
     {
         var verb = (action ?? "list").Trim().ToLowerInvariant();
         var target = Target(repo);
@@ -535,19 +535,19 @@ public sealed class GitHubService : IGitHubService
                 return await ExecuteAsync($"secret list{target} --json name,updatedAt", null, 60, json: true);
 
             case "set":
-                if (string.IsNullOrWhiteSpace(name)) return new { error = "A secret name is required." };
-                if (string.IsNullOrWhiteSpace(value)) return new { error = "A secret value is required." };
+                if (string.IsNullOrWhiteSpace(name)) return new GitHubGateResult { Error = "A secret name is required." };
+                if (string.IsNullOrWhiteSpace(value)) return new GitHubGateResult { Error = "A secret value is required." };
                 if (!confirm) return new GitHubGateResult { Error = "Writing a repository secret changes remote configuration. Pass confirm=true to proceed.", Name = name };
                 // The value travels on the command line and is never echoed in the result.
                 return await ExecuteAsync($"secret set {name} --body {Q(value!)}{target}", null, 120, json: false);
 
             case "delete":
-                if (string.IsNullOrWhiteSpace(name)) return new { error = "A secret name is required." };
+                if (string.IsNullOrWhiteSpace(name)) return new GitHubGateResult { Error = "A secret name is required." };
                 if (!confirm) return new GitHubGateResult { Error = "Deleting a secret is irreversible. Pass confirm=true to proceed.", Name = name };
                 return await ExecuteAsync($"secret delete {name}{target}", null, 120, json: false);
 
             default:
-                return new { error = $"Unknown action '{action}'. Use list, set or delete." };
+                return new GitHubGateResult { Error = $"Unknown action '{action}'. Use list, set or delete." };
         }
     }
 

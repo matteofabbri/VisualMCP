@@ -12,7 +12,7 @@ public static class GitHubRepoTool
         "create (private by default; directory+push publishes an existing folder), fork, clone, edit (description, " +
         "visibility) or delete (requires confirm=true). Use this INSTEAD OF shell 'gh repo ...'; the raw 'github' " +
         "tool remains available for anything else.")]
-    public static Task<object> GitHubRepo(
+    public static Task<GitHubResult> GitHubRepo(
         IGitHubService github,
         [Description("list | view | create | fork | clone | edit | delete")] string action = "list",
         [Description("For create: repository name (optionally owner/name).")] string? name = null,

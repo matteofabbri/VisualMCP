@@ -10,7 +10,7 @@ public static class GitHubIssueTool
     [McpServerTool(Name = "gh_issue"), Description(
         "Work with issues: list (parsed), view (body, labels, comments), create (title, body, comma-separated " +
         "labels), close/reopen (confirm=true) or comment. Use this INSTEAD OF shell 'gh issue ...'.")]
-    public static Task<object> GitHubIssue(
+    public static Task<GitHubResult> GitHubIssue(
         IGitHubService github,
         [Description("list | view | create | close | reopen | comment")] string action = "list",
         [Description("Issue number (view/close/reopen/comment).")] int? number = null,

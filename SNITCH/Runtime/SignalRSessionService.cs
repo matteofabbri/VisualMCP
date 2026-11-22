@@ -7,7 +7,7 @@ namespace Snitch.Runtime;
 public sealed class SignalRSession : IAsyncDisposable
 {
     public HubConnection Connection { get; }
-    public ConcurrentQueue<object> Events { get; } = new();
+    public ConcurrentQueue<SignalREvent> Events { get; } = new();
     public ConcurrentQueue<string> Logs    { get; } = new();
 
     private readonly List<IDisposable> _subscriptions = [];

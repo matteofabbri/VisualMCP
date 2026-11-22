@@ -11,7 +11,7 @@ public static class GitHubSecretTool
         "Manage repository Actions secrets: list their names and update times, set one (the value is sent to GitHub " +
         "and never echoed back), or delete one. set and delete require confirm=true. Use this INSTEAD OF shell " +
         "'gh secret ...'.")]
-    public static Task<object> GitHubSecret(
+    public static Task<GitHubResult> GitHubSecret(
         IGitHubService github,
         [Description("list | set | delete")] string action = "list",
         [Description("Secret name, e.g. 'NUGET_API_KEY'.")] string? name = null,
