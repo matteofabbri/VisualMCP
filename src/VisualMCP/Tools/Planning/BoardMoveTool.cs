@@ -14,7 +14,7 @@ public static class BoardMoveTool
         "Pass note= when closing: the definition of done is then recorded as a comment on every card moved (what " +
         "shipped, which test proved it) instead of being implied. Returns the card for a single move, a summary " +
         "for a batch.")]
-    public static Task<object> BoardMove(
+    public static async Task<BoardResult> BoardMove(
         IBoardService board,
         [Description("Destination column: backlog, todo, in_progress, review, done.")] string status,
         [Description("Card id, for a single move.")] int id = 0,
@@ -23,6 +23,6 @@ public static class BoardMoveTool
         [Description("Optional note recorded as a comment on the card — the evidence for the move, especially when closing it.")] string? note = null,
         [Description("Author of the note (agent name or person).")] string? author = null)
         => ids is { Length: > 0 }
-            ? board.MoveManyAsync(ids, status, note, author)
-            : board.MoveAsync(id, status, position, note, author);
+            ? await board.MoveManyAsync(ids, status, note, author)
+            : await board.MoveAsync(id, status, position, note, author);
 }

@@ -12,9 +12,9 @@ public sealed class TaskChecklistService : ITaskChecklistService
 
     public TaskChecklistService(IBoardService board) => _board = board;
 
-    public Task<object> CreateAsync(string title, string[] steps, string? status, string? priority, string[]? labels)
+    public Task<BoardAddResult> CreateAsync(string title, string[] steps, string? status, string? priority, string[]? labels)
         => _board.AddAsync(title, null, status, priority, labels, null, steps);
 
-    public Task<object> UpdateAsync(int id, int[]? done, int[]? notDone)
+    public Task<BoardTickResult> UpdateAsync(int id, int[]? done, int[]? notDone)
         => _board.TickPlanAsync(id, done, notDone);
 }

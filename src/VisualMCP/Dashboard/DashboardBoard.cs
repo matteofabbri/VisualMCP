@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Snitch.Planning;
 using Snitch.Storage;
 
@@ -177,7 +178,13 @@ public sealed class DashboardBoard
 
     // The board service answers its MCP tools with JSON documents; the page reads the same document
     // instead of a second projection of the tables, so a field the tools gain is one mapping away.
-    private static JsonNode? Node(object? value) => value is null ? null : JsonSerializer.SerializeToNode(value);
+    private static readonly JsonSerializerOptions Wire = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static JsonNode? Node(object? value) => value is null ? null : JsonSerializer.SerializeToNode(value, Wire);
 
     private static BoardWriteResult? Error(JsonNode? node)
     {

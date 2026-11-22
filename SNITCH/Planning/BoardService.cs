@@ -47,32 +47,32 @@ public sealed record BoardSummaryNext(int Id, string Title, string Status, strin
 /// </summary>
 public interface IBoardService
 {
-    Task<object> AddAsync(string title, string? description, string? status, string? priority,
+    Task<BoardAddResult> AddAsync(string title, string? description, string? status, string? priority,
         string[]? labels, string? assignee, string[]? steps = null);
 
-    Task<object> UpdateAsync(int id, string? title, string? description, string? priority,
+    Task<BoardUpdateResult> UpdateAsync(int id, string? title, string? description, string? priority,
         string[]? labels, string? assignee);
 
-    Task<object> MoveAsync(int id, string status, int? position, string? note = null, string? author = null);
+    Task<BoardMoveResult> MoveAsync(int id, string status, int? position, string? note = null, string? author = null);
 
     /// <summary>
     /// Move several cards to one column in a single transaction: one save, one renumbering of the
     /// destination column, and the same note recorded on each card. An id that does not exist is
     /// reported in <c>missing</c> and the rest still move — a batch never fails halfway.
     /// </summary>
-    Task<object> MoveManyAsync(IReadOnlyList<int> ids, string status, string? note = null, string? author = null);
+    Task<BoardMoveManyResult> MoveManyAsync(IReadOnlyList<int> ids, string status, string? note = null, string? author = null);
 
-    Task<object> CommentAsync(int id, string body, string? author);
-    Task<object> DeleteAsync(int id);
-    Task<object> ShowAsync(int id);
-    Task<object> ListAsync(string? status, string? label, string? assignee, string? priority, string? text);
-    Task<object> BoardAsync();
+    Task<BoardCommentResult> CommentAsync(int id, string body, string? author);
+    Task<BoardDeleteResult> DeleteAsync(int id);
+    Task<BoardShowResult> ShowAsync(int id);
+    Task<BoardListResult> ListAsync(string? status, string? label, string? assignee, string? priority, string? text);
+    Task<BoardBoardResult> BoardAsync();
 
     /// <summary>
     /// The one call that answers "what is missing / what comes next": counts, the card to pick up, every
     /// open card with its age and a stale flag, and the cards that need a look. Compact on purpose.
     /// </summary>
-    Task<object> BriefAsync(int staleDays);
+    Task<BoardBriefResult> BriefAsync(int staleDays);
 
     /// <summary>Counts plus the next card — small enough to attach to another answer (null when the board is empty).</summary>
     Task<BoardSummary?> SummaryAsync();
@@ -83,7 +83,7 @@ public interface IBoardService
     /// <paramref name="close"/> moves the cards whose named tools all exist to done, with the evidence
     /// recorded as a comment — a candidate is never closed silently.
     /// </summary>
-    Task<object> AuditAsync(IReadOnlyCollection<string> knownTools, bool close, string? author);
+    Task<BoardAuditResult> AuditAsync(IReadOnlyCollection<string> knownTools, bool close, string? author);
 
     /// <summary>
     /// Create many cards in one pass, keyed on the title so a re-run is a no-op — or an update,
@@ -91,10 +91,10 @@ public interface IBoardService
     /// (a gap inventory, a plan) and the board: the document stays the source of truth and the board
     /// mirrors it without duplicates.
     /// </summary>
-    Task<object> ImportAsync(IReadOnlyList<CardDraft> cards, string? existing);
+    Task<BoardImportResult> ImportAsync(IReadOnlyList<CardDraft> cards, string? existing);
 
     /// <summary>The board as Markdown, one section per column — for a document, a PR or a plan.</summary>
-    Task<object> ExportAsync(string? status);
+    Task<BoardExportResult> ExportAsync(string? status);
 
     /// <summary>
     /// Write a durable note — a fact, a decision, a constraint — under a topic. One current row per topic:
@@ -105,13 +105,13 @@ public interface IBoardService
         bool pinned, string? source);
 
     /// <summary>Find the current memories: exact <paramref name="topic"/>, or a LIKE over topic and body.</summary>
-    Task<object> RecallAsync(string? topic, string? query, string? kind, string? label, bool pinnedOnly, int limit);
+    Task<BoardRecallResult> RecallAsync(string? topic, string? query, string? kind, string? label, bool pinnedOnly, int limit);
 
     /// <summary>Retire a topic: its versions stay as history, no row is current any more.</summary>
-    Task<object> ForgetAsync(string topic);
+    Task<BoardForgetResult> ForgetAsync(string topic);
 
     /// <summary>Tick the checklist a card's description holds (1-based steps), the one create_task_checklist writes.</summary>
-    Task<object> TickPlanAsync(int id, int[]? done, int[]? notDone);
+    Task<BoardTickResult> TickPlanAsync(int id, int[]? done, int[]? notDone);
 }
 
 public sealed class BoardService : IBoardService
@@ -158,18 +158,18 @@ public sealed class BoardService : IBoardService
     public BoardService(IVisualMcpStore store) => _store = store;
 
     // ── items ────────────────────────────────────────────────────────────────
-    public Task<object> AddAsync(string title, string? description, string? status, string? priority,
+    public Task<BoardAddResult> AddAsync(string title, string? description, string? status, string? priority,
         string[]? labels, string? assignee, string[]? steps = null)
     {
-        if (string.IsNullOrWhiteSpace(title)) return Fail("A title is required.");
+        if (string.IsNullOrWhiteSpace(title)) return Fail<BoardAddResult>("A title is required.");
 
         var column = NormalizeStatus(status);
-        if (column is null) return Fail(StatusError(status));
+        if (column is null) return Fail<BoardAddResult>(StatusError(status));
 
         var level = NormalizePriority(priority);
-        if (level is null) return Fail(PriorityError(priority));
+        if (level is null) return Fail<BoardAddResult>(PriorityError(priority));
 
-        return With(context =>
+        return With<BoardAddResult>(context =>
         {
             var now = DateTimeOffset.UtcNow;
             var item = new BoardItemRow
@@ -191,34 +191,34 @@ public sealed class BoardService : IBoardService
             Record(context, item.Id, "created", null, column, now);
             context.SaveChanges();
 
-            return (object)new
+            return new BoardAddResult
             {
-                added = true,
-                id = item.Id,
-                status = column,
-                priority = level,
-                position = item.Position,
-                stepCount = steps?.Length ?? 0,
-                item = ReadItem(context, item.Id),
+                Added = true,
+                Id = item.Id,
+                Status = column,
+                Priority = level,
+                Position = item.Position,
+                StepCount = steps?.Length ?? 0,
+                Item = ReadItem(context, item.Id),
             };
         });
     }
 
-    public Task<object> UpdateAsync(int id, string? title, string? description, string? priority,
+    public Task<BoardUpdateResult> UpdateAsync(int id, string? title, string? description, string? priority,
         string[]? labels, string? assignee)
     {
-        if (id < 1) return Fail("A valid item id is required.");
+        if (id < 1) return Fail<BoardUpdateResult>("A valid item id is required.");
 
         var level = priority is null ? null : NormalizePriority(priority);
-        if (priority is not null && level is null) return Fail(PriorityError(priority));
+        if (priority is not null && level is null) return Fail<BoardUpdateResult>(PriorityError(priority));
 
-        return With(context =>
+        return With<BoardUpdateResult>(context =>
         {
             var item = context.BoardItems.FirstOrDefault(row => row.Id == id);
-            if (item is null) return (object)new { error = $"No board item with id {id}." };
+            if (item is null) return new BoardUpdateResult { Error = $"No board item with id {id}." };
 
             var now = DateTimeOffset.UtcNow;
-            var changes = new List<object>();
+            var changes = new List<BoardChange>();
 
             void Apply(string field, string? value)
             {
@@ -229,7 +229,7 @@ public sealed class BoardService : IBoardService
                 set(value);
                 item.UpdatedAt = now;
                 Record(context, id, field, old, value, now);
-                changes.Add(new { field, from = old, to = value });
+                changes.Add(new BoardChange(field, old, value));
             }
 
             Apply("title", title?.Trim());
@@ -240,24 +240,29 @@ public sealed class BoardService : IBoardService
             Apply("assignee", assignee);
 
             if (changes.Count == 0)
-                return (object)new { updated = false, id, note = "Nothing to change: the values already match." };
+                return new BoardUpdateResult
+                {
+                    Updated = false,
+                    Id = id,
+                    Note = "Nothing to change: the values already match.",
+                };
 
             context.SaveChanges();
-            return new { updated = true, id, changes, item = ReadItem(context, id) };
+            return new BoardUpdateResult { Updated = true, Id = id, Changes = changes, Item = ReadItem(context, id) };
         });
     }
 
-    public Task<object> MoveAsync(int id, string status, int? position, string? note = null, string? author = null)
+    public Task<BoardMoveResult> MoveAsync(int id, string status, int? position, string? note = null, string? author = null)
     {
-        if (id < 1) return Fail("A valid item id is required.");
+        if (id < 1) return Fail<BoardMoveResult>("A valid item id is required.");
 
         var column = NormalizeStatus(status);
-        if (column is null) return Fail(StatusError(status));
+        if (column is null) return Fail<BoardMoveResult>(StatusError(status));
 
-        return With(context =>
+        return With<BoardMoveResult>(context =>
         {
             var item = context.BoardItems.FirstOrDefault(row => row.Id == id);
-            if (item is null) return (object)new { error = $"No board item with id {id}." };
+            if (item is null) return new BoardMoveResult { Error = $"No board item with id {id}." };
 
             var now = DateTimeOffset.UtcNow;
             var from = item.Status;
@@ -296,29 +301,29 @@ public sealed class BoardService : IBoardService
             context.SaveChanges();
             transaction.Commit();
 
-            return new
+            return new BoardMoveResult
             {
-                moved = true,
-                id,
-                from,
-                to = column,
-                position = target,
-                note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
-                item = ReadItem(context, id),
+                Moved = true,
+                Id = id,
+                From = from,
+                To = column,
+                Position = target,
+                Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
+                Item = ReadItem(context, id),
             };
         });
     }
 
-    public Task<object> MoveManyAsync(IReadOnlyList<int> ids, string status, string? note = null, string? author = null)
+    public Task<BoardMoveManyResult> MoveManyAsync(IReadOnlyList<int> ids, string status, string? note = null, string? author = null)
     {
         // The caller's order is the order the cards land in, so the batch reads as "these, in this order".
         var wanted = ids.Where(id => id > 0).Distinct().ToList();
-        if (wanted.Count == 0) return Fail("At least one card id is required.");
+        if (wanted.Count == 0) return Fail<BoardMoveManyResult>("At least one card id is required.");
 
         var column = NormalizeStatus(status);
-        if (column is null) return Fail(StatusError(status));
+        if (column is null) return Fail<BoardMoveManyResult>(StatusError(status));
 
-        return With(context =>
+        return With<BoardMoveManyResult>(context =>
         {
             var byId = context.BoardItems
                 .Where(row => wanted.Contains(row.Id))
@@ -326,7 +331,11 @@ public sealed class BoardService : IBoardService
 
             var missing = wanted.Where(id => !byId.ContainsKey(id)).ToList();
             if (byId.Count == 0)
-                return (object)new { error = $"No board item with the id(s) {string.Join(", ", missing)}.", missing };
+                return new BoardMoveManyResult
+                {
+                    Error = $"No board item with the id(s) {string.Join(", ", missing)}.",
+                    Missing = missing,
+                };
 
             var now = DateTimeOffset.UtcNow;
             var next = NextPosition(context, column!);
@@ -377,27 +386,27 @@ public sealed class BoardService : IBoardService
             context.SaveChanges();
             transaction.Commit();
 
-            return new
+            return new BoardMoveManyResult
             {
-                moved = moved.Count,
-                to = column,
-                ids = moved.Select(entry => entry.Id).ToList(),
-                missing = missing.Count > 0 ? missing : null,
-                note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
-                cards = moved.Select(entry => new { id = entry.Id, from = entry.From, position = entry.Position }).ToList(),
+                Moved = moved.Count,
+                To = column,
+                Ids = moved.Select(entry => entry.Id).ToList(),
+                Missing = missing.Count > 0 ? missing : null,
+                Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
+                Cards = moved.Select(entry => new BoardMovedCard(entry.Id, entry.From, entry.Position)).ToList(),
             };
         });
     }
 
-    public Task<object> CommentAsync(int id, string body, string? author)
+    public Task<BoardCommentResult> CommentAsync(int id, string body, string? author)
     {
-        if (id < 1) return Fail("A valid item id is required.");
-        if (string.IsNullOrWhiteSpace(body)) return Fail("The comment body is required.");
+        if (id < 1) return Fail<BoardCommentResult>("A valid item id is required.");
+        if (string.IsNullOrWhiteSpace(body)) return Fail<BoardCommentResult>("The comment body is required.");
 
-        return With(context =>
+        return With<BoardCommentResult>(context =>
         {
             var item = context.BoardItems.FirstOrDefault(row => row.Id == id);
-            if (item is null) return (object)new { error = $"No board item with id {id}." };
+            if (item is null) return new BoardCommentResult { Error = $"No board item with id {id}." };
 
             var now = DateTimeOffset.UtcNow;
             var comment = new BoardCommentRow
@@ -412,68 +421,68 @@ public sealed class BoardService : IBoardService
             item.UpdatedAt = now;
             context.SaveChanges();
 
-            return (object)new
+            return new BoardCommentResult
             {
-                commented = true,
-                item = id,
-                comment = new { id = comment.Id, author, body = body.Trim(), createdAt = now.ToString("O") },
-                commentCount = context.BoardComments.Count(row => row.ItemId == id),
+                Commented = true,
+                Item = id,
+                Comment = new BoardComment(comment.Id, author, body.Trim(), now.ToString("O")),
+                CommentCount = context.BoardComments.Count(row => row.ItemId == id),
             };
         });
     }
 
-    public Task<object> DeleteAsync(int id)
+    public Task<BoardDeleteResult> DeleteAsync(int id)
     {
-        if (id < 1) return Fail("A valid item id is required.");
+        if (id < 1) return Fail<BoardDeleteResult>("A valid item id is required.");
 
-        return With(context =>
+        return With<BoardDeleteResult>(context =>
         {
             var item = ReadItem(context, id);
-            if (item is null) return (object)new { error = $"No board item with id {id}." };
+            if (item is null) return new BoardDeleteResult { Error = $"No board item with id {id}." };
 
             context.BoardComments.Where(row => row.ItemId == id).ExecuteDelete();
             context.BoardHistory.Where(row => row.ItemId == id).ExecuteDelete();
             context.BoardItems.Where(row => row.Id == id).ExecuteDelete();
 
-            return (object)new { deleted = true, id, item };
+            return new BoardDeleteResult { Deleted = true, Id = id, Item = item };
         });
     }
 
-    public Task<object> ShowAsync(int id)
+    public Task<BoardShowResult> ShowAsync(int id)
     {
-        if (id < 1) return Fail("A valid item id is required.");
+        if (id < 1) return Fail<BoardShowResult>("A valid item id is required.");
 
-        return With(context =>
+        return With<BoardShowResult>(context =>
         {
             var item = ReadItem(context, id);
-            if (item is null) return (object)new { error = $"No board item with id {id}." };
+            if (item is null) return new BoardShowResult { Error = $"No board item with id {id}." };
 
-            return new
+            return new BoardShowResult
             {
-                item,
-                comments = Comments(context, id),
-                history = History(context, id),
+                Item = item,
+                Comments = Comments(context, id),
+                History = History(context, id),
             };
         });
     }
 
-    public Task<object> ListAsync(string? status, string? label, string? assignee, string? priority, string? text)
+    public Task<BoardListResult> ListAsync(string? status, string? label, string? assignee, string? priority, string? text)
     {
         string? column = null;
         if (!string.IsNullOrWhiteSpace(status))
         {
             column = NormalizeStatus(status);
-            if (column is null) return Fail(StatusError(status));
+            if (column is null) return Fail<BoardListResult>(StatusError(status));
         }
 
         string? level = null;
         if (!string.IsNullOrWhiteSpace(priority))
         {
             level = NormalizePriority(priority);
-            if (level is null) return Fail(PriorityError(priority));
+            if (level is null) return Fail<BoardListResult>(PriorityError(priority));
         }
 
-        return With(context =>
+        return With<BoardListResult>(context =>
         {
             var query = context.BoardItems.AsNoTracking().AsQueryable();
 
@@ -510,41 +519,36 @@ public sealed class BoardService : IBoardService
                 .Select(row => Shape(row.Item, row.CommentCount))
                 .ToList();
 
-            return (object)new
+            return new BoardListResult
             {
-                count = items.Count,
-                filters = new { status = column, priority = level, assignee, label, text },
-                items,
+                Count = items.Count,
+                Filters = new BoardFilters(column, level, assignee, label, text),
+                Items = items,
             };
         });
     }
 
-    public Task<object> BoardAsync() => With(context =>
+    public Task<BoardBoardResult> BoardAsync() => With<BoardBoardResult>(context =>
     {
         var columns = Statuses.Select(status =>
         {
             var items = Items(context, status);
-            return new
-            {
-                status,
-                count = items.Count,
-                items,
-            };
+            return new BoardColumn(status, items.Count, items);
         }).ToList();
 
-        var totals = columns.ToDictionary(column => column.status, column => column.count);
+        var totals = columns.ToDictionary(column => column.Status, column => column.Count);
 
-        return (object)new
+        return new BoardBoardResult
         {
-            columns,
-            totals,
-            itemCount = totals.Values.Sum(),
-            doneShare = totals.Values.Sum() == 0 ? (double?)null : Math.Round(100.0 * totals["done"] / totals.Values.Sum(), 1),
-            note = "Columns left to right: " + string.Join(" → ", Statuses) + ".",
+            Columns = columns,
+            Totals = totals,
+            ItemCount = totals.Values.Sum(),
+            DoneShare = totals.Values.Sum() == 0 ? null : Math.Round(100.0 * totals["done"] / totals.Values.Sum(), 1),
+            Note = "Columns left to right: " + string.Join(" → ", Statuses) + ".",
         };
     });
 
-    public Task<object> BriefAsync(int staleDays) => With(context =>
+    public Task<BoardBriefResult> BriefAsync(int staleDays) => With<BoardBriefResult>(context =>
     {
         var now = DateTimeOffset.UtcNow;
         var window = staleDays < 1 ? 14 : staleDays;
@@ -570,56 +574,46 @@ public sealed class BoardService : IBoardService
             .Select(item => new { item, idle = Days(item.UpdatedAt, now), comments = comments.GetValueOrDefault(item.Id) })
             .Where(row => row.idle > window || (row.item.Status == "review" && row.idle > Math.Max(3, window / 2)))
             .OrderByDescending(row => row.idle)
-            .Select(row => (object)new
-            {
-                id = row.item.Id,
-                title = row.item.Title,
-                status = row.item.Status,
-                idleDays = row.idle,
-                commentCount = row.comments,
-                reason = row.item.Status == "review"
+            .Select(row => new BoardAttention(
+                row.item.Id,
+                row.item.Title,
+                row.item.Status,
+                row.idle,
+                row.comments,
+                row.item.Status == "review"
                     ? $"in review for {row.idle} days: verify it and close it, or send it back"
-                    : $"untouched for {row.idle} days: still real, or already shipped? board_audit says which",
-            })
+                    : $"untouched for {row.idle} days: still real, or already shipped? board_audit says which"))
             .ToList();
 
         // Durable notes ride along: the pinned ones in full enough to be useful, the rest by count.
         var memories = context.BoardMemories.AsNoTracking().Where(memory => memory.SupersededBy == null).ToList();
-        object? memory = memories.Count == 0
+        BoardMemoryBlock? memory = memories.Count == 0
             ? null
-            : new
-            {
-                count = memories.Count,
-                pinned = memories.Count(entry => entry.Pinned),
-                recent = memories
+            : new BoardMemoryBlock(
+                memories.Count,
+                memories.Count(entry => entry.Pinned),
+                memories
                     .OrderByDescending(entry => entry.Pinned)
                     .ThenByDescending(entry => entry.UpdatedAt)
                     .Take(5)
-                    .Select(entry => new
-                    {
-                        topic = entry.Topic,
-                        kind = entry.Kind,
-                        pinned = entry.Pinned,
-                        body = Clip(entry.Body, 240),
-                    })
+                    .Select(entry => new BoardMemoryRecent(entry.Topic, entry.Kind, entry.Pinned, Clip(entry.Body, 240)))
                     .ToList(),
-                hint = "board_recall{query} reads the rest; board_remember{topic, body, kind} writes one.",
-            };
+                "board_recall{query} reads the rest; board_remember{topic, body, kind} writes one.");
 
-        return (object)new
+        return new BoardBriefResult
         {
-            source = "The board is the source of truth for what is missing and what comes next. " +
+            Source = "The board is the source of truth for what is missing and what comes next. " +
                      "Memory notes, docs/gaps.md and any backlog file are historical records: do not read them to answer this.",
-            totals,
-            openCount = open.Count,
-            itemCount = all.Count,
-            doneShare = all.Count == 0 ? (double?)null : Math.Round(100.0 * totals["done"] / all.Count, 1),
-            next,
-            open = ordered.Select(item => One(item, comments, now, window)).ToList(),
-            attention,
-            memory,
-            staleAfterDays = window,
-            nextCall = nextId is null
+            Totals = totals,
+            OpenCount = open.Count,
+            ItemCount = all.Count,
+            DoneShare = all.Count == 0 ? null : Math.Round(100.0 * totals["done"] / all.Count, 1),
+            Next = next,
+            Open = ordered.Select(item => One(item, comments, now, window)).ToList(),
+            Attention = attention,
+            Memory = memory,
+            StaleAfterDays = window,
+            NextCall = nextId is null
                 ? "Nothing is open. Add a card with board_add, or ask the user what to do next."
                 : $"board_show{{{nextId}}} for the card itself; board_audit to see which open cards this build already ships.",
         };
@@ -666,7 +660,8 @@ public sealed class BoardService : IBoardService
                 .ToList());
     }));
 
-    public Task<object> AuditAsync(IReadOnlyCollection<string> knownTools, bool close, string? author) => With(context =>
+    public Task<BoardAuditResult> AuditAsync(IReadOnlyCollection<string> knownTools, bool close, string? author) =>
+        With<BoardAuditResult>(context =>
     {
         var now = DateTimeOffset.UtcNow;
         var root = SolutionRoot();
@@ -689,7 +684,7 @@ public sealed class BoardService : IBoardService
             .GroupBy(comment => comment.ItemId)
             .ToDictionary(group => group.Key, group => group.ToList());
 
-        var checkedCards = new List<object>();
+        var checkedCards = new List<BoardAuditCard>();
         var candidates = new List<BoardItemRow>();
         var evidenceById = new Dictionary<int, string>();
 
@@ -737,22 +732,20 @@ public sealed class BoardService : IBoardService
             evidenceById[item.Id] = evidence;
             if (verdict == "closure-candidate") candidates.Add(item);
 
-            checkedCards.Add(new
-            {
-                id = item.Id,
-                title = item.Title,
+            checkedCards.Add(new BoardAuditCard(
+                item.Id,
+                item.Title,
                 // Report the state the caller will find after a close, not the one before it.
-                status = close && verdict == "closure-candidate" ? "done" : item.Status,
+                close && verdict == "closure-candidate" ? "done" : item.Status,
                 verdict,
-                shippedTools = shipped,
-                absentNames = absent,
-                checkedPaths = paths,
+                shipped,
+                absent,
+                paths,
                 missingPaths,
-                evidence,
-            });
+                evidence));
         }
 
-        var closed = new List<object>();
+        var closed = new List<BoardAuditClosed>();
         if (close && candidates.Count > 0)
         {
             using var transaction = context.Database.BeginTransaction();
@@ -775,7 +768,7 @@ public sealed class BoardService : IBoardService
                     CreatedAt = now,
                 });
 
-                closed.Add(new { id = item.Id, title = item.Title, from, evidence });
+                closed.Add(new BoardAuditClosed(item.Id, item.Title, from, evidence));
             }
 
             context.SaveChanges();
@@ -784,44 +777,44 @@ public sealed class BoardService : IBoardService
             transaction.Commit();
         }
 
-        return (object)new
+        return new BoardAuditResult
         {
-            checkedCount = checkedCards.Count,
-            closed = closed.Count,
-            candidates = candidates.Count,
-            note = close
+            CheckedCount = checkedCards.Count,
+            Closed = closed.Count,
+            Candidates = candidates.Count,
+            Note = close
                 ? candidates.Count == 0
                     ? "Nothing was written: no open card is a closure candidate."
                     : "The closure candidates were moved to done, each with the evidence as a comment."
                 : "Nothing was written. 'closure-candidate' means every name the card proposes exists in this build — " +
                   "read it with board_show, then close it with board_move{status: done, note: ...} or re-run " +
                   "board_audit{close: true}. 'partly-shipped' lists what is here and what is not.",
-            items = checkedCards,
-            closedItems = closed,
+            Items = checkedCards,
+            ClosedItems = closed,
         };
     });
 
-    public Task<object> ImportAsync(IReadOnlyList<CardDraft> cards, string? existing)
+    public Task<BoardImportResult> ImportAsync(IReadOnlyList<CardDraft> cards, string? existing)
     {
-        if (cards is null || cards.Count == 0) return Fail("At least one card is required.");
+        if (cards is null || cards.Count == 0) return Fail<BoardImportResult>("At least one card is required.");
 
         var policy = (existing ?? "skip").Trim().ToLowerInvariant();
         if (policy is not ("skip" or "update" or "duplicate"))
-            return Fail("'existing' must be one of: skip (default), update, duplicate.");
+            return Fail<BoardImportResult>("'existing' must be one of: skip (default), update, duplicate.");
 
-        return With(context =>
+        return With<BoardImportResult>(context =>
         {
-            var imported = new List<object>();
-            var updated = new List<object>();
-            var skipped = new List<object>();
-            var errors = new List<object>();
+            var imported = new List<BoardImportItem>();
+            var updated = new List<BoardImportUpdate>();
+            var skipped = new List<BoardImportSkip>();
+            var errors = new List<BoardImportError>();
 
             for (var index = 0; index < cards.Count; index++)
             {
                 var card = cards[index];
                 if (string.IsNullOrWhiteSpace(card.Title))
                 {
-                    errors.Add(new { index, error = "A title is required." });
+                    errors.Add(new BoardImportError(index, null, "A title is required."));
                     continue;
                 }
 
@@ -829,14 +822,14 @@ public sealed class BoardService : IBoardService
                 var column = NormalizeStatus(card.Status);
                 if (column is null)
                 {
-                    errors.Add(new { index, title, error = StatusError(card.Status) });
+                    errors.Add(new BoardImportError(index, title, StatusError(card.Status)));
                     continue;
                 }
 
                 var level = NormalizePriority(card.Priority);
                 if (level is null)
                 {
-                    errors.Add(new { index, title, error = PriorityError(card.Priority) });
+                    errors.Add(new BoardImportError(index, title, PriorityError(card.Priority)));
                     continue;
                 }
 
@@ -847,20 +840,20 @@ public sealed class BoardService : IBoardService
                 {
                     if (policy == "skip")
                     {
-                        skipped.Add(new { index, id = current.Id, title });
+                        skipped.Add(new BoardImportSkip(index, current.Id, title));
                         continue;
                     }
 
                     if (policy == "update")
                     {
-                        var changes = new List<object>();
+                        var changes = new List<BoardChange>();
                         UpdateField(context, current, "description", card.Description, changes, now);
                         UpdateField(context, current, "status", column, changes, now);
                         UpdateField(context, current, "priority", level, changes, now);
                         UpdateField(context, current, "labels", Join(card.Labels), changes, now);
                         UpdateField(context, current, "assignee", card.Assignee, changes, now);
                         context.SaveChanges();
-                        updated.Add(new { index, id = current.Id, title, changes });
+                        updated.Add(new BoardImportUpdate(index, current.Id, title, changes));
                         continue;
                     }
                 }
@@ -883,34 +876,34 @@ public sealed class BoardService : IBoardService
 
                 Record(context, item.Id, "created", null, column, now);
                 context.SaveChanges();
-                imported.Add(new { index, id = item.Id, title, status = column, priority = level });
+                imported.Add(new BoardImportItem(index, item.Id, title, column, level));
             }
 
-            return (object)new
+            return new BoardImportResult
             {
-                imported = imported.Count,
-                updated = updated.Count,
-                skipped = skipped.Count,
-                failed = errors.Count,
-                policy,
-                items = imported,
-                updatedItems = updated,
-                skippedItems = skipped,
-                errors,
+                Imported = imported.Count,
+                Updated = updated.Count,
+                Skipped = skipped.Count,
+                Failed = errors.Count,
+                Policy = policy,
+                Items = imported,
+                UpdatedItems = updated,
+                SkippedItems = skipped,
+                Errors = errors,
             };
         });
     }
 
-    public Task<object> ExportAsync(string? status)
+    public Task<BoardExportResult> ExportAsync(string? status)
     {
         string? column = null;
         if (!string.IsNullOrWhiteSpace(status))
         {
             column = NormalizeStatus(status);
-            if (column is null) return Fail(StatusError(status));
+            if (column is null) return Fail<BoardExportResult>(StatusError(status));
         }
 
-        return With(context =>
+        return With<BoardExportResult>(context =>
         {
             var columns = column is null ? Statuses : [column];
             var markdown = new StringBuilder();
@@ -946,7 +939,7 @@ public sealed class BoardService : IBoardService
                 }
             }
 
-            return (object)new { markdown = markdown.ToString(), counts };
+            return new BoardExportResult { Markdown = markdown.ToString(), Counts = counts };
         });
     }
 
@@ -1017,27 +1010,27 @@ public sealed class BoardService : IBoardService
         }, error => BoardMemoryResult.Fail(slug, error));
     }
 
-    public Task<object> RecallAsync(string? topic, string? query, string? kind, string? label, bool pinnedOnly, int limit)
+    public Task<BoardRecallResult> RecallAsync(string? topic, string? query, string? kind, string? label, bool pinnedOnly, int limit)
     {
         string? slug = null;
         if (!string.IsNullOrWhiteSpace(topic))
         {
             slug = NormalizeTopic(topic);
-            if (slug is null) return Fail("A topic is letters, digits, '-', '.', '_'.");
+            if (slug is null) return Fail<BoardRecallResult>("A topic is letters, digits, '-', '.', '_'.");
         }
 
         string? type = null;
         if (!string.IsNullOrWhiteSpace(kind))
         {
             type = NormalizeKind(kind);
-            if (type is null) return Fail(KindError(kind));
+            if (type is null) return Fail<BoardRecallResult>(KindError(kind));
         }
 
         var take = limit <= 0 ? 20 : Math.Min(limit, 200);
         var needle = string.IsNullOrWhiteSpace(query) ? null : $"%{query.Trim()}%";
         var wantedLabel = string.IsNullOrWhiteSpace(label) ? null : label.Trim();
 
-        return With(context =>
+        return With<BoardRecallResult>(context =>
         {
             var rows = context.BoardMemories
                 .AsNoTracking()
@@ -1062,40 +1055,38 @@ public sealed class BoardService : IBoardService
                 .ThenByDescending(memory => memory.Id)
                 .ToList();
 
-            var items = current.Take(take).Select(memory => new
-            {
-                id = memory.Id,
-                topic = memory.Topic,
-                kind = memory.Kind,
-                labels = Split(memory.Labels),
-                pinned = memory.Pinned,
-                source = memory.Source,
-                chars = memory.Body.Length,
-                truncated = memory.Body.Length > MemoryBodyLimit,
-                updatedAt = memory.UpdatedAt.ToUniversalTime().ToString("O"),
-                body = Clip(memory.Body, MemoryBodyLimit),
-            }).ToList();
+            var items = current.Take(take).Select(memory => new BoardMemoryItem(
+                memory.Id,
+                memory.Topic,
+                memory.Kind,
+                Split(memory.Labels).ToArray(),
+                memory.Pinned,
+                memory.Source,
+                memory.Body.Length,
+                memory.Body.Length > MemoryBodyLimit,
+                memory.UpdatedAt.ToUniversalTime().ToString("O"),
+                Clip(memory.Body, MemoryBodyLimit))).ToList();
 
-            return (object)new
+            return new BoardRecallResult
             {
-                count = items.Count,
-                total = current.Count,
-                topic = slug,
-                query,
-                items,
-                hint = current.Count == 0
+                Count = items.Count,
+                Total = current.Count,
+                Topic = slug,
+                Query = query,
+                Items = items,
+                Hint = current.Count == 0
                     ? "No memory matches. Write one with board_remember{topic, body, kind} — a fact, a decision, a constraint — not in a file or a chat message."
                     : "board_brief carries the pinned ones; board_forget{topic} retires a topic.",
             };
         });
     }
 
-    public Task<object> ForgetAsync(string topic)
+    public Task<BoardForgetResult> ForgetAsync(string topic)
     {
         var slug = NormalizeTopic(topic);
-        if (slug is null) return Fail("A topic is letters, digits, '-', '.', '_'.");
+        if (slug is null) return Fail<BoardForgetResult>("A topic is letters, digits, '-', '.', '_'.");
 
-        return With(context =>
+        return With<BoardForgetResult>(context =>
         {
             var now = DateTimeOffset.UtcNow;
             var current = context.BoardMemories
@@ -1103,7 +1094,12 @@ public sealed class BoardService : IBoardService
                 .ToList();
 
             if (current.Count == 0)
-                return (object)new { forgotten = false, topic = slug, note = "No current memory with this topic." };
+                return new BoardForgetResult
+                {
+                    Forgotten = false,
+                    Topic = slug,
+                    Note = "No current memory with this topic.",
+                };
 
             foreach (var row in current)
             {
@@ -1112,31 +1108,31 @@ public sealed class BoardService : IBoardService
             }
 
             context.SaveChanges();
-            return new
+            return new BoardForgetResult
             {
-                forgotten = true,
-                topic = slug,
-                versions = current.Count,
-                note = "The versions stay in board_memory as history and are not returned again.",
+                Forgotten = true,
+                Topic = slug,
+                Versions = current.Count,
+                Note = "The versions stay in board_memory as history and are not returned again.",
             };
         });
     }
 
-    public Task<object> TickPlanAsync(int id, int[]? done, int[]? notDone)
+    public Task<BoardTickResult> TickPlanAsync(int id, int[]? done, int[]? notDone)
     {
-        if (id < 1) return Fail("A valid item id is required.");
+        if (id < 1) return Fail<BoardTickResult>("A valid item id is required.");
 
-        return With(context =>
+        return With<BoardTickResult>(context =>
         {
             var item = context.BoardItems.FirstOrDefault(row => row.Id == id);
-            if (item is null) return (object)new { error = $"No board item with id {id}." };
+            if (item is null) return new BoardTickResult { Error = $"No board item with id {id}." };
 
             var lines = (item.Description ?? string.Empty).Split('\n');
             if (!lines.Any(IsChecklistLine))
             {
-                return new
+                return new BoardTickResult
                 {
-                    error = $"Card {id} has no checklist. Create one with create_task_checklist{{title, steps}} " +
+                    Error = $"Card {id} has no checklist. Create one with create_task_checklist{{title, steps}} " +
                             "or board_add{title, steps: [...]}.",
                 };
             }
@@ -1166,16 +1162,16 @@ public sealed class BoardService : IBoardService
             item.UpdatedAt = DateTimeOffset.UtcNow;
             context.SaveChanges();
 
-            return new
+            return new BoardTickResult
             {
-                ticked = true,
-                cardId = id,
-                updated,
-                totalSteps = step,
-                doneCount,
-                remaining = step - doneCount,
-                allDone = step > 0 && doneCount == step,
-                content = item.Description,
+                Ticked = true,
+                CardId = id,
+                Updated = updated,
+                TotalSteps = step,
+                DoneCount = doneCount,
+                Remaining = step - doneCount,
+                AllDone = step > 0 && doneCount == step,
+                Content = item.Description,
             };
         });
     }
@@ -1206,7 +1202,7 @@ public sealed class BoardService : IBoardService
 
     /// <summary>Set one field when the draft supplies it, and record the history entry when it actually changes.</summary>
     private static void UpdateField(BoardDbContext context, BoardItemRow item, string field, string? value,
-        List<object> changes, DateTimeOffset at)
+        List<BoardChange> changes, DateTimeOffset at)
     {
         if (value is null) return;
 
@@ -1216,7 +1212,7 @@ public sealed class BoardService : IBoardService
         set(value);
         item.UpdatedAt = at;
         Record(context, item.Id, field, old, value, at);
-        changes.Add(new { field, from = old, to = value });
+        changes.Add(new BoardChange(field, old, value));
     }
 
     /// <summary>The property a board field names: callers keep passing a field name, but nothing builds SQL from it.</summary>
@@ -1232,7 +1228,7 @@ public sealed class BoardService : IBoardService
     };
 
     // ── reading ──────────────────────────────────────────────────────────────
-    private static object? ReadItem(BoardDbContext context, int id)
+    private static BoardCard? ReadItem(BoardDbContext context, int id)
     {
         var row = context.BoardItems
             .AsNoTracking()
@@ -1248,22 +1244,20 @@ public sealed class BoardService : IBoardService
     }
 
     /// <summary>The JSON shape of one item, shared by every read path so the responses cannot drift apart.</summary>
-    private static object Shape(BoardItemRow item, int commentCount) => new
-    {
-        id = item.Id,
-        title = item.Title,
-        description = item.Description,
-        status = item.Status,
-        priority = item.Priority,
-        labels = Split(item.Labels),
-        assignee = item.Assignee,
-        position = item.Position,
-        createdAt = item.CreatedAt.ToUniversalTime().ToString("O"),
-        updatedAt = item.UpdatedAt.ToUniversalTime().ToString("O"),
-        commentCount,
-    };
+    private static BoardCard Shape(BoardItemRow item, int commentCount) => new(
+        item.Id,
+        item.Title,
+        item.Description,
+        item.Status,
+        item.Priority,
+        Split(item.Labels).ToArray(),
+        item.Assignee,
+        item.Position,
+        item.CreatedAt.ToUniversalTime().ToString("O"),
+        item.UpdatedAt.ToUniversalTime().ToString("O"),
+        commentCount);
 
-    private static List<object> Items(BoardDbContext context, string status)
+    private static List<BoardCard> Items(BoardDbContext context, string status)
     {
         var rows = context.BoardItems
             .AsNoTracking()
@@ -1281,19 +1275,18 @@ public sealed class BoardService : IBoardService
     }
 
     /// <summary>One card as the brief shows it: identity, age and signals — never the whole description.</summary>
-    private static object One(BoardItemRow item, Dictionary<int, int> comments, DateTimeOffset now, int staleDays) => new
-    {
-        id = item.Id,
-        title = item.Title,
-        status = item.Status,
-        priority = item.Priority,
-        labels = Split(item.Labels),
-        assignee = item.Assignee,
-        ageDays = Days(item.CreatedAt, now),
-        idleDays = Days(item.UpdatedAt, now),
-        stale = Days(item.UpdatedAt, now) > staleDays,
-        commentCount = comments.GetValueOrDefault(item.Id),
-    };
+    private static BoardBriefCard One(BoardItemRow item, Dictionary<int, int> comments, DateTimeOffset now, int staleDays) =>
+        new(
+            item.Id,
+            item.Title,
+            item.Status,
+            item.Priority,
+            Split(item.Labels).ToArray(),
+            item.Assignee,
+            Days(item.CreatedAt, now),
+            Days(item.UpdatedAt, now),
+            Days(item.UpdatedAt, now) > staleDays,
+            comments.GetValueOrDefault(item.Id));
 
     private static Dictionary<int, int> CommentCounts(BoardDbContext context, List<int> ids)
     {
@@ -1346,39 +1339,33 @@ public sealed class BoardService : IBoardService
         return File.Exists(candidate) || Directory.Exists(candidate);
     }
 
-    private static List<object> Comments(BoardDbContext context, int id)
+    private static List<BoardComment> Comments(BoardDbContext context, int id)
     {
         return context.BoardComments
             .AsNoTracking()
             .Where(comment => comment.ItemId == id)
             .OrderBy(comment => comment.Id)
-            .Select(comment => new { comment.Id, comment.Author, comment.Body, comment.CreatedAt })
             .ToList()
-            .Select(comment => (object)new
-            {
-                id = comment.Id,
-                author = comment.Author,
-                body = comment.Body,
-                createdAt = comment.CreatedAt.ToUniversalTime().ToString("O"),
-            })
+            .Select(comment => new BoardComment(
+                comment.Id,
+                comment.Author,
+                comment.Body,
+                comment.CreatedAt.ToUniversalTime().ToString("O")))
             .ToList();
     }
 
-    private static List<object> History(BoardDbContext context, int id)
+    private static List<BoardHistoryEntry> History(BoardDbContext context, int id)
     {
         return context.BoardHistory
             .AsNoTracking()
             .Where(entry => entry.ItemId == id)
             .OrderBy(entry => entry.Id)
-            .Select(entry => new { entry.Field, entry.OldValue, entry.NewValue, entry.At })
             .ToList()
-            .Select(entry => (object)new
-            {
-                field = entry.Field,
-                from = entry.OldValue,
-                to = entry.NewValue,
-                at = entry.At.ToUniversalTime().ToString("O"),
-            })
+            .Select(entry => new BoardHistoryEntry(
+                entry.Field,
+                entry.OldValue,
+                entry.NewValue,
+                entry.At.ToUniversalTime().ToString("O")))
             .ToList();
     }
 
@@ -1439,11 +1426,11 @@ public sealed class BoardService : IBoardService
         return connection;
     }
 
-    private Task<object> With(Func<BoardDbContext, object> work)
+    private Task<T> With<T>(Func<BoardDbContext, T> work) where T : BoardResult, new()
     {
         var path = _store.EnsureBoardDatabase();
         if (path is null)
-            return Task.FromResult<object>(new { error = NoStoreError });
+            return Task.FromResult(new T { Error = NoStoreError });
 
         try
         {
@@ -1454,7 +1441,7 @@ public sealed class BoardService : IBoardService
         }
         catch (Exception ex) when (ex is SqliteException or DbUpdateException)
         {
-            return Task.FromResult<object>(new { error = $"Board database error: {ex.Message}", database = path });
+            return Task.FromResult(new T { Error = $"Board database error: {ex.Message}", Database = path });
         }
     }
 
@@ -1496,7 +1483,8 @@ public sealed class BoardService : IBoardService
         }
     }
 
-    private static Task<object> Fail(string error) => Task.FromResult<object>(new { error });
+    private static Task<T> Fail<T>(string error) where T : BoardResult, new() =>
+        Task.FromResult(new T { Error = error });
 
     private static string? NormalizeStatus(string? status)
     {

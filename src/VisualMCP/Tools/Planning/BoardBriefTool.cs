@@ -13,7 +13,7 @@ public static class BoardBriefTool
         "first), every open card with its age, its idle days and a stale flag, and the cards that need a look. START " +
         "HERE instead of reading docs/gaps.md, a backlog file or memory notes: the board is the source of truth for " +
         "the plan and those are historical records. Read-only.")]
-    public static Task<object> BoardBrief(
+    public static Task<BoardBriefResult> BoardBrief(
         IBoardService board,
         [Description("A card untouched for more than this many days is flagged stale and listed under attention (default 14).")]
         int staleDays = 14)

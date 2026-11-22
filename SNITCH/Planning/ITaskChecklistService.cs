@@ -8,8 +8,8 @@ namespace Snitch.Planning;
 public interface ITaskChecklistService
 {
     /// <summary>Create the plan card; <paramref name="status"/> defaults to the board's first column.</summary>
-    Task<object> CreateAsync(string title, string[] steps, string? status, string? priority, string[]? labels);
+    Task<BoardAddResult> CreateAsync(string title, string[] steps, string? status, string? priority, string[]? labels);
 
     /// <summary>Tick steps off (1-based positions) in the card's own checklist.</summary>
-    Task<object> UpdateAsync(int id, int[]? done, int[]? notDone);
+    Task<BoardTickResult> UpdateAsync(int id, int[]? done, int[]? notDone);
 }

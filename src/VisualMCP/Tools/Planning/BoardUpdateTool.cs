@@ -10,7 +10,7 @@ public static class BoardUpdateTool
     [McpServerTool(Name = "board_update"), Description(
         "Edit a card's fields (title, description, priority, labels, assignee). Only the arguments you pass change; " +
         "every change is written to the card's history. To change the column use board_move. Returns the resulting card.")]
-    public static Task<object> BoardUpdate(
+    public static Task<BoardUpdateResult> BoardUpdate(
         IBoardService board,
         [Description("Card id.")] int id,
         [Description("New title.")] string? title = null,

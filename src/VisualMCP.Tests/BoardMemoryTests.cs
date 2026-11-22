@@ -30,7 +30,7 @@ public sealed class BoardMemoryTests
         Assert.False(result.GetProperty("Unchanged").GetBoolean());
         Assert.Equal("sqlite-ef-linq", result.GetProperty("Topic").GetString());
 
-        var recalled = ResultAssert.Json(await board.RecallAsync("sqlite-ef-linq", null, null, null, false, 10));
+        var recalled = ResultAssert.Wire(await board.RecallAsync("sqlite-ef-linq", null, null, null, false, 10));
         Assert.Equal(1, recalled.GetProperty("count").GetInt32());
 
         var note = recalled.GetProperty("items")[0];
@@ -52,7 +52,7 @@ public sealed class BoardMemoryTests
         Assert.True(second.GetProperty("Replaced").GetBoolean());
         Assert.Equal(first.GetProperty("Id").GetInt32(), second.GetProperty("PreviousId").GetInt32());
 
-        var recalled = ResultAssert.Json(await board.RecallAsync("routing", null, null, null, false, 10));
+        var recalled = ResultAssert.Wire(await board.RecallAsync("routing", null, null, null, false, 10));
         Assert.Equal(1, recalled.GetProperty("count").GetInt32());
         Assert.Equal("The board is the plan; files are history.",
             recalled.GetProperty("items")[0].GetProperty("body").GetString());
@@ -80,11 +80,11 @@ public sealed class BoardMemoryTests
         await board.RememberAsync("sqlite-ef-linq", "Letture via LINQ.", "fact", null, false, null);
         await board.RememberAsync("hook-routing", "The hook denies shell probes.", "constraint", null, false, null);
 
-        var byBody = ResultAssert.Json(await board.RecallAsync(null, "shell probes", null, null, false, 10));
+        var byBody = ResultAssert.Wire(await board.RecallAsync(null, "shell probes", null, null, false, 10));
         Assert.Equal(1, byBody.GetProperty("count").GetInt32());
         Assert.Equal("hook-routing", byBody.GetProperty("items")[0].GetProperty("topic").GetString());
 
-        var byKind = ResultAssert.Json(await board.RecallAsync(null, null, "constraint", null, false, 10));
+        var byKind = ResultAssert.Wire(await board.RecallAsync(null, null, "constraint", null, false, 10));
         Assert.Equal(1, byKind.GetProperty("count").GetInt32());
     }
 
@@ -96,15 +96,15 @@ public sealed class BoardMemoryTests
 
         await board.RememberAsync("obsolete", "Old fact.", "fact", null, false, null);
 
-        var forgotten = ResultAssert.Json(await board.ForgetAsync("obsolete"));
+        var forgotten = ResultAssert.Wire(await board.ForgetAsync("obsolete"));
         Assert.True(forgotten.GetProperty("forgotten").GetBoolean());
 
-        var recalled = ResultAssert.Json(await board.RecallAsync("obsolete", null, null, null, false, 10));
+        var recalled = ResultAssert.Wire(await board.RecallAsync("obsolete", null, null, null, false, 10));
         Assert.Equal(0, recalled.GetProperty("count").GetInt32());
 
         // Writing the topic again starts a new current version.
         await board.RememberAsync("obsolete", "New fact.", "fact", null, false, null);
-        var again = ResultAssert.Json(await board.RecallAsync("obsolete", null, null, null, false, 10));
+        var again = ResultAssert.Wire(await board.RecallAsync("obsolete", null, null, null, false, 10));
         Assert.Equal(1, again.GetProperty("count").GetInt32());
     }
 
@@ -117,7 +117,7 @@ public sealed class BoardMemoryTests
         await board.RememberAsync("engine-rule", "Never take a lock.", "constraint", null, pinned: true, null);
         await board.RememberAsync("unpinned", "A detail.", "fact", null, false, null);
 
-        var brief = ResultAssert.Json(await board.BriefAsync(14));
+        var brief = ResultAssert.Wire(await board.BriefAsync(14));
 
         var memory = brief.GetProperty("memory");
         Assert.Equal(2, memory.GetProperty("count").GetInt32());
@@ -132,7 +132,7 @@ public sealed class BoardMemoryTests
         var (workspace, board) = NewBoard();
         using var _ = workspace;
 
-        var added = ResultAssert.Json(await board.AddAsync(
+        var added = ResultAssert.Wire(await board.AddAsync(
             "Wire the memory lane", null, "in_progress", "high", ["board"], null,
             ["Add the table", "Write the tools", "Run the suite"]));
         var id = added.GetProperty("id").GetInt32();
@@ -140,7 +140,7 @@ public sealed class BoardMemoryTests
         Assert.Equal(3, added.GetProperty("stepCount").GetInt32());
         Assert.Contains("- [ ] Add the table", added.GetProperty("item").GetProperty("description").GetString());
 
-        var ticked = ResultAssert.Json(await board.TickPlanAsync(id, [1, 2], null));
+        var ticked = ResultAssert.Wire(await board.TickPlanAsync(id, [1, 2], null));
         Assert.Equal(2, ticked.GetProperty("doneCount").GetInt32());
         Assert.Equal(1, ticked.GetProperty("remaining").GetInt32());
         Assert.False(ticked.GetProperty("allDone").GetBoolean());
@@ -154,7 +154,7 @@ public sealed class BoardMemoryTests
         var (workspace, board) = NewBoard();
         using var _ = workspace;
 
-        var id = ResultAssert.Json(await board.AddAsync("No plan", "just a description", null, null, null, null))
+        var id = ResultAssert.Wire(await board.AddAsync("No plan", "just a description", null, null, null, null))
             .GetProperty("id").GetInt32();
 
         Assert.Contains("no checklist", ResultAssert.Error(await board.TickPlanAsync(id, [1], null)));

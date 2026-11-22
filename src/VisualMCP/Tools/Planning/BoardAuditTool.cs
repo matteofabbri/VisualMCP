@@ -18,7 +18,7 @@ public static class BoardAuditTool
         ".editorconfig keys and table names too), and only file-shaped paths are checked. Nothing is written unless " +
         "close=true, which moves the candidates to done and records the evidence as a comment. Run it when the board " +
         "looks stale, and before answering \"what is missing\" from it.")]
-    public static Task<object> BoardAudit(
+    public static Task<BoardAuditResult> BoardAudit(
         IBoardService board,
         [Description("Move the closure candidates to done, with the evidence recorded as a comment (default: report only).")]
         bool close = false,

@@ -12,7 +12,7 @@ public static class BoardForgetTool
         "more, so board_recall and board_brief stop returning it. Use it when a note became wrong rather than " +
         "rewriting history — to correct a fact, call board_remember on the same topic instead, which supersedes " +
         "the previous version. Returns what was retired; writes to the board database only.")]
-    public static Task<object> BoardForget(
+    public static Task<BoardForgetResult> BoardForget(
         IBoardService board,
         [Description("Topic slug to retire, e.g. 'sqlite-ef-linq'.")] string topic)
         => board.ForgetAsync(topic);

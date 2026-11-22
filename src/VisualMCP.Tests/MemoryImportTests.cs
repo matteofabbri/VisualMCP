@@ -165,14 +165,14 @@ public sealed class MemoryImportTests : IDisposable
 
     private async Task<JsonElement> Recall(string topic)
     {
-        var json = ResultAssert.Json(await _board.RecallAsync(topic, null, null, null, false, 10));
+        var json = ResultAssert.Wire(await _board.RecallAsync(topic, null, null, null, false, 10));
         Assert.Equal(1, json.GetProperty("count").GetInt32());
         return json.GetProperty("items")[0];
     }
 
     private async Task<string[]> Topics()
     {
-        var json = ResultAssert.Json(await _board.RecallAsync(null, null, null, null, false, 50));
+        var json = ResultAssert.Wire(await _board.RecallAsync(null, null, null, null, false, 50));
         return json.GetProperty("items").EnumerateArray()
             .Select(item => item.GetProperty("topic").GetString()!)
             .ToArray();

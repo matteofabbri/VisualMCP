@@ -14,7 +14,7 @@ public static class BoardAddTool
         "description (tick it with update_task_checklist). Name the tools, files and symbols the card is about in its " +
         "description: board_audit uses those names to prove the card is already done, and board_brief reports the " +
         "cards that have gone stale.")]
-    public static Task<object> BoardAdd(
+    public static Task<BoardAddResult> BoardAdd(
         IBoardService board,
         [Description("Card title (short, imperative).")] string title,
         [Description("What has to be done, in full: context, acceptance criteria, links.")] string? description = null,

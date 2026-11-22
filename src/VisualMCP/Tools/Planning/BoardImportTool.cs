@@ -14,7 +14,7 @@ public static class BoardImportTool
         "Each card is {title, description, status, priority, labels, assignee}; a bad card is reported in 'errors' " +
         "and the rest still import. This is a one-way bootstrap: the document is the input, and once imported the " +
         "BOARD is what the plan is kept in (use board_export for a snapshot of it). Source documents are not modified.")]
-    public static Task<object> BoardImport(
+    public static Task<BoardImportResult> BoardImport(
         IBoardService board,
         [Description("The cards to create, as an array of objects: {title, description, status, priority, labels, assignee}. " +
                      "Example: [{\"title\":\"Fix the leak\",\"status\":\"todo\",\"priority\":\"high\",\"labels\":[\"bug\"]}]")]

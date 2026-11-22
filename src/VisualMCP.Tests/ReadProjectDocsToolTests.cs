@@ -90,7 +90,7 @@ public sealed class ReadProjectDocsToolTests : IDisposable
         var board = new BoardService(new VisualMcpStore(workspace));
         var importer = new MemoryImporter(
             new MemoryImportOptions { HomeDirectory = _home, ProjectRoot = Project }, board);
-        var added = ResultAssert.Json(await board.AddAsync("Close the loop", null, "todo", "high", null, null));
+        var added = ResultAssert.Wire(await board.AddAsync("Close the loop", null, "todo", "high", null, null));
         var id = added.GetProperty("id").GetInt32();
 
         var result = Assert.IsType<JsonObject>(

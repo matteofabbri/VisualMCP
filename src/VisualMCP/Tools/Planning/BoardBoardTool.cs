@@ -13,5 +13,5 @@ public static class BoardBoardTool
         "backlog file, not a memory note; those are historical records. For the compact answer to \"what is missing / " +
         "what comes next\" (counts, the card to pick up, every open card with its age and a stale flag) use board_brief; " +
         "for one column or a filter use board_list. Read-only.")]
-    public static Task<object> BoardBoard(IBoardService board) => board.BoardAsync();
+    public static Task<BoardBoardResult> BoardBoard(IBoardService board) => board.BoardAsync();
 }

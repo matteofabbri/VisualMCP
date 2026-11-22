@@ -13,7 +13,7 @@ public static class CreateTaskChecklistTool
         "solution is invisible to the next session, a card is not). Mark steps off with update_task_checklist " +
         "by card id. The card appears in board_brief and board_show like every other card, so the plan is " +
         "resumable; status defaults to 'todo' (use 'in_progress' when the work starts now).")]
-    public static Task<object> CreateTaskChecklist(
+    public static Task<BoardAddResult> CreateTaskChecklist(
         ITaskChecklistService checklist,
         [Description("Title of the card / the overall task.")] string title,
         [Description("The ordered list of steps to perform.")] string[] steps,
