@@ -133,10 +133,10 @@ public sealed class FSharpAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "src", "b.fs"), "module B\nlet y = Option.get maybe");
         await File.WriteAllTextAsync(Path.Combine(root, "bin", "ignored.fs"), "let z = Option.get never");
 
-        var inventory = ResultAssert.Json(await service.InventoryAsync(root, 100));
+        var inventory = ResultAssert.Wire(await service.InventoryAsync(root, 100));
         Assert.Equal(2, inventory.GetProperty("fileCount").GetInt32());
 
-        var analysis = ResultAssert.Json(await service.AnalyzeAsync(root, "info", "FS0002", 100, 100));
+        var analysis = ResultAssert.Wire(await service.AnalyzeAsync(root, "info", "FS0002", 100, 100));
         Assert.Equal(1, analysis.GetProperty("findingCount").GetInt32());
         Assert.Equal(2, analysis.GetProperty("filesAnalyzed").GetInt32());
 

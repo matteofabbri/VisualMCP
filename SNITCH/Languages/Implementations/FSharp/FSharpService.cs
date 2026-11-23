@@ -6,10 +6,10 @@ namespace Snitch.Languages.FSharp;
 public interface IFSharpService
 {
     /// <summary>What the F# files declare: modules, types, functions, opens and finding counts.</summary>
-    Task<object> InventoryAsync(string? path, int maxFiles);
+    Task<FSharpScanResult> InventoryAsync(string? path, int maxFiles);
 
     /// <summary>The findings of the rule set, filtered by severity and rule id.</summary>
-    Task<object> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings);
+    Task<FSharpScanResult> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings);
 }
 
 public sealed class FSharpService : IFSharpService
@@ -24,12 +24,12 @@ public sealed class FSharpService : IFSharpService
 
     public FSharpService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> InventoryAsync(string? path, int maxFiles)
+    public async Task<FSharpScanResult> InventoryAsync(string? path, int maxFiles)
     {
         maxFiles = Math.Clamp(maxFiles, 1, 20_000);
         var (root, files, truncated) = Discover(path, maxFiles);
 
-        var entries = new List<object>();
+        var entries = new List<FSharpFileRow>();
         var totalFindings = 0;
 
         foreach (var file in files)
@@ -38,44 +38,44 @@ public sealed class FSharpService : IFSharpService
             if (analysis is null) continue;
 
             totalFindings += analysis.Findings.Count;
-            entries.Add(new
-            {
-                file = Relative(root, file),
-                lines = analysis.Lines,
-                modules = analysis.Modules.Take(50).ToList(),
-                types = analysis.Types.Take(50).ToList(),
-                functions = analysis.Functions.Take(50).ToList(),
-                opens = analysis.Opens.Count,
-                findings = analysis.Findings.Count,
-            });
+            entries.Add(new FSharpFileRow(
+                Relative(root, file),
+                analysis.Lines,
+                analysis.Modules.Take(50).ToList(),
+                analysis.Types.Take(50).ToList(),
+                analysis.Functions.Take(50).ToList(),
+                analysis.Opens.Count,
+                analysis.Findings.Count));
         }
 
-        return new
+        return new FSharpInventoryResult
         {
-            root,
-            fileCount = entries.Count,
-            truncated,
-            maxFiles,
-            totalFindings,
-            files = entries,
-            hint = "analyze_fsharp lists the findings themselves; fsharp_files is the declaration inventory " +
+            Root = root,
+            FileCount = entries.Count,
+            Truncated = truncated,
+            MaxFiles = maxFiles,
+            TotalFindings = totalFindings,
+            Files = entries,
+            Hint = "analyze_fsharp lists the findings themselves; fsharp_files is the declaration inventory " +
                    "F# has no symbol index for.",
         };
     }
 
-    public async Task<object> AnalyzeAsync(
+    public async Task<FSharpScanResult> AnalyzeAsync(
         string? path, string minSeverity, string? rule, int maxFiles, int maxFindings)
     {
         var severity = (minSeverity ?? "info").Trim().ToLowerInvariant();
         if (severity is not ("info" or "warning" or "error"))
-            return new { error = "minSeverity must be info, warning or error." };
+            return new FSharpScanFailure { Error = "minSeverity must be info, warning or error." };
 
         var ruleId = string.IsNullOrWhiteSpace(rule) ? null : rule.Trim().ToUpperInvariant();
         if (ruleId is not null && !FSharpAnalyzer.Rules.ContainsKey(ruleId))
-            return new
+            return new FSharpScanFailure
             {
-                error = $"Unknown rule '{rule}'.",
-                rules = FSharpAnalyzer.Rules.Select(pair => new { id = pair.Key, proves = pair.Value }).ToList(),
+                Error = $"Unknown rule '{rule}'.",
+                Rules = FSharpAnalyzer.Rules
+                    .Select(pair => new FSharpRuleRow(pair.Key, pair.Value))
+                    .ToList(),
             };
 
         maxFiles = Math.Clamp(maxFiles, 1, 20_000);
@@ -100,26 +100,24 @@ public sealed class FSharpService : IFSharpService
         }
 
         var shown = findings.Take(maxFindings).ToList();
-        return new
+        return new FSharpAnalyzeResult
         {
-            root,
-            filesAnalyzed = analyzed,
-            filesTruncated = truncated,
-            minSeverity = severity,
-            rule = ruleId,
-            findingCount = findings.Count,
-            counts = new
-            {
-                error = findings.Count(finding => finding.Severity == "error"),
-                warning = findings.Count(finding => finding.Severity == "warning"),
-                info = findings.Count(finding => finding.Severity == "info"),
-            },
-            byRule = findings.GroupBy(finding => finding.RuleId)
+            Root = root,
+            FilesAnalyzed = analyzed,
+            FilesTruncated = truncated,
+            MinSeverity = severity,
+            Rule = ruleId,
+            FindingCount = findings.Count,
+            Counts = new SeverityCounts(
+                findings.Count(finding => finding.Severity == "error"),
+                findings.Count(finding => finding.Severity == "warning"),
+                findings.Count(finding => finding.Severity == "info")),
+            ByRule = findings.GroupBy(finding => finding.RuleId)
                 .OrderByDescending(group => group.Count())
                 .ToDictionary(group => group.Key, group => group.Count()),
-            findings = shown,
-            truncated = findings.Count > shown.Count,
-            note = "A masked pattern scan, not a language service: F# is not a Roslyn language, so no symbol is " +
+            Findings = shown,
+            Truncated = findings.Count > shown.Count,
+            Note = "A masked pattern scan, not a language service: F# is not a Roslyn language, so no symbol is " +
                    "resolved and no expression is type-checked. build_project still returns the F# compiler's own " +
                    "FS#### diagnostics.",
         };

@@ -12,7 +12,7 @@ public static class FSharpTools
         "`path`), with its line count, the modules and namespaces it declares, its types, its top-level functions, " +
         "how many namespaces it opens, and the findings it carries. bin, obj, packages and .paket are skipped. An " +
         "indentation-aware scan, not a compiler: it lists what the text declares and resolves nothing. Read-only.")]
-    public static Task<object> FSharpFiles(
+    public static Task<FSharpScanResult> FSharpFiles(
         IFSharpService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("Maximum files to read (default 500).")] int maxFiles = 500)
@@ -26,7 +26,7 @@ public static class FSharpTools
         "printf/printfn, FS0009 failwith, FS0010 an 'open' declared twice. Comments and string literals are masked " +
         "first. F# is not a Roslyn language, so this resolves no symbol and type-checks nothing — the compiler's " +
         "own FS#### diagnostics come from build_project. Read-only.")]
-    public static Task<object> AnalyzeFSharp(
+    public static Task<FSharpScanResult> AnalyzeFSharp(
         IFSharpService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("Minimum severity: info (default), warning or error.")] string minSeverity = "info",
