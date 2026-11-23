@@ -69,7 +69,7 @@ public sealed class EfMigrationsTests
                 """));
 
         var service = new EfMigrationsService(workspace);
-        var result = ResultAssert.Json(
+        var result = ResultAssert.Wire(
             await service.RunAsync(null, "model-diff", null, null, null, false, 60, null, null));
 
         Assert.Equal("ShopContextModelSnapshot", result.GetProperty("snapshotClass").GetString());

@@ -19,7 +19,7 @@ public static class EfMigrationsTool
         "Returns the exact command, exit code, stdout and stderr as structured data — no shell transcript to " +
         "parse. The C# model (DbContext, entities, configurations, migration classes) is analysed by the " +
         "normal tools; this runs the tooling around it.")]
-    public static Task<object> EfMigrations(
+    public static Task<EfMigrationResult> EfMigrations(
         IEfMigrationsService ef,
         [Description("The migrations project (exact name from the solution). Omit when the solution has exactly one.")] string? projectName = null,
         [Description("list | add | script | diff | model-diff | remove | update | info | dbcontext-list | pending-model-changes")] string action = "list",

@@ -14,7 +14,7 @@ namespace Snitch.Execution;
 /// </summary>
 public interface IEfMigrationsService
 {
-    Task<object> RunAsync(string? projectName, string action, string? name, string? output,
+    Task<EfMigrationResult> RunAsync(string? projectName, string action, string? name, string? output,
         string? startupProject, bool noBuild, int timeoutSeconds, string? fromMigration, string? toMigration);
 }
 
@@ -27,34 +27,38 @@ public sealed class EfMigrationsService : IEfMigrationsService
     private readonly IRoslynWorkspace _workspace;
     public EfMigrationsService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> RunAsync(string? projectName = null, string action = "list", string? name = null,
+    public async Task<EfMigrationResult> RunAsync(string? projectName = null, string action = "list", string? name = null,
         string? output = null, string? startupProject = null, bool noBuild = false, int timeoutSeconds = 120,
         string? fromMigration = null, string? toMigration = null)
     {
         var command = (action ?? string.Empty).Trim().ToLowerInvariant();
         if (!Actions.Contains(command))
-            return new { error = $"Unknown action '{action}'. Use one of: {string.Join(", ", Actions)}." };
+            return new EfMigrationFailure
+            {
+                Error = $"Unknown action '{action}'. Use one of: {string.Join(", ", Actions)}.",
+            };
 
         if (command == "diff" && string.IsNullOrWhiteSpace(fromMigration))
-            return new
+            return new EfMigrationFailure
             {
-                error = "The diff action needs fromMigration (use '0' for an empty database); toMigration is " +
+                Error = "The diff action needs fromMigration (use '0' for an empty database); toMigration is " +
                         "optional and defaults to the latest migration.",
             };
 
         if (command == "add" && string.IsNullOrWhiteSpace(name))
-            return new { error = "The add action needs a migration name." };
+            return new EfMigrationFailure { Error = "The add action needs a migration name." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory." };
+            return new EfMigrationFailure { Error = "No C# solution could be auto-located from the working directory." };
 
         Project? project;
         if (!string.IsNullOrWhiteSpace(projectName))
         {
             project = solution.Projects.FirstOrDefault(candidate =>
                 candidate.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase));
-            if (project is null) return new { error = $"Project '{projectName}' not found in the solution." };
+            if (project is null)
+                return new EfMigrationFailure { Error = $"Project '{projectName}' not found in the solution." };
         }
         else
         {
@@ -65,14 +69,15 @@ public sealed class EfMigrationsService : IEfMigrationsService
 
             if (candidates.Count == 1) project = candidates[0];
             else
-                return new
+                return new EfMigrationFailure
                 {
-                    error = "Several projects could be the migrations project; pass projectName.",
-                    candidates = candidates.Select(candidate => candidate.Name).ToList(),
+                    Error = "Several projects could be the migrations project; pass projectName.",
+                    Candidates = candidates.Select(candidate => candidate.Name).ToList(),
                 };
         }
 
-        if (project.FilePath is null) return new { error = $"Project '{project.Name}' has no file on disk." };
+        if (project.FilePath is null)
+            return new EfMigrationFailure { Error = $"Project '{project.Name}' has no file on disk." };
 
         // model-diff reads the snapshot and the entity classes through Roslyn: it never runs dotnet ef,
         // so it answers the field-level question pending-model-changes can only answer with a boolean.
@@ -88,7 +93,10 @@ public sealed class EfMigrationsService : IEfMigrationsService
             var startup = solution.Projects.FirstOrDefault(candidate =>
                 candidate.Name.Equals(startupProject, StringComparison.OrdinalIgnoreCase));
             if (startup?.FilePath is null)
-                return new { error = $"Startup project '{startupProject}' not found in the solution." };
+                return new EfMigrationFailure
+                {
+                    Error = $"Startup project '{startupProject}' not found in the solution.",
+                };
             args.AddRange(["--startup-project", Quote(startup.FilePath)]);
         }
         if (noBuild) args.Add("--no-build");
@@ -102,21 +110,21 @@ public sealed class EfMigrationsService : IEfMigrationsService
             ? null
             : exitCode switch { 0 => false, 1 => true, _ => null };
 
-        return new
+        return new EfMigrationCommandResult
         {
-            project = project.Name,
-            projectPath = project.FilePath,
-            workingDirectory = directory,
-            action = command,
-            command = commandLine,
-            timedOut,
-            exitCode = timedOut ? (int?)null : exitCode,
-            durationMs = (long)elapsed.TotalMilliseconds,
-            succeeded = !timedOut && exitCode == 0,
-            pendingModelChanges,
-            stdout = ProcessRunner.Truncate(stdout),
-            stderr = ProcessRunner.Truncate(stderr),
-            hint = command switch
+            Project = project.Name,
+            ProjectPath = project.FilePath,
+            WorkingDirectory = directory,
+            Action = command,
+            Command = commandLine,
+            TimedOut = timedOut,
+            ExitCode = timedOut ? null : exitCode,
+            DurationMs = (long)elapsed.TotalMilliseconds,
+            Succeeded = !timedOut && exitCode == 0,
+            PendingModelChanges = pendingModelChanges,
+            Stdout = ProcessRunner.Truncate(stdout),
+            Stderr = ProcessRunner.Truncate(stderr),
+            Hint = command switch
             {
                 "pending-model-changes" =>
                     "Exit code 0: the model and the migrations agree. 1: the model has changed since the last " +
@@ -146,7 +154,7 @@ public sealed class EfMigrationsService : IEfMigrationsService
 
     private sealed record ModelProperty(string Name, string? Type);
 
-    private static async Task<object> ModelDiffAsync(Project project, string? snapshotHint)
+    private static async Task<EfModelDiffResult> ModelDiffAsync(Project project, string? snapshotHint)
     {
         var documents = project.Documents
             .Where(document => document.FilePath is not null &&
@@ -155,9 +163,9 @@ public sealed class EfMigrationsService : IEfMigrationsService
             .ToList();
 
         if (documents.Count == 0)
-            return new
+            return new EfModelDiffResult
             {
-                error = $"No *ModelSnapshot.cs document in project '{project.Name}'. Run 'dotnet ef migrations add <name>' " +
+                Error = $"No *ModelSnapshot.cs document in project '{project.Name}'. Run 'dotnet ef migrations add <name>' " +
                         "once, or pass projectName of the migrations project.",
             };
 
@@ -170,23 +178,23 @@ public sealed class EfMigrationsService : IEfMigrationsService
         }
 
         if (documents.Count > 1)
-            return new
+            return new EfModelDiffResult
             {
-                error = "Several model snapshots match; pass name (part of the snapshot or DbContext name).",
-                candidates = documents.Select(document => Path.GetFileName(document.FilePath)).ToList(),
+                Error = "Several model snapshots match; pass name (part of the snapshot or DbContext name).",
+                Candidates = documents.Select(document => Path.GetFileName(document.FilePath)!).ToList(),
             };
 
         var document = documents[0];
         var root = await document.GetSyntaxRootAsync();
         var semantic = await document.GetSemanticModelAsync();
         if (root is null || semantic is null)
-            return new { error = $"Could not read {Path.GetFileName(document.FilePath)}." };
+            return new EfModelDiffResult { Error = $"Could not read {Path.GetFileName(document.FilePath)}." };
 
         var snapshotClass = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
             .FirstOrDefault(candidate => candidate.BaseList?.Types.Any(type =>
                 type.Type.ToString().EndsWith("ModelSnapshot", StringComparison.Ordinal)) == true);
         if (snapshotClass is null)
-            return new { error = "No ModelSnapshot class in the document." };
+            return new EfModelDiffResult { Error = "No ModelSnapshot class in the document." };
 
         var buildModel = snapshotClass.Members.OfType<MethodDeclarationSyntax>()
             .FirstOrDefault(method => method.Identifier.Text == "BuildModel");
@@ -200,7 +208,7 @@ public sealed class EfMigrationsService : IEfMigrationsService
         var dbContext = FindDbContext(compilation);
         var modelEntities = ModelEntityTypes(dbContext);
 
-        var entities = new List<object>();
+        var entities = new List<EfEntityDrift>();
         var drift = false;
 
         foreach (var (typeName, snapshot) in snapshotEntities.OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -216,46 +224,44 @@ public sealed class EfMigrationsService : IEfMigrationsService
             var notOnTheType = snapshotNames.Except(declaredNames, StringComparer.Ordinal)
                 .OrderBy(name => name, StringComparer.Ordinal).ToList();
 
-            var mismatches = new List<object>();
+            var mismatches = new List<EfTypeMismatch>();
             foreach (var property in snapshot.Properties.Where(property => property.Type is not null))
             {
                 var declaredProperty = declared.FirstOrDefault(candidate => candidate.Name == property.Name);
                 if (declaredProperty?.Type is null) continue;
                 if (TypeShape(declaredProperty.Type) == TypeShape(property.Type!)) continue;
 
-                mismatches.Add(new { property = property.Name, model = declaredProperty.Type, snapshot = property.Type });
+                mismatches.Add(new EfTypeMismatch(property.Name, declaredProperty.Type, property.Type));
             }
 
             if (added.Count > 0 || mismatches.Count > 0) drift = true;
 
-            entities.Add(new
-            {
-                type = typeName,
-                table = snapshot.Table,
-                resolved = symbol is not null,
-                propertiesInModel = declared.Count,
-                propertiesInSnapshot = snapshot.Properties.Count,
-                addedInTheModel = added,
-                notOnTheEntityType = notOnTheType,
-                typeMismatches = mismatches,
-            });
+            entities.Add(new EfEntityDrift(
+                typeName,
+                snapshot.Table,
+                symbol is not null,
+                declared.Count,
+                snapshot.Properties.Count,
+                added,
+                notOnTheType,
+                mismatches));
         }
 
         var modelOnly = modelEntities.Where(type => !snapshotEntities.ContainsKey(type))
             .OrderBy(name => name, StringComparer.Ordinal).ToList();
         if (modelOnly.Count > 0) drift = true;
 
-        return new
+        return new EfModelDiffResult
         {
-            project = project.Name,
-            snapshot = Path.GetFileName(document.FilePath),
-            snapshotClass = snapshotClass.Identifier.Text,
-            dbContext = dbContext?.Name,
-            entityCount = snapshotEntities.Count,
-            drifted = drift,
-            entities,
-            entitiesMissingFromSnapshot = modelOnly,
-            note = "Field-by-field, from the ModelSnapshot C# and the entity classes Roslyn resolves. An entity the " +
+            Project = project.Name,
+            Snapshot = Path.GetFileName(document.FilePath),
+            SnapshotClass = snapshotClass.Identifier.Text,
+            DbContext = dbContext?.Name,
+            EntityCount = snapshotEntities.Count,
+            Drifted = drift,
+            Entities = entities,
+            EntitiesMissingFromSnapshot = modelOnly,
+            Note = "Field-by-field, from the ModelSnapshot C# and the entity classes Roslyn resolves. An entity the " +
                    "compilation did not resolve is reported with resolved=false, not as drift; a snapshot property " +
                    "with no CLR member is usually a shadow property and is listed, not flagged. " +
                    "pending-model-changes answers the same question as a boolean from EF itself.",

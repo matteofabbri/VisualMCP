@@ -16,7 +16,7 @@ public static class RunProjectTool
         "when there is more than one. A saved run configuration (run_config action=save) supplies the project, " +
         "arguments, configuration and environment variables; a parameter passed here wins over the config. " +
         "The working-directory solution auto-loads on first use.")]
-    public static Task<object> RunProject(
+    public static Task<RunProjectResult> RunProject(
         IRunProjectService run,
         [Description("Optional: name of the project to run. If omitted, the single runnable (executable) project is used.")] string? projectName = null,
         [Description("Optional: arguments to pass to the application itself (forwarded after '--').")] string? appArgs = null,
