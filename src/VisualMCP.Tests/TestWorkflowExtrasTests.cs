@@ -216,24 +216,30 @@ public sealed class TestWorkflowExtrasTests
 
         public string? LastFilter { get; private set; }
 
-        public Task<object> ImpactAnalysisAsync(string? baseRef, string? projectName, int maxResults) =>
-            Task.FromResult<object>(new
+        public Task<TestWorkflowResult> ImpactAnalysisAsync(string? baseRef, string? projectName, int maxResults) =>
+            Task.FromResult<TestWorkflowResult>(new TestImpactResult
             {
-                baseRef = "HEAD",
-                changedFiles = 3,
-                count = _affected,
-                filter = _filter,
+                BaseRef = "HEAD",
+                ChangedFiles = 3,
+                Count = _affected,
+                Filter = _filter,
             });
 
-        public Task<object> RunTestAsync(string? testName, string? className, string? projectName, string? filter, int timeoutSeconds)
+        public Task<TestWorkflowResult> RunTestAsync(string? testName, string? className, string? projectName, string? filter, int timeoutSeconds)
         {
             LastFilter = filter;
-            return Task.FromResult<object>(new { succeeded = true, passed = 2, failed = 0, filter });
+            return Task.FromResult<TestWorkflowResult>(new TestRunResult
+            {
+                Succeeded = true,
+                Passed = 2,
+                Failed = 0,
+                Filter = filter,
+            });
         }
 
-        public Task<object> RerunFailedAsync(string? projectName, int timeoutSeconds) => throw new NotSupportedException();
-        public Task<object> TestsCoveringSymbolAsync(string symbolName, string? containingType, int maxResults) => throw new NotSupportedException();
-        public Task<object> GenerateTestsAsync(string typeName, string? projectName, string? testProjectName, string? className, bool dryRun, string? memberName = null) => throw new NotSupportedException();
-        public Task<object> RunCoveringTestsAsync(string symbolName, string? containingType, string? projectName, int timeoutSeconds) => throw new NotSupportedException();
+        public Task<TestWorkflowResult> RerunFailedAsync(string? projectName, int timeoutSeconds) => throw new NotSupportedException();
+        public Task<TestWorkflowResult> TestsCoveringSymbolAsync(string symbolName, string? containingType, int maxResults) => throw new NotSupportedException();
+        public Task<TestWorkflowResult> GenerateTestsAsync(string typeName, string? projectName, string? testProjectName, string? className, bool dryRun, string? memberName = null) => throw new NotSupportedException();
+        public Task<TestWorkflowResult> RunCoveringTestsAsync(string symbolName, string? containingType, string? projectName, int timeoutSeconds) => throw new NotSupportedException();
     }
 }

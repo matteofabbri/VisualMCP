@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Snitch.Workspace;
 
 namespace Snitch.Languages.CSharp.Testing;
@@ -30,21 +29,23 @@ public sealed class AffectedTestsService : IAffectedTestsService
         if (solution is null)
             return new { error = "No C# solution could be auto-loaded from the working directory." };
 
-        var impact = JsonSerializer.SerializeToElement(
-            await _workflow.ImpactAnalysisAsync(baseRef, projectName, 1000));
+        var impact = await _workflow.ImpactAnalysisAsync(baseRef, projectName, 1000);
+        if (impact is not TestImpactResult report)
+            return new { error = impact.Error ?? "The impact analysis returned no result.", phase = "impact analysis" };
 
-        if (impact.TryGetProperty("error", out var error))
-            return new { error = error.GetString(), phase = "impact analysis" };
+        if (report.Error is not null)
+            return new { error = report.Error, phase = "impact analysis" };
 
-        var filter = impact.TryGetProperty("filter", out var filterElement) ? filterElement.GetString() : null;
-        var count = impact.TryGetProperty("count", out var countElement) ? countElement.GetInt32() : 0;
-        var changed = impact.TryGetProperty("changedFiles", out var changedElement) ? changedElement.GetInt32() : 0;
+        var filter = report.Filter;
+        var count = report.Count ?? 0;
+        var changed = report.ChangedFiles ?? 0;
+        var reference = report.BaseRef ?? baseRef;
 
         if (count == 0 || string.IsNullOrWhiteSpace(filter))
             return new
             {
                 verdict = "no-affected-tests",
-                baseRef = impact.TryGetProperty("baseRef", out var reference) ? reference.GetString() : baseRef,
+                baseRef = reference,
                 changedFiles = changed,
                 coveredTests = count,
                 note = "No test references a symbol declared by the changed files: nothing to run for this change. " +
@@ -56,7 +57,7 @@ public sealed class AffectedTestsService : IAffectedTestsService
         return new
         {
             verdict = "ran",
-            baseRef = impact.TryGetProperty("baseRef", out var reference2) ? reference2.GetString() : baseRef,
+            baseRef = reference,
             changedFiles = changed,
             affectedTests = count,
             filter,

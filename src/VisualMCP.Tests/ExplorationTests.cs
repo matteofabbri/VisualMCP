@@ -126,7 +126,7 @@ public sealed class ExplorationTests
         var service = new TestWorkflowService(workspace);
 
         // The fake workspace is not a git repository: the tool must say so, not throw.
-        var result = ResultAssert.Json(await service.ImpactAnalysisAsync(null, null, 50));
+        var result = ResultAssert.Wire(await service.ImpactAnalysisAsync(null, null, 50));
         Assert.True(result.TryGetProperty("error", out var error), result.GetRawText());
         Assert.Contains("git diff failed", error.GetString());
     }

@@ -17,22 +17,22 @@ namespace Snitch.Languages.CSharp.Testing;
 /// </summary>
 public interface ITestWorkflowService
 {
-    Task<object> RunTestAsync(string? testName, string? className, string? projectName, string? filter,
+    Task<TestWorkflowResult> RunTestAsync(string? testName, string? className, string? projectName, string? filter,
         int timeoutSeconds);
 
-    Task<object> RerunFailedAsync(string? projectName, int timeoutSeconds);
+    Task<TestWorkflowResult> RerunFailedAsync(string? projectName, int timeoutSeconds);
 
-    Task<object> TestsCoveringSymbolAsync(string symbolName, string? containingType, int maxResults);
+    Task<TestWorkflowResult> TestsCoveringSymbolAsync(string symbolName, string? containingType, int maxResults);
 
-    Task<object> GenerateTestsAsync(string typeName, string? projectName, string? testProjectName,
+    Task<TestWorkflowResult> GenerateTestsAsync(string typeName, string? projectName, string? testProjectName,
         string? className, bool dryRun, string? memberName = null);
 
     /// <summary>Finds the tests that reference a symbol and runs exactly those.</summary>
-    Task<object> RunCoveringTestsAsync(string symbolName, string? containingType, string? projectName,
+    Task<TestWorkflowResult> RunCoveringTestsAsync(string symbolName, string? containingType, string? projectName,
         int timeoutSeconds);
 
     /// <summary>Which tests a change can affect: the tests that reference the symbols declared by the files git says changed.</summary>
-    Task<object> ImpactAnalysisAsync(string? baseRef, string? projectName, int maxResults);
+    Task<TestWorkflowResult> ImpactAnalysisAsync(string? baseRef, string? projectName, int maxResults);
 }
 
 public sealed class TestWorkflowService : ITestWorkflowService
@@ -43,15 +43,15 @@ public sealed class TestWorkflowService : ITestWorkflowService
     public TestWorkflowService(IRoslynWorkspace workspace) => _workspace = workspace;
 
     // ── running one test / re-running the failures ──────────────────────────
-    public async Task<object> RunTestAsync(string? testName, string? className, string? projectName,
+    public async Task<TestWorkflowResult> RunTestAsync(string? testName, string? className, string? projectName,
         string? filter, int timeoutSeconds = 300)
     {
         if (string.IsNullOrWhiteSpace(testName) && string.IsNullOrWhiteSpace(className) &&
             string.IsNullOrWhiteSpace(filter))
-            return new
+            return new TestWorkflowFailure
             {
-                error = "Pass testName, className or a raw filter.",
-                examples = new[] { "testName=Fully.Qualified.Name", "className=MyTests", "filter=FullyQualifiedName~Parser" },
+                Error = "Pass testName, className or a raw filter.",
+                Examples = ["testName=Fully.Qualified.Name", "className=MyTests", "filter=FullyQualifiedName~Parser"],
             };
 
         string composed;
@@ -67,17 +67,17 @@ public sealed class TestWorkflowService : ITestWorkflowService
         return await RunAsync(projectName, composed, timeoutSeconds, why: $"filter {composed}");
     }
 
-    public async Task<object> RerunFailedAsync(string? projectName, int timeoutSeconds = 300)
+    public async Task<TestWorkflowResult> RerunFailedAsync(string? projectName, int timeoutSeconds = 300)
     {
         var directory = SolutionDirectory();
         var record    = TestRunRecordStore.Read(directory);
         var failures  = record?.AllFailures().ToList() ?? [];
 
         if (failures.Count == 0)
-            return new
+            return new TestRerunResult
             {
-                error = "No failed tests are recorded: run_test (or run_tests) has not produced a failure since the record was last written.",
-                record = TestRunRecordStore.PathFor(directory),
+                Error = "No failed tests are recorded: run_test (or run_tests) has not produced a failure since the record was last written.",
+                Record = TestRunRecordStore.PathFor(directory),
             };
 
         // An explicit project re-runs every recorded failure there; otherwise each project re-runs its own.
@@ -90,27 +90,28 @@ public sealed class TestWorkflowService : ITestWorkflowService
             return await RunAsync(groups[0].Project, RunTestsService.ComposeFailureFilter(groups[0].Failed),
                 timeoutSeconds, why: $"re-running {groups[0].Failed.Count} recorded failure(s)");
 
-        var runs = new List<object>();
+        var runs = new List<TestWorkflowResult>();
         foreach (var group in groups)
             runs.Add(await RunAsync(group.Project, RunTestsService.ComposeFailureFilter(group.Failed),
                 timeoutSeconds, why: $"re-running {group.Failed.Count} recorded failure(s)"));
 
-        return new
+        return new TestRerunResult
         {
-            verdict = "ran",
-            projects = runs,
-            record = TestRunRecordStore.PathFor(directory),
-            note = "Each project re-runs the failures it recorded.",
+            Verdict = "ran",
+            Projects = runs,
+            Record = TestRunRecordStore.PathFor(directory),
+            Note = "Each project re-runs the failures it recorded.",
         };
     }
 
-    private async Task<object> RunAsync(string? projectName, string filter, int timeoutSeconds, string why)
+    private async Task<TestWorkflowResult> RunAsync(string? projectName, string filter, int timeoutSeconds, string why)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new TestWorkflowFailure { Error = "No C# solution could be auto-located from the working directory." };
 
         var project = ResolveTestProject(solution, projectName, out var error);
-        if (project is null) return new { error };
+        if (project is null) return new TestWorkflowFailure { Error = error };
 
         var directory = Path.GetDirectoryName(project.FilePath!)!;
         var results = Path.Combine(Path.GetTempPath(), $"vmcp-trx-{Guid.NewGuid():N}");
@@ -161,29 +162,30 @@ public sealed class TestWorkflowService : ITestWorkflowService
                 ? Directory.GetFiles(results, "*.trx", SearchOption.AllDirectories).FirstOrDefault()
                 : null;
 
-            var resultsList = trx is null ? (Ran: false, Passed: 0, Failed: new List<string>(), Messages: new List<object>())
+            var resultsList = trx is null
+                ? (Ran: false, Passed: 0, Failed: new List<string>(), Messages: new List<TestFailureMessage>())
                 : ParseTrx(trx);
 
             if (resultsList.Failed.Count > 0 || resultsList.Passed > 0)
                 WriteRecord(project.Name, resultsList.Failed);
 
-            return new
+            return new TestRunResult
             {
-                project = project.Name,
-                filter,
-                why,
-                timedOut,
-                exitCode = timedOut ? (int?)null : SafeExit(process),
-                succeeded = !timedOut && resultsList.Failed.Count == 0 && resultsList.Passed > 0,
-                ran = resultsList.Ran,
-                passed = resultsList.Passed,
-                failed = resultsList.Failed.Count,
-                failedTests = resultsList.Failed,
-                failureMessages = resultsList.Messages,
-                record = TestRunRecordStore.PathFor(SolutionDirectory()),
-                output = Trim(timedOut ? "(timed out; the run was stopped)" : output, 4000),
-                stderr = Trim(errors, 2000),
-                note = resultsList.Ran
+                Project = project.Name,
+                Filter = filter,
+                Why = why,
+                TimedOut = timedOut,
+                ExitCode = timedOut ? null : SafeExit(process),
+                Succeeded = !timedOut && resultsList.Failed.Count == 0 && resultsList.Passed > 0,
+                Ran = resultsList.Ran,
+                Passed = resultsList.Passed,
+                Failed = resultsList.Failed.Count,
+                FailedTests = resultsList.Failed,
+                FailureMessages = resultsList.Messages,
+                Record = TestRunRecordStore.PathFor(SolutionDirectory()),
+                Output = Trim(timedOut ? "(timed out; the run was stopped)" : output, 4000),
+                Stderr = Trim(errors, 2000),
+                Note = resultsList.Ran
                     ? "The failed tests of this run are recorded: rerun_failed re-runs exactly them."
                     : "No TRX result was produced (the filter matched nothing, or the project is not a test project).",
             };
@@ -195,12 +197,15 @@ public sealed class TestWorkflowService : ITestWorkflowService
     }
 
     // ── which tests reach a symbol ──────────────────────────────────────────
-    public async Task<object> TestsCoveringSymbolAsync(string symbolName, string? containingType, int maxResults = 200)
+    public async Task<TestWorkflowResult> TestsCoveringSymbolAsync(string symbolName, string? containingType,
+        int maxResults = 200)
     {
-        if (string.IsNullOrWhiteSpace(symbolName)) return new { error = "A symbol name is required." };
+        if (string.IsNullOrWhiteSpace(symbolName))
+            return new TestWorkflowFailure { Error = "A symbol name is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new TestWorkflowFailure { Error = "No C# solution could be auto-located from the working directory." };
 
         var candidates = await Microsoft.CodeAnalysis.FindSymbols.SymbolFinder.FindSourceDeclarationsAsync(
             solution, name => name.Equals(symbolName, StringComparison.Ordinal), SymbolFilter.All);
@@ -210,16 +215,18 @@ public sealed class TestWorkflowService : ITestWorkflowService
                              (symbol.ContainingType?.Name.Equals(containingType, StringComparison.OrdinalIgnoreCase) ?? false))
             .ToList();
 
-        if (symbols.Count == 0) return new { error = $"Symbol '{symbolName}' not found." };
+        if (symbols.Count == 0)
+            return new TestWorkflowFailure { Error = $"Symbol '{symbolName}' not found." };
+
         if (symbols.Count > 1 && containingType is null)
-            return new
+            return new CoveringTestsResult
             {
-                error = $"Ambiguous: {symbols.Count} symbols named '{symbolName}'. Pass containingType.",
-                candidates = symbols.Select(symbol => symbol.ToDisplayString()).Take(10).ToList(),
+                Error = $"Ambiguous: {symbols.Count} symbols named '{symbolName}'. Pass containingType.",
+                Candidates = symbols.Select(symbol => symbol.ToDisplayString()).Take(10).ToList(),
             };
 
         var symbol = symbols[0];
-        var tests = new List<object>();
+        var tests = new List<CoveringTestRow>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var reference in await Microsoft.CodeAnalysis.FindSymbols.SymbolFinder.FindReferencesAsync(symbol, solution))
@@ -241,25 +248,23 @@ public sealed class TestWorkflowService : ITestWorkflowService
                 var name = declared?.ToDisplayString() ?? method.Identifier.ValueText;
                 if (!seen.Add(name)) continue;
 
-                tests.Add(new
-                {
-                    test = name,
-                    kind = method.AttributeLists.SelectMany(list => list.Attributes)
+                tests.Add(new CoveringTestRow(
+                    name,
+                    method.AttributeLists.SelectMany(list => list.Attributes)
                         .Select(attribute => attribute.Name.ToString().Split('.').Last())
                         .FirstOrDefault(attribute => attribute is "Fact" or "Theory" or "Test" or "TestCase" or "DataTestMethod"),
-                    file = document.FilePath,
-                    line = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                });
+                    document.FilePath,
+                    method.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
             }
         }
 
-        return new
+        return new CoveringTestsResult
         {
-            symbol = symbol.ToDisplayString(),
-            kind = symbol.Kind.ToString(),
-            coveringTests = tests.Take(Math.Clamp(maxResults, 1, 1000)).ToList(),
-            count = tests.Count,
-            note = "Direct references from test methods. A test that reaches the symbol through another " +
+            Symbol = symbol.ToDisplayString(),
+            Kind = symbol.Kind.ToString(),
+            CoveringTests = tests.Take(Math.Clamp(maxResults, 1, 1000)).ToList(),
+            Count = tests.Count,
+            Note = "Direct references from test methods. A test that reaches the symbol through another " +
                    "method, a fixture or reflection is not traced here; get_test_coverage_map says whether " +
                    "the lines are covered at all.",
         };
@@ -269,23 +274,23 @@ public sealed class TestWorkflowService : ITestWorkflowService
     /// The covering tests of a symbol, run in one call: <c>tests_covering_symbol</c> names them and
     /// <c>run_test</c> runs a filter, so the two are composed here instead of by the caller.
     /// </summary>
-    public async Task<object> RunCoveringTestsAsync(string symbolName, string? containingType,
+    public async Task<TestWorkflowResult> RunCoveringTestsAsync(string symbolName, string? containingType,
         string? projectName = null, int timeoutSeconds = 300)
     {
         var covering = await TestsCoveringSymbolAsync(symbolName, containingType, 200);
+        if (covering is not CoveringTestsResult found) return covering;
 
-        var json = System.Text.Json.JsonSerializer.SerializeToNode(covering);
-        if (json is System.Text.Json.Nodes.JsonObject failure && failure["error"] is not null)
-            return covering;
-
-        var names = (json?["tests"] as System.Text.Json.Nodes.JsonArray ?? [])
-            .Select(entry => entry?["test"]?.GetValue<string>())
+        var names = (found.CoveringTests ?? [])
+            .Select(row => row.Test)
             .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => name!)
             .ToList();
 
         if (names.Count == 0)
-            return new { error = $"No test references '{symbolName}': there is nothing to run.", symbol = symbolName };
+            return new CoveringTestRunResult
+            {
+                Error = $"No test references '{symbolName}': there is nothing to run.",
+                Symbol = symbolName,
+            };
 
         // The display name carries the parameter list; vstest matches the name without it.
         var filter = string.Join("|", names
@@ -295,13 +300,13 @@ public sealed class TestWorkflowService : ITestWorkflowService
 
         var run = await RunTestAsync(null, null, projectName, filter, timeoutSeconds);
 
-        return new
+        return new CoveringTestRunResult
         {
-            symbol = symbolName,
-            tests = names,
-            filter,
-            run,
-            note = "The filter is built from the tests that reference the symbol, so a run whose filter matches nothing means the naming changed.",
+            Symbol = symbolName,
+            Tests = names,
+            Filter = filter,
+            Run = run,
+            Note = "The filter is built from the tests that reference the symbol, so a run whose filter matches nothing means the naming changed.",
         };
     }
 
@@ -311,38 +316,48 @@ public sealed class TestWorkflowService : ITestWorkflowService
                 "Fact" or "Theory" or "Test" or "TestCase" or "DataTestMethod" or "TestMethod");
 
     // ── scaffolding a test class ────────────────────────────────────────────
-    public async Task<object> GenerateTestsAsync(string typeName, string? projectName = null,
+    public async Task<TestWorkflowResult> GenerateTestsAsync(string typeName, string? projectName = null,
         string? testProjectName = null, string? className = null, bool dryRun = false,
         string? memberName = null)
     {
-        if (string.IsNullOrWhiteSpace(typeName)) return new { error = "A type name is required." };
+        if (string.IsNullOrWhiteSpace(typeName))
+            return new TestWorkflowFailure { Error = "A type name is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new TestWorkflowFailure { Error = "No C# solution could be auto-located from the working directory." };
 
         var type = await FindTypeAsync(solution, typeName, projectName);
-        if (type is null) return new { error = $"Type '{typeName}' not found{((projectName is null) ? "" : $" in project '{projectName}'")}." };
+        if (type is null)
+            return new TestWorkflowFailure
+            {
+                Error = $"Type '{typeName}' not found{((projectName is null) ? "" : $" in project '{projectName}'")}.",
+            };
 
         var testProject = ResolveTestProject(solution, testProjectName, out var projectError);
-        if (testProject is null) return new { error = projectError };
+        if (testProject is null) return new TestWorkflowFailure { Error = projectError };
 
         var name = string.IsNullOrWhiteSpace(className) ? type.Name + "Tests" : className!;
         if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(name))
-            return new { error = $"'{name}' is not a valid class name." };
+            return new TestWorkflowFailure { Error = $"'{name}' is not a valid class name." };
 
         if (type.ContainingNamespace is { IsGlobalNamespace: false } containing)
         {
             var existing = type.ContainingNamespace.ToDisplayString() + "." + name;
             if (solution.Projects.SelectMany(project => project.Documents)
                     .Any(document => document.Name.Equals(name + ".cs", StringComparison.OrdinalIgnoreCase)))
-                return new { error = $"A file named {name}.cs already exists in the solution; pass className." };
+                return new TestWorkflowFailure
+                {
+                    Error = $"A file named {name}.cs already exists in the solution; pass className.",
+                };
 
             existing = existing.TrimEnd('.');
         }
 
         var directory = Path.GetDirectoryName(testProject.FilePath!)!;
         var filePath = Path.Combine(directory, name + ".cs");
-        if (File.Exists(filePath)) return new { error = $"{filePath} already exists; pass className for another name." };
+        if (File.Exists(filePath))
+            return new TestWorkflowFailure { Error = $"{filePath} already exists; pass className for another name." };
 
         var namespaceName = (type.ContainingNamespace is { IsGlobalNamespace: false } ns)
             ? ns.ToDisplayString() + ".Tests"
@@ -354,7 +369,17 @@ public sealed class TestWorkflowService : ITestWorkflowService
         var updated = testProject.AddDocument(name + ".cs", Microsoft.CodeAnalysis.Text.SourceText.From(source), filePath: filePath);
         var gate = await RefactoringCompilerGate.CompareAsync(
             solution, updated.Project.Solution, [testProject.Id]);
-        if (!gate.Passed) return RefactoringCompilerGate.Refusal(gate, $"the generated {name} test class");
+        if (!gate.Passed)
+            return new TestGenerationResult
+            {
+                Error = $"Refused: the generated {name} test class would add {gate.Added} compiler error(s) " +
+                        $"({gate.Before} -> {gate.After}).",
+                Refused = true,
+                Before = gate.Before,
+                After = gate.After,
+                Added = gate.Added,
+                Errors = (gate.NewErrors.Count > 0 ? gate.NewErrors : gate.Errors).ToList(),
+            };
 
         if (!dryRun)
         {
@@ -363,20 +388,20 @@ public sealed class TestWorkflowService : ITestWorkflowService
                 Microsoft.CodeAnalysis.Text.SourceText.From(source));
         }
 
-        return new
+        return new TestGenerationResult
         {
-            generated = name,
-            type = type.ToDisplayString(),
-            testProject = testProject.Name,
-            file = filePath,
-            tests = type.GetMembers().OfType<IMethodSymbol>()
+            Generated = name,
+            Type = type.ToDisplayString(),
+            TestProject = testProject.Name,
+            File = filePath,
+            Tests = type.GetMembers().OfType<IMethodSymbol>()
                 .Count(method => method.MethodKind == MethodKind.Ordinary &&
                                  method.DeclaredAccessibility == Accessibility.Public &&
                                  !method.IsStatic && !method.IsGenericMethod),
-            dryRun,
-            applied = !dryRun,
-            compilerErrors = new { before = gate.Before, after = gate.After },
-            note = dryRun
+            DryRun = dryRun,
+            Applied = !dryRun,
+            CompilerErrors = new GeneratedTestCompilerSummary(gate.Before, gate.After),
+            Note = dryRun
                 ? "Preview only: pass dryRun=false to write the file. The bodies are scaffolds — fill in Arrange/Assert."
                 : "File written. The bodies compile but assert nothing yet: they mark what to test.",
         };
@@ -493,21 +518,34 @@ public sealed class TestWorkflowService : ITestWorkflowService
     /// files declare are looked up, and the test methods that reference them are the tests worth
     /// running. It names them and prints the filter; it does not run them.
     /// </summary>
-    public async Task<object> ImpactAnalysisAsync(string? baseRef = null, string? projectName = null,
+    public async Task<TestWorkflowResult> ImpactAnalysisAsync(string? baseRef = null, string? projectName = null,
         int maxResults = 200)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new TestWorkflowFailure { Error = "No C# solution could be auto-located from the working directory." };
 
         var directory = SolutionDirectory();
-        if (directory is null) return new { error = "The solution has no folder on disk." };
+        if (directory is null)
+            return new TestWorkflowFailure { Error = "The solution has no folder on disk." };
 
         var reference = string.IsNullOrWhiteSpace(baseRef) ? "HEAD" : baseRef!.Trim();
         var (exitCode, timedOut, stdout, stderr, _) =
             await Snitch.Execution.ProcessRunner.RunAsync("git", $"diff --name-only {reference}", directory, 60);
 
-        if (timedOut) return new { error = $"git diff timed out for '{reference}'.", baseRef = reference };
-        if (exitCode != 0) return new { error = $"git diff failed: {stderr.Trim()}", baseRef = reference };
+        if (timedOut)
+            return new TestImpactResult
+            {
+                Error = $"git diff timed out for '{reference}'.",
+                BaseRef = reference,
+            };
+
+        if (exitCode != 0)
+            return new TestImpactResult
+            {
+                Error = $"git diff failed: {stderr.Trim()}",
+                BaseRef = reference,
+            };
 
         var changed = stdout
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -515,7 +553,7 @@ public sealed class TestWorkflowService : ITestWorkflowService
             .ToList();
 
         maxResults = Math.Clamp(maxResults, 1, 1000);
-        var tests = new List<object>();
+        var tests = new List<ImpactTestRow>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var scannedSymbols = 0;
         var missingDocuments = new List<string>();
@@ -562,14 +600,12 @@ public sealed class TestWorkflowService : ITestWorkflowService
                         var name = method.Identifier.ValueText;
                         if (!seen.Add(name)) continue;
 
-                        tests.Add(new
-                        {
-                            test = name,
-                            project = location.Document.Project.Name,
-                            file = location.Document.FilePath,
-                            line = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                            via = symbol.Name,
-                        });
+                        tests.Add(new ImpactTestRow(
+                            name,
+                            location.Document.Project.Name,
+                            location.Document.FilePath,
+                            method.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
+                            symbol.Name));
 
                         if (tests.Count >= maxResults) break;
                     }
@@ -584,24 +620,24 @@ public sealed class TestWorkflowService : ITestWorkflowService
         }
 
         var filter = string.Join("|", tests
-            .Select(test => ((dynamic)test).test?.ToString())
+            .Select(test => test.Test)
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Select(name => $"FullyQualifiedName~{name}"));
 
-        return new
+        return new TestImpactResult
         {
-            baseRef = reference,
-            changedFiles = changed.Count,
-            changedCSharpFiles = changed,
-            notInSolution = missingDocuments.Count > 0 ? missingDocuments : null,
-            symbolsScanned = scannedSymbols,
-            coveringTests = tests,
-            count = tests.Count,
+            BaseRef = reference,
+            ChangedFiles = changed.Count,
+            ChangedCSharpFiles = changed,
+            NotInSolution = missingDocuments.Count > 0 ? missingDocuments : null,
+            SymbolsScanned = scannedSymbols,
+            CoveringTests = tests,
+            Count = tests.Count,
             // The filter is the contract run_affected_tests executes: without it a non-empty change reads
             // as "no test covers this", which is exactly the answer that must not be given for 11 tests.
-            filter = filter.Length == 0 ? null : filter,
-            runCommand = filter.Length == 0 ? null : $"run_test(filter: \"{filter}\")",
-            note = "Direct references only: a test that reaches the change through another method or " +
+            Filter = filter.Length == 0 ? null : filter,
+            RunCommand = filter.Length == 0 ? null : $"run_test(filter: \"{filter}\")",
+            Note = "Direct references only: a test that reaches the change through another method or " +
                    "reflection is not listed. Uncommitted work counts as changed against the reference.",
         };
     }
@@ -656,7 +692,7 @@ public sealed class TestWorkflowService : ITestWorkflowService
     private void WriteRecord(string project, List<string> failed) =>
         TestRunRecordStore.Write(SolutionDirectory(), [new FailedTestGroup(project, failed)]);
 
-    private static (bool Ran, int Passed, List<string> Failed, List<object> Messages) ParseTrx(string path)
+    private static (bool Ran, int Passed, List<string> Failed, List<TestFailureMessage> Messages) ParseTrx(string path)
     {
         try
         {
@@ -670,7 +706,7 @@ public sealed class TestWorkflowService : ITestWorkflowService
 
             var passed = 0;
             var failed = new List<string>();
-            var messages = new List<object>();
+            var messages = new List<TestFailureMessage>();
 
             foreach (var result in document.Descendants(ns + "UnitTestResult"))
             {
@@ -684,7 +720,7 @@ public sealed class TestWorkflowService : ITestWorkflowService
                     if (messages.Count < 5)
                     {
                         var message = result.Descendants(ns + "Message").FirstOrDefault()?.Value;
-                        messages.Add(new { test = name, message = Trim(message ?? "(no message)", 500) });
+                        messages.Add(new TestFailureMessage(name, Trim(message ?? "(no message)", 500)));
                     }
                 }
             }
@@ -693,7 +729,7 @@ public sealed class TestWorkflowService : ITestWorkflowService
         }
         catch
         {
-            return (false, 0, new List<string>(), new List<object>());
+            return (false, 0, new List<string>(), new List<TestFailureMessage>());
         }
     }
 

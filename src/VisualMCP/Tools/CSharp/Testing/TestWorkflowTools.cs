@@ -12,7 +12,7 @@ public static class TestWorkflowTools
         "qualified name, or a fragment) or className, or a raw filter. The result is structured (TRX): passed, " +
         "failed, the failed test names and their messages — and the failures are RECORDED, so rerun_failed " +
         "re-runs exactly them. Resolves the test project automatically when the solution has one.")]
-    public static Task<object> RunTest(
+    public static Task<TestWorkflowResult> RunTest(
         ITestWorkflowService tests,
         [Description("Fully-qualified test name (or a fragment, matched with ~).")] string? testName = null,
         [Description("Test class name (all its tests).")] string? className = null,
@@ -26,7 +26,7 @@ public static class TestWorkflowTools
         "failures in .visualMCP/last-test-run.json. No argument to remember: the record is written by the " +
         "previous run and cleared by a green one. Each project re-runs its own failures unless projectName " +
         "names one. Returns the same structured result and updates the record.")]
-    public static Task<object> RerunFailed(
+    public static Task<TestWorkflowResult> RerunFailed(
         ITestWorkflowService tests,
         [Description("The test project, when it changed or the record is ambiguous.")] string? projectName = null,
         [Description("Timeout in seconds (default 300).")] int timeoutSeconds = 300)
@@ -38,7 +38,7 @@ public static class TestWorkflowTools
         "This is the semantic answer to 'which test should I run' — direct references only: a test that " +
         "reaches the symbol through another method or reflection is not traced (get_test_coverage_map says " +
         "whether the lines are covered at all). Read-only.")]
-    public static Task<object> TestsCoveringSymbol(
+    public static Task<TestWorkflowResult> TestsCoveringSymbol(
         ITestWorkflowService tests,
         [Description("The symbol name (method, property, type).")] string symbolName,
         [Description("Containing type, when the name is ambiguous.")] string? containingType = null,
@@ -51,7 +51,7 @@ public static class TestWorkflowTools
         "written into the test project. Compiler-gated: if the generated class would not compile (the project " +
         "does not reference xunit, or a name clashes) nothing is written and the errors are reported. Previewed " +
         "unless dryRun=false. The bodies assert nothing yet — they mark what to test.")]
-    public static Task<object> GenerateTests(
+    public static Task<TestWorkflowResult> GenerateTests(
         ITestWorkflowService tests,
         [Description("The type to test (simple or fully-qualified name).")] string typeName,
         [Description("The project that declares the type, when the name is ambiguous.")] string? projectName = null,
@@ -67,7 +67,7 @@ public static class TestWorkflowTools
         "Roslyn (tests_covering_symbol), their names become a dotnet test filter, and the run returns the TRX " +
         "result. It is the 'run the covering test' action — a symbol no test references is answered with that " +
         "sentence instead of an empty run.")]
-    public static Task<object> RunCoveringTests(
+    public static Task<TestWorkflowResult> RunCoveringTests(
         ITestWorkflowService tests,
         [Description("The symbol name (method, property, type).")] string symbolName,
         [Description("Containing type, when the name is ambiguous.")] string? containingType = null,
@@ -81,7 +81,7 @@ public static class TestWorkflowTools
         "the symbols those files declare are looked up, and the test methods that reference them are returned " +
         "with a ready run_test filter. It names them and prints the command; it does not run them. Direct " +
         "references only — a test that reaches the change indirectly is not listed.")]
-    public static Task<object> TestImpactAnalysis(
+    public static Task<TestWorkflowResult> TestImpactAnalysis(
         ITestWorkflowService tests,
         [Description("The git ref to compare against (default HEAD).")] string? baseRef = null,
         [Description("Only this project (exact name).")] string? projectName = null,

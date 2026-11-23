@@ -41,7 +41,7 @@ public sealed class TestWorkflowTests
         using var scope = workspace;
         var service = new TestWorkflowService(workspace);
 
-        var result = ResultAssert.Json(await service.TestsCoveringSymbolAsync("Add", "Calculator", 20));
+        var result = ResultAssert.Wire(await service.TestsCoveringSymbolAsync("Add", "Calculator", 20));
         Assert.Equal(1, result.GetProperty("count").GetInt32());
 
         var test = result.GetProperty("coveringTests")[0];
@@ -66,7 +66,7 @@ public sealed class TestWorkflowTests
         using var scope = workspace;
         var service = new TestWorkflowService(workspace);
 
-        var result = ResultAssert.Json(await service.TestsCoveringSymbolAsync("Add", null, 20));
+        var result = ResultAssert.Wire(await service.TestsCoveringSymbolAsync("Add", null, 20));
         Assert.Contains("Ambiguous", result.GetProperty("error").GetString());
     }
 
@@ -80,7 +80,7 @@ public sealed class TestWorkflowTests
         using var scope = workspace;
         var service = new TestWorkflowService(workspace);
 
-        var result = ResultAssert.Json(await service.GenerateTestsAsync("Calculator", null, "Probe", null, dryRun: false));
+        var result = ResultAssert.Wire(await service.GenerateTestsAsync("Calculator", null, "Probe", null, dryRun: false));
         Assert.Equal("CalculatorTests", result.GetProperty("generated").GetString());
         Assert.Equal(1, result.GetProperty("tests").GetInt32());
         Assert.True(result.GetProperty("applied").GetBoolean());
@@ -105,7 +105,7 @@ public sealed class TestWorkflowTests
         using var scope = workspace;
         var service = new TestWorkflowService(workspace);
 
-        var result = ResultAssert.Json(await service.GenerateTestsAsync("Calculator", null, "Probe", null, dryRun: true));
+        var result = ResultAssert.Wire(await service.GenerateTestsAsync("Calculator", null, "Probe", null, dryRun: true));
         Assert.Contains("Refused", result.GetProperty("error").GetString());
         Assert.False(File.Exists(Path.Combine(workspace.RootDirectory, "CalculatorTests.cs")));
     }

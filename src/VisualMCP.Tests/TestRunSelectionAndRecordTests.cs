@@ -130,7 +130,7 @@ public sealed class TestRunSelectionAndRecordTests : IDisposable
         TestRunRecordStore.Write(_workspace.RootDirectory, []);
         var service = new TestWorkflowService(_workspace);
 
-        var result = ResultAssert.Json(await service.RerunFailedAsync(null, 10));
+        var result = ResultAssert.Wire(await service.RerunFailedAsync(null, 10));
 
         Assert.Contains("No failed tests are recorded", result.GetProperty("error").GetString());
     }
@@ -160,7 +160,7 @@ public sealed class TestRunSelectionAndRecordTests : IDisposable
         File.WriteAllText(workspace.PathOf("Calculator.cs"),
             "namespace App; internal class Calculator { public int Divide(int a, int b) => b == 0 ? 0 : a / b; }");
 
-        var impact = ResultAssert.Json(await new TestWorkflowService(workspace).ImpactAnalysisAsync());
+        var impact = ResultAssert.Wire(await new TestWorkflowService(workspace).ImpactAnalysisAsync());
 
         Assert.Equal(1, impact.GetProperty("count").GetInt32());
         Assert.Equal("FullyQualifiedName~Divide_by_zero_throws", impact.GetProperty("filter").GetString());
