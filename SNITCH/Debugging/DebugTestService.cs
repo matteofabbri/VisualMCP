@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Snitch.Languages.CSharp.Testing;
 using Snitch.Workspace;
@@ -25,10 +24,10 @@ public sealed record DebugTestRequest(
 /// </summary>
 public interface IDebugTestService
 {
-    Task<object> DebugTestAsync(DebugTestRequest request);
+    Task<DebugSessionResult> DebugTestAsync(DebugTestRequest request);
 
     /// <summary>What the test host printed so far (the test results arrive there, not on the DAP channel).</summary>
-    object Output(string sessionId, int lines);
+    DebugSessionResult Output(string sessionId, int lines);
 }
 
 public sealed class DebugTestService : IDebugTestService
@@ -49,14 +48,17 @@ public sealed class DebugTestService : IDebugTestService
         _debugger = debugger;
     }
 
-    public async Task<object> DebugTestAsync(DebugTestRequest request)
+    public async Task<DebugSessionResult> DebugTestAsync(DebugTestRequest request)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new { error = "No C# solution could be auto-loaded from the working directory. Call load_solution first." };
+            return new DebugTestStartResult
+            {
+                Error = "No C# solution could be auto-loaded from the working directory. Call load_solution first.",
+            };
 
         var project = TestSuiteRunner.ResolveTestProject(solution, request.ProjectName, out var resolveError);
-        if (project is null) return new { error = resolveError };
+        if (project is null) return new DebugTestStartResult { Error = resolveError };
 
         var filter = TestSuiteRunner.ComposeFilter(request.TestName, request.ClassName, request.Filter);
         var startTimeout = Math.Clamp(request.StartTimeoutSeconds < 5 ? 60 : request.StartTimeoutSeconds, 5, 600);
@@ -87,7 +89,10 @@ public sealed class DebugTestService : IDebugTestService
         try { process = Process.Start(start)!; }
         catch (Exception exception)
         {
-            return new { error = $"Could not start 'dotnet test': {exception.Message}" };
+            return new DebugTestStartResult
+            {
+                Error = $"Could not start 'dotnet test': {exception.Message}",
+            };
         }
 
         var output = new ConcurrentQueue<string>();
@@ -110,42 +115,41 @@ public sealed class DebugTestService : IDebugTestService
             var reason = exception is OperationCanceledException
                 ? $"The test host did not announce itself within {startTimeout}s."
                 : $"The test run ended before a test host announced itself: {exception.Message}";
-            return new
+            return new DebugTestStartResult
             {
-                error = reason,
-                hint = "VSTEST_HOST_DEBUG is honoured by VSTest; if the SDK or an adapter ignores it, debug the test " +
+                Error = reason,
+                Hint = "VSTEST_HOST_DEBUG is honoured by VSTest; if the SDK or an adapter ignores it, debug the test " +
                        "project's testhost by launching it under debug_launch, or run the test without the debugger first.",
-                filter,
-                output = Tail(output, 60),
+                Filter = filter,
+                Output = Tail(output, 60),
             };
         }
 
         var attach = await _debugger.AttachAsync(pid, waitForStopSeconds: request.Breakpoints is { Length: > 0 } ? 5 : 0);
-        var attachJson = JsonSerializer.SerializeToElement(attach);
-        if (attachJson.TryGetProperty("error", out var attachError))
+        if (attach.Error is { } attachError)
         {
             Kill(process);
-            return new
+            return new DebugTestStartResult
             {
-                error = attachError.GetString(),
-                hint = attachJson.TryGetProperty("hint", out var hint) ? hint.GetString() : "Call debug_install first.",
-                testProcessId = pid,
-                output = Tail(output, 40),
+                Error = attachError,
+                Hint = attach.Hint ?? "Call debug_install first.",
+                TestProcessId = pid,
+                Output = Tail(output, 40),
             };
         }
 
-        var sessionId = attachJson.TryGetProperty("sessionId", out var id) ? id.GetString() : null;
+        var sessionId = attach.SessionId;
         if (string.IsNullOrWhiteSpace(sessionId))
         {
             Kill(process);
-            return new { error = "The adapter attached without a session id.", attach };
+            return new DebugTestStartResult { Error = "The adapter attached without a session id.", Attach = attach };
         }
 
         Running[sessionId] = new RunningTest(process, output);
         process.EnableRaisingEvents = true;
         process.Exited += (_, _) => Running.TryRemove(sessionId, out _);
 
-        var breakpoints = new List<object>();
+        var breakpoints = new List<DebugBreakpointReport>();
         if (request.Breakpoints is { Length: > 0 })
         {
             foreach (var group in request.Breakpoints
@@ -159,42 +163,45 @@ public sealed class DebugTestService : IDebugTestService
         var continued = request.Breakpoints is { Length: > 0 } && stopWait > 0
             ? await _debugger.ContinueAsync(sessionId, null, stopWait)
             : null;
-        var continuedJson = continued is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(continued);
-        var stopLocation = continuedJson is { } json && json.TryGetProperty("stopLocation", out var location)
-            ? location.GetString()
-            : null;
 
-        return new
+        return new DebugTestStartResult
         {
-            sessionId,
-            testProcessId = pid,
-            project = project.Name,
-            filter = filter ?? "all tests",
-            breakpoints,
-            continued,
-            state = attachJson.TryGetProperty("state", out var state) ? state.GetString() : null,
-            stopLocation,
-            output = Tail(output, 40),
-            note = "The test host is attached and running. Call debug_test with sessionId to read what it printed " +
+            SessionId = sessionId,
+            TestProcessId = pid,
+            Project = project.Name,
+            Filter = filter ?? "all tests",
+            Breakpoints = breakpoints,
+            Continued = continued,
+            State = attach.State,
+            StopLocation = continued?.StopLocation,
+            Output = Tail(output, 40),
+            Note = "The test host is attached and running. Call debug_test with sessionId to read what it printed " +
                    "(the test results go to the VSTest console, not the debug channel), and the debug_* tools to " +
                    "inspect or step the session.",
         };
     }
 
-    public object Output(string sessionId, int lines)
+    public DebugSessionResult Output(string sessionId, int lines)
     {
-        if (string.IsNullOrWhiteSpace(sessionId)) return new { error = "A sessionId is required." };
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return new DebugTestOutputResult { Error = "A sessionId is required." };
+
         if (!Running.TryGetValue(sessionId, out var running))
-            return new { error = $"No test run is known for session '{sessionId}'.", hint = "debug_sessions lists live sessions." };
+            return new DebugTestOutputResult
+            {
+                Error = $"No test run is known for session '{sessionId}'.",
+                Hint = "debug_sessions lists live sessions.",
+                SessionId = sessionId,
+            };
 
         var count = Math.Clamp(lines < 1 ? 100 : lines, 1, 500);
         var all = running.Output.ToArray();
-        return new
+        return new DebugTestOutputResult
         {
-            sessionId,
-            running = !running.Process.HasExited,
-            exitCode = running.Process.HasExited ? running.Process.ExitCode : (int?)null,
-            lines = all.TakeLast(count).ToList(),
+            SessionId = sessionId,
+            Running = !running.Process.HasExited,
+            ExitCode = running.Process.HasExited ? running.Process.ExitCode : (int?)null,
+            Lines = all.TakeLast(count).ToList(),
         };
     }
 

@@ -76,7 +76,7 @@ public static class TestWorkflowExtrasTools
         "(debug_stack, debug_variables, debug_continue). Pass sessionId alone to read what the test host printed so " +
         "far (the test results arrive there, not on the debug channel). Requires debug_install once. Slow: it builds " +
         "and starts a test host.")]
-    public static Task<object> DebugTest(
+    public static Task<DebugSessionResult> DebugTest(
         IDebugTestService service,
         [Description("Optional: the test project. Omit when the solution has exactly one test project.")] string? projectName = null,
         [Description("Optional: a test name (fragment or fully qualified).")] string? testName = null,
