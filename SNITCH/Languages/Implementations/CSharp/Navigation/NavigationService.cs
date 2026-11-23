@@ -7,13 +7,13 @@ namespace Snitch.Languages.CSharp.Navigation;
 
 public interface INavigationService
 {
-    Task<object> FindSymbolAsync(string symbolName, bool partialMatch, bool fuzzy = true);
-    Task<object> FindReferencesAsync(string symbolName, string? kind);
-    Task<object> FindImplementationsAsync(string interfaceName);
-    Task<object> FindCallersAsync(string symbolName, string? containingType);
-    Task<object> FindDerivedTypesAsync(string typeName, bool transitive);
-    Task<object> GetTypeMembersAsync(string typeName, bool includeInherited);
-    Task<object> GetSymbolInfoAsync(string filePath, int line, int column);
+    Task<FindSymbolResult> FindSymbolAsync(string symbolName, bool partialMatch, bool fuzzy = true);
+    Task<FindReferencesResult> FindReferencesAsync(string symbolName, string? kind);
+    Task<FindImplementationsResult> FindImplementationsAsync(string interfaceName);
+    Task<FindCallersResult> FindCallersAsync(string symbolName, string? containingType);
+    Task<FindDerivedTypesResult> FindDerivedTypesAsync(string typeName, bool transitive);
+    Task<GetTypeMembersResult> GetTypeMembersAsync(string typeName, bool includeInherited);
+    Task<SymbolInfoResult> GetSymbolInfoAsync(string filePath, int line, int column);
 }
 
 public sealed class NavigationService : INavigationService
@@ -21,22 +21,22 @@ public sealed class NavigationService : INavigationService
     private readonly IRoslynWorkspace _workspace;
     public NavigationService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    private async Task<(Microsoft.CodeAnalysis.Solution? sln, object? err)> SolutionAsync()
+    private async Task<(Microsoft.CodeAnalysis.Solution? sln, string? err)> SolutionAsync()
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return (null, new { error = "No C# solution could be auto-located from the working directory. Provide an explicit path to the .sln/.slnx." });
+            return (null, "No C# solution could be auto-located from the working directory. Provide an explicit path to the .sln/.slnx.");
         return (solution, null);
     }
 
     // ── find_symbol ───────────────────────────────────────────────────────────
-    public async Task<object> FindSymbolAsync(string symbolName, bool partialMatch, bool fuzzy = true)
+    public async Task<FindSymbolResult> FindSymbolAsync(string symbolName, bool partialMatch, bool fuzzy = true)
     {
         var (solution, err) = await SolutionAsync();
-        if (err is not null) return err;
+        if (err is not null) return new FindSymbolResult { Error = err };
 
         if (string.IsNullOrWhiteSpace(symbolName))
-            return new { error = "A symbol name is required." };
+            return new FindSymbolResult { Error = "A symbol name is required." };
 
         var collected = new Dictionary<string, (ISymbol Symbol, int Rank, bool Generated)>(StringComparer.Ordinal);
 
@@ -106,37 +106,35 @@ public sealed class NavigationService : INavigationService
             {
                 var symbol = entry.Symbol;
                 var loc = symbol.Locations.FirstOrDefault(location => location.IsInSource);
-                return new
-                {
-                    name = symbol.Name,
-                    kind = symbol.Kind.ToString(),
-                    containingType = symbol.ContainingType?.ToDisplayString(),
-                    containingNamespace = symbol.ContainingNamespace?.ToDisplayString(),
-                    fullyQualifiedName = symbol.ToDisplayString(),
-                    file = loc?.SourceTree?.FilePath,
-                    line = loc?.GetLineSpan().StartLinePosition.Line + 1,
-                    generated = entry.Generated,
-                    matchKind = entry.Rank switch
+                return new NavigationSymbolRow(
+                    symbol.Name,
+                    symbol.Kind.ToString(),
+                    symbol.ContainingType?.ToDisplayString(),
+                    symbol.ContainingNamespace?.ToDisplayString(),
+                    symbol.ToDisplayString(),
+                    loc?.SourceTree?.FilePath,
+                    loc?.GetLineSpan().StartLinePosition.Line + 1,
+                    entry.Generated,
+                    entry.Rank switch
                     {
                         4 => "exact",
                         3 => "prefix",
                         2 => "camelHumps",
                         1 => "contains",
                         _ => "fuzzy",
-                    },
-                };
+                    });
             })
             .ToList();
 
-        return new
+        return new FindSymbolResult
         {
-            symbolName,
-            partialMatch,
-            camelHumps = symbolName.Count(char.IsUpper) >= 2,
-            fuzzyFallback,
-            matchCount = matches.Count,
-            matches,
-            hint = fuzzyFallback && matches.Count == 0
+            SymbolName = symbolName,
+            PartialMatch = partialMatch,
+            CamelHumps = symbolName.Count(char.IsUpper) >= 2,
+            FuzzyFallback = fuzzyFallback,
+            MatchCount = matches.Count,
+            Matches = matches,
+            Hint = fuzzyFallback && matches.Count == 0
                 ? "No declaration matched, even approximately. Check the spelling, or search the text with text_index."
                 : null,
         };
@@ -160,10 +158,10 @@ public sealed class NavigationService : INavigationService
     }
 
     // ── find_references ───────────────────────────────────────────────────────
-    public async Task<object> FindReferencesAsync(string symbolName, string? kind)
+    public async Task<FindReferencesResult> FindReferencesAsync(string symbolName, string? kind)
     {
         var (solution, err) = await SolutionAsync();
-        if (err is not null) return err;
+        if (err is not null) return new FindReferencesResult { Error = err };
 
         var declarations = await SymbolFinder.FindSourceDeclarationsAsync(
             solution!, name => name.Equals(symbolName, StringComparison.OrdinalIgnoreCase), SymbolFilter.All);
@@ -172,33 +170,33 @@ public sealed class NavigationService : INavigationService
             declarations = declarations.Where(s => s.Kind.ToString().Equals(kind, StringComparison.OrdinalIgnoreCase));
 
         var symbols = declarations.ToList();
-        if (symbols.Count == 0) return new { error = $"No symbol named '{symbolName}' found." };
+        if (symbols.Count == 0)
+            return new FindReferencesResult { Error = $"No symbol named '{symbolName}' found." };
 
-        var results = new List<object>();
+        var results = new List<ReferenceGroup>();
         foreach (var symbol in symbols)
         {
             var refs = await SymbolFinder.FindReferencesAsync(symbol, solution!);
             foreach (var refGroup in refs)
             {
-                var locations = refGroup.Locations.Select(l => new
-                {
+                var locations = refGroup.Locations.Select(l => new ReferenceLocation(
                     l.Document.FilePath,
-                    Line     = l.Location.GetLineSpan().StartLinePosition.Line + 1,
-                    Column   = l.Location.GetLineSpan().StartLinePosition.Character + 1,
-                }).OrderBy(l => l.FilePath).ThenBy(l => l.Line).ToList();
+                    l.Location.GetLineSpan().StartLinePosition.Line + 1,
+                    l.Location.GetLineSpan().StartLinePosition.Character + 1))
+                    .OrderBy(l => l.FilePath).ThenBy(l => l.Line).ToList();
 
-                results.Add(new { Symbol = symbol.ToDisplayString(), Kind = symbol.Kind.ToString(), RefCount = locations.Count, References = locations });
+                results.Add(new ReferenceGroup(symbol.ToDisplayString(), symbol.Kind.ToString(), locations.Count, locations));
             }
         }
 
-        return new { symbolName, symbolsFound = symbols.Count, results };
+        return new FindReferencesResult { SymbolName = symbolName, SymbolsFound = symbols.Count, Results = results };
     }
 
     // ── find_implementations ──────────────────────────────────────────────────
-    public async Task<object> FindImplementationsAsync(string interfaceName)
+    public async Task<FindImplementationsResult> FindImplementationsAsync(string interfaceName)
     {
         var (solution, err) = await SolutionAsync();
-        if (err is not null) return err;
+        if (err is not null) return new FindImplementationsResult { Error = err };
 
         var candidates = await SymbolFinder.FindSourceDeclarationsAsync(
             solution!,
@@ -206,51 +204,54 @@ public sealed class NavigationService : INavigationService
             SymbolFilter.Type);
 
         var interfaces = candidates.OfType<INamedTypeSymbol>().Where(s => s.TypeKind == TypeKind.Interface).ToList();
-        if (interfaces.Count == 0) return new { error = $"No interface named '{interfaceName}' found in the loaded solution." };
+        if (interfaces.Count == 0)
+            return new FindImplementationsResult
+            {
+                Error = $"No interface named '{interfaceName}' found in the loaded solution.",
+            };
 
-        var results = new List<object>();
+        var results = new List<InterfaceImplementationRow>();
         foreach (var iface in interfaces)
         {
             var implementors = await SymbolFinder.FindImplementationsAsync(iface, solution!);
-            var typeResults = new List<object>();
+            var typeResults = new List<InterfaceImplementor>();
             foreach (var impl in implementors.OfType<INamedTypeSymbol>())
             {
                 var loc = impl.Locations.FirstOrDefault(l => l.IsInSource);
-                var memberImpls = new List<object>();
+                var memberImpls = new List<InterfaceMemberImplementation>();
                 foreach (var ifaceMember in iface.GetMembers())
                 {
                     var implMember = impl.FindImplementationForInterfaceMember(ifaceMember);
                     if (implMember is null) continue;
                     var mLoc = implMember.Locations.FirstOrDefault(l => l.IsInSource);
-                    memberImpls.Add(new
-                    {
-                        InterfaceMember = ifaceMember.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        ImplementingMember = implMember.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    memberImpls.Add(new InterfaceMemberImplementation(
+                        ifaceMember.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        implMember.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
                         mLoc?.SourceTree?.FilePath,
-                        Line = mLoc?.GetLineSpan().StartLinePosition.Line + 1,
-                        IsExplicit = IsExplicitImplementation(implMember),
-                    });
+                        mLoc?.GetLineSpan().StartLinePosition.Line + 1,
+                        IsExplicitImplementation(implMember)));
                 }
-                typeResults.Add(new
-                {
-                    Name = impl.ToDisplayString(),
-                    Kind = impl.TypeKind.ToString(),
+                typeResults.Add(new InterfaceImplementor(
+                    impl.ToDisplayString(),
+                    impl.TypeKind.ToString(),
                     loc?.SourceTree?.FilePath,
-                    Line = loc?.GetLineSpan().StartLinePosition.Line + 1,
-                    MemberImplementations = memberImpls,
-                });
+                    loc?.GetLineSpan().StartLinePosition.Line + 1,
+                    memberImpls));
             }
-            results.Add(new
-            {
-                Interface = iface.ToDisplayString(),
+            results.Add(new InterfaceImplementationRow(
+                iface.ToDisplayString(),
                 iface.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree?.FilePath,
-                MemberCount = iface.GetMembers().Length,
-                ImplementorCount = typeResults.Count,
-                Implementors = typeResults,
-            });
+                iface.GetMembers().Length,
+                typeResults.Count,
+                typeResults));
         }
 
-        return new { interfaceName, matchedInterfaces = results.Count, results };
+        return new FindImplementationsResult
+        {
+            InterfaceName = interfaceName,
+            MatchedInterfaces = results.Count,
+            Results = results,
+        };
     }
 
     private static bool IsExplicitImplementation(ISymbol symbol) => symbol switch
@@ -265,54 +266,54 @@ public sealed class NavigationService : INavigationService
         name.Length > 1 && name[0] == 'I' && char.IsUpper(name[1]) ? name[1..] : name;
 
     // ── find_callers ──────────────────────────────────────────────────────────
-    public async Task<object> FindCallersAsync(string symbolName, string? containingType)
+    public async Task<FindCallersResult> FindCallersAsync(string symbolName, string? containingType)
     {
         var (solution, err) = await SolutionAsync();
-        if (err is not null) return err;
+        if (err is not null) return new FindCallersResult { Error = err };
 
         var candidates = await SymbolFinder.FindSourceDeclarationsAsync(
             solution!, name => name.Equals(symbolName, StringComparison.OrdinalIgnoreCase), SymbolFilter.Member);
 
         var symbols = candidates.Where(s => containingType is null || (s.ContainingType?.Name.Equals(containingType, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
-        if (symbols.Count == 0) return new { error = $"No member named '{symbolName}' found." };
+        if (symbols.Count == 0) return new FindCallersResult { Error = $"No member named '{symbolName}' found." };
 
-        var results = new List<object>();
+        var results = new List<CallerGroup>();
         foreach (var symbol in symbols)
         {
             var callers = await SymbolFinder.FindCallersAsync(symbol, solution!);
             var callerList = callers.Where(c => c.IsDirect).Select(c =>
             {
                 var callerLoc = c.CallingSymbol.Locations.FirstOrDefault(l => l.IsInSource);
-                var callSites = c.Locations.Select(l => new { l.SourceTree?.FilePath, Line = l.GetLineSpan().StartLinePosition.Line + 1 }).ToList();
-                return new
-                {
-                    Caller = c.CallingSymbol.ToDisplayString(),
-                    CallerKind = c.CallingSymbol.Kind.ToString(),
+                var callSites = c.Locations.Select(l => new CallSite(
+                    l.SourceTree?.FilePath,
+                    l.GetLineSpan().StartLinePosition.Line + 1)).ToList();
+                return new CallerRow(
+                    c.CallingSymbol.ToDisplayString(),
+                    c.CallingSymbol.Kind.ToString(),
                     callerLoc?.SourceTree?.FilePath,
-                    Line = callerLoc?.GetLineSpan().StartLinePosition.Line + 1,
-                    CallSites = callSites,
-                };
+                    callerLoc?.GetLineSpan().StartLinePosition.Line + 1,
+                    callSites);
             }).OrderBy(c => c.Caller).ToList();
 
-            results.Add(new { Symbol = symbol.ToDisplayString(), Kind = symbol.Kind.ToString(), CallerCount = callerList.Count, Callers = callerList });
+            results.Add(new CallerGroup(symbol.ToDisplayString(), symbol.Kind.ToString(), callerList.Count, callerList));
         }
 
-        return new { symbolName, matchCount = results.Count, results };
+        return new FindCallersResult { SymbolName = symbolName, MatchCount = results.Count, Results = results };
     }
 
     // ── find_derived_types ────────────────────────────────────────────────────
-    public async Task<object> FindDerivedTypesAsync(string typeName, bool transitive)
+    public async Task<FindDerivedTypesResult> FindDerivedTypesAsync(string typeName, bool transitive)
     {
         var (solution, err) = await SolutionAsync();
-        if (err is not null) return err;
+        if (err is not null) return new FindDerivedTypesResult { Error = err };
 
         var candidates = await SymbolFinder.FindSourceDeclarationsAsync(
             solution!, name => name.Equals(typeName, StringComparison.OrdinalIgnoreCase), SymbolFilter.Type);
 
         var types = candidates.OfType<INamedTypeSymbol>().ToList();
-        if (types.Count == 0) return new { error = $"Type '{typeName}' not found in the loaded solution." };
+        if (types.Count == 0) return new FindDerivedTypesResult { Error = $"Type '{typeName}' not found in the loaded solution." };
 
-        var results = new List<object>();
+        var results = new List<DerivedTypesRow>();
         foreach (var type in types)
         {
             IEnumerable<INamedTypeSymbol> derived = type.TypeKind == TypeKind.Interface
@@ -322,72 +323,72 @@ public sealed class NavigationService : INavigationService
             var derivedList = derived.Select(d =>
             {
                 var loc = d.Locations.FirstOrDefault(l => l.IsInSource);
-                return new
-                {
-                    Name = d.ToDisplayString(),
-                    Kind = d.TypeKind.ToString(),
-                    Accessibility = d.DeclaredAccessibility.ToString(),
+                return new DerivedTypeRow(
+                    d.ToDisplayString(),
+                    d.TypeKind.ToString(),
+                    d.DeclaredAccessibility.ToString(),
                     d.IsAbstract,
                     d.IsSealed,
                     loc?.SourceTree?.FilePath,
-                    Line = loc?.GetLineSpan().StartLinePosition.Line + 1,
-                };
+                    loc?.GetLineSpan().StartLinePosition.Line + 1);
             }).OrderBy(d => d.Name).ToList();
 
-            results.Add(new { BaseType = type.ToDisplayString(), Kind = type.TypeKind.ToString(), DerivedCount = derivedList.Count, Transitive = transitive, DerivedTypes = derivedList });
+            results.Add(new DerivedTypesRow(
+                type.ToDisplayString(),
+                type.TypeKind.ToString(),
+                derivedList.Count,
+                transitive,
+                derivedList));
         }
 
-        return new { typeName, matchCount = results.Count, results };
+        return new FindDerivedTypesResult { TypeName = typeName, MatchCount = results.Count, Results = results };
     }
 
     // ── get_type_members ──────────────────────────────────────────────────────
-    public async Task<object> GetTypeMembersAsync(string typeName, bool includeInherited)
+    public async Task<GetTypeMembersResult> GetTypeMembersAsync(string typeName, bool includeInherited)
     {
         var (solution, err) = await SolutionAsync();
-        if (err is not null) return err;
+        if (err is not null) return new GetTypeMembersResult { Error = err };
 
         var candidates = await SymbolFinder.FindSourceDeclarationsAsync(
             solution!, name => name.Equals(typeName, StringComparison.OrdinalIgnoreCase), SymbolFilter.Type);
 
         var types = candidates.OfType<INamedTypeSymbol>().ToList();
-        if (types.Count == 0) return new { error = $"Type '{typeName}' not found in the loaded solution." };
+        if (types.Count == 0) return new GetTypeMembersResult { Error = $"Type '{typeName}' not found in the loaded solution." };
 
         var results = types.Select(type =>
         {
             var members = (includeInherited ? type.GetMembers().Concat(GetInheritedMembers(type)) : type.GetMembers())
                 .Where(m => m.Kind != SymbolKind.NamedType)
-                .Select(m => new
-                {
+                .Select(m => new TypeMemberRow(
                     m.Name,
-                    Kind = m.Kind.ToString(),
-                    Signature = m.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    Accessibility = m.DeclaredAccessibility.ToString(),
+                    m.Kind.ToString(),
+                    m.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    m.DeclaredAccessibility.ToString(),
                     m.IsStatic,
                     m.IsAbstract,
                     m.IsOverride,
                     m.IsVirtual,
-                    XmlDoc = m.GetDocumentationCommentXml()?.Trim() is { Length: > 0 } d ? d : null,
+                    m.GetDocumentationCommentXml()?.Trim() is { Length: > 0 } d ? d : null,
                     m.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree?.FilePath,
-                    Line = m.Locations.FirstOrDefault(l => l.IsInSource)?.GetLineSpan().StartLinePosition.Line + 1,
-                }).OrderBy(m => m.Kind).ThenBy(m => m.Name).ToList();
+                    m.Locations.FirstOrDefault(l => l.IsInSource)?.GetLineSpan().StartLinePosition.Line + 1))
+                .OrderBy(m => m.Kind).ThenBy(m => m.Name).ToList();
 
             var loc = type.Locations.FirstOrDefault(l => l.IsInSource);
-            return new
-            {
-                Type = type.ToDisplayString(),
-                Kind = type.TypeKind.ToString(),
-                Accessibility = type.DeclaredAccessibility.ToString(),
-                BaseType = type.BaseType?.ToDisplayString(),
-                Interfaces = type.Interfaces.Select(i => i.ToDisplayString()).ToList(),
-                XmlDoc = type.GetDocumentationCommentXml()?.Trim() is { Length: > 0 } d ? d : null,
+            return new TypeMembersRow(
+                type.ToDisplayString(),
+                type.TypeKind.ToString(),
+                type.DeclaredAccessibility.ToString(),
+                type.BaseType?.ToDisplayString(),
+                type.Interfaces.Select(i => i.ToDisplayString()).ToList(),
+                type.GetDocumentationCommentXml()?.Trim() is { Length: > 0 } doc ? doc : null,
                 loc?.SourceTree?.FilePath,
-                Line = loc?.GetLineSpan().StartLinePosition.Line + 1,
-                MemberCount = members.Count,
-                Members = members,
-            };
+                loc?.GetLineSpan().StartLinePosition.Line + 1,
+                members.Count,
+                members);
         }).ToList();
 
-        return new { typeName, matchCount = results.Count, results };
+        return new GetTypeMembersResult { TypeName = typeName, MatchCount = results.Count, Results = results };
     }
 
     private static IEnumerable<ISymbol> GetInheritedMembers(INamedTypeSymbol type)
@@ -401,18 +402,19 @@ public sealed class NavigationService : INavigationService
     }
 
     // ── get_symbol_info ───────────────────────────────────────────────────────
-    public async Task<object> GetSymbolInfoAsync(string filePath, int line, int column)
+    public async Task<SymbolInfoResult> GetSymbolInfoAsync(string filePath, int line, int column)
     {
         var (solution, err) = await SolutionAsync();
-        if (err is not null) return err;
+        if (err is not null) return new SymbolInfoResult { Error = err };
 
         var document = solution!.Projects.SelectMany(p => p.Documents)
             .FirstOrDefault(d => string.Equals(d.FilePath, Path.GetFullPath(filePath), StringComparison.OrdinalIgnoreCase));
-        if (document is null) return new { error = $"File '{filePath}' is not part of the loaded solution." };
+        if (document is null)
+            return new SymbolInfoResult { Error = $"File '{filePath}' is not part of the loaded solution." };
 
         var text = await document.GetTextAsync();
         if (line < 1 || line > text.Lines.Count)
-            return new { error = $"Line {line} is out of range (file has {text.Lines.Count} lines)." };
+            return new SymbolInfoResult { Error = $"Line {line} is out of range (file has {text.Lines.Count} lines)." };
 
         var textLine = text.Lines[line - 1];
         var col = Math.Clamp(column - 1, 0, Math.Max(0, textLine.End - textLine.Start - 1));
@@ -420,7 +422,8 @@ public sealed class NavigationService : INavigationService
 
         var root = await document.GetSyntaxRootAsync();
         var model = await document.GetSemanticModelAsync();
-        if (root is null || model is null) return new { error = "Could not get semantic model for this document." };
+        if (root is null || model is null)
+            return new SymbolInfoResult { Error = "Could not get semantic model for this document." };
 
         var token = root.FindToken(position);
         var node = token.Parent;
@@ -430,22 +433,34 @@ public sealed class NavigationService : INavigationService
         var symbol = declared ?? symInfo.Symbol ?? symInfo.CandidateSymbols.FirstOrDefault();
 
         if (symbol is null)
-            return new { filePath, line, column, tokenText = token.Text, info = "No symbol resolved at this position.", inferredType = typeInfo.Type?.ToDisplayString() };
+            return new SymbolInfoResult
+            {
+                FilePath = filePath,
+                Line = line,
+                Column = column,
+                TokenText = token.Text,
+                Info = "No symbol resolved at this position.",
+                InferredType = typeInfo.Type?.ToDisplayString(),
+            };
 
         var defLoc = symbol.Locations.FirstOrDefault(l => l.IsInSource);
-        return new
+        return new SymbolInfoResult
         {
-            filePath, line, column,
-            tokenText = token.Text,
-            symbol = symbol.ToDisplayString(),
-            kind = symbol.Kind.ToString(),
-            containingType = symbol.ContainingType?.ToDisplayString(),
-            containingNs = symbol.ContainingNamespace?.ToDisplayString(),
-            accessibility = symbol.DeclaredAccessibility.ToString(),
-            isStatic = symbol.IsStatic,
-            inferredType = typeInfo.Type?.ToDisplayString(),
-            xmlDoc = symbol.GetDocumentationCommentXml()?.Trim() is { Length: > 0 } d ? d : null,
-            definedAt = defLoc is null ? null : new { filePath = defLoc.SourceTree?.FilePath, line = defLoc.GetLineSpan().StartLinePosition.Line + 1 },
+            FilePath = filePath,
+            Line = line,
+            Column = column,
+            TokenText = token.Text,
+            Symbol = symbol.ToDisplayString(),
+            Kind = symbol.Kind.ToString(),
+            ContainingType = symbol.ContainingType?.ToDisplayString(),
+            ContainingNs = symbol.ContainingNamespace?.ToDisplayString(),
+            Accessibility = symbol.DeclaredAccessibility.ToString(),
+            IsStatic = symbol.IsStatic,
+            InferredType = typeInfo.Type?.ToDisplayString(),
+            XmlDoc = symbol.GetDocumentationCommentXml()?.Trim() is { Length: > 0 } d ? d : null,
+            DefinedAt = defLoc is null
+                ? null
+                : new SymbolLocation(defLoc.SourceTree?.FilePath, defLoc.GetLineSpan().StartLinePosition.Line + 1),
         };
     }
 }

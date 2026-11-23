@@ -36,12 +36,12 @@ public sealed class NavigationExtrasTests
         using var scope = workspace;
         var navigation = new NavigationService(workspace);
 
-        var humps = ResultAssert.Json(await navigation.FindSymbolAsync("CPS", false));
+        var humps = ResultAssert.Wire(await navigation.FindSymbolAsync("CPS", false));
         var humpsMatch = humps.GetProperty("matches").EnumerateArray()
             .First(match => match.GetProperty("name").GetString() == "CheckParameterSafety");
         Assert.Equal("camelHumps", humpsMatch.GetProperty("matchKind").GetString());
 
-        var exact = ResultAssert.Json(await navigation.FindSymbolAsync("LevelTwo", false));
+        var exact = ResultAssert.Wire(await navigation.FindSymbolAsync("LevelTwo", false));
         Assert.Equal("exact", exact.GetProperty("matches")[0].GetProperty("matchKind").GetString());
     }
 
@@ -52,7 +52,7 @@ public sealed class NavigationExtrasTests
         using var scope = workspace;
         var navigation = new NavigationService(workspace);
 
-        var result = ResultAssert.Json(await navigation.FindSymbolAsync("ChkPrmSfty", false));
+        var result = ResultAssert.Wire(await navigation.FindSymbolAsync("ChkPrmSfty", false));
 
         Assert.True(result.GetProperty("fuzzyFallback").GetBoolean());
         var match = result.GetProperty("matches").EnumerateArray()
@@ -67,7 +67,7 @@ public sealed class NavigationExtrasTests
         using var scope = workspace;
         var navigation = new NavigationService(workspace);
 
-        var result = ResultAssert.Json(await navigation.FindSymbolAsync("ChkPrmSfty", false, fuzzy: false));
+        var result = ResultAssert.Wire(await navigation.FindSymbolAsync("ChkPrmSfty", false, fuzzy: false));
 
         Assert.False(result.GetProperty("fuzzyFallback").GetBoolean());
         Assert.Equal(0, result.GetProperty("matchCount").GetInt32());

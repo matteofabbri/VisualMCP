@@ -16,7 +16,7 @@ public static class FindSymbolTool
         "emits is found too (its tree is in the compilation but in no project document) and reported with " +
         "generated=true. " +
         "The working-directory solution auto-loads on first use.")]
-    public static Task<object> FindSymbol(
+    public static Task<FindSymbolResult> FindSymbol(
         INavigationService nav,
         [Description("Symbol name to search for (supports partial/contains match)")] string symbolName,
         [Description("If true, matches any symbol whose name contains symbolName; if false (default), matches the exact name")] bool partialMatch = false,
