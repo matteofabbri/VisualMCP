@@ -175,17 +175,17 @@ public sealed class TestWorkflowExtrasTests
         using var workspace = FakeWorkspace.Create(("C.cs", "namespace Probe; internal class C { }"));
         var service = new ContinuousTestingService(workspace);
 
-        var started = ResultAssert.Json(await service.StartAsync(2, null, null));
+        var started = ResultAssert.Wire(await service.StartAsync(2, null, null));
         Assert.True(started.GetProperty("running").GetBoolean());
 
-        var status = ResultAssert.Json(service.Status());
+        var status = ResultAssert.Wire(service.Status());
         Assert.True(status.GetProperty("running").GetBoolean());
         Assert.Equal(2, status.GetProperty("intervalSeconds").GetInt32());
 
-        var stopped = ResultAssert.Json(await service.StopAsync());
+        var stopped = ResultAssert.Wire(await service.StopAsync());
         Assert.False(stopped.GetProperty("running").GetBoolean());
 
-        var after = ResultAssert.Json(service.Status());
+        var after = ResultAssert.Wire(service.Status());
         Assert.False(after.GetProperty("running").GetBoolean());
     }
 

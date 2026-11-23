@@ -9,10 +9,10 @@ namespace Snitch.Languages.CSharp.Testing;
 /// </summary>
 public interface IContinuousTestingService
 {
-    Task<object> StartAsync(int intervalSeconds, string? projectName, string? testFilter, CancellationToken cancellationToken = default);
-    Task<object> StopAsync(CancellationToken cancellationToken = default);
-    object Status();
-    Task<object> RunNowAsync(string? projectName, string? testFilter, int timeoutSeconds, CancellationToken cancellationToken = default);
+    Task<ContinuousTestingResult> StartAsync(int intervalSeconds, string? projectName, string? testFilter, CancellationToken cancellationToken = default);
+    Task<ContinuousTestingResult> StopAsync(CancellationToken cancellationToken = default);
+    ContinuousTestingResult Status();
+    Task<ContinuousTestingResult> RunNowAsync(string? projectName, string? testFilter, int timeoutSeconds, CancellationToken cancellationToken = default);
 }
 
 public sealed class ContinuousTestingService : IContinuousTestingService
@@ -34,11 +34,16 @@ public sealed class ContinuousTestingService : IContinuousTestingService
 
     public ContinuousTestingService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public Task<object> StartAsync(
+    public Task<ContinuousTestingResult> StartAsync(
         int intervalSeconds, string? projectName, string? testFilter, CancellationToken cancellationToken = default)
     {
         if (_running)
-            return Task.FromResult<object>(new { running = true, intervalSeconds = _intervalSeconds, note = "Already running." });
+            return Task.FromResult<ContinuousTestingResult>(new ContinuousTestingLoopResult
+            {
+                Running = true,
+                IntervalSeconds = _intervalSeconds,
+                Note = "Already running.",
+            });
 
         var interval = Math.Clamp(intervalSeconds < 2 ? 10 : intervalSeconds, 2, 600);
         _intervalSeconds = interval;
@@ -46,21 +51,22 @@ public sealed class ContinuousTestingService : IContinuousTestingService
         _running = true;
         _loopTask = Task.Run(() => LoopAsync(interval, projectName, testFilter, _loop.Token), CancellationToken.None);
 
-        return Task.FromResult<object>(new
+        return Task.FromResult<ContinuousTestingResult>(new ContinuousTestingLoopResult
         {
-            running = true,
-            intervalSeconds = interval,
-            projectName,
-            filter = testFilter ?? "all tests",
-            note = "Watching the solution's source files: after a file changes and a short debounce, the tests run once and " +
+            Running = true,
+            IntervalSeconds = interval,
+            ProjectName = projectName,
+            Filter = testFilter ?? "all tests",
+            Note = "Watching the solution's source files: after a file changes and a short debounce, the tests run once and " +
                    "the result is kept for status. Poll continuous_testing action=status; stop it before a long batch of edits " +
                    "if running after each one is not what you want.",
         });
     }
 
-    public async Task<object> StopAsync(CancellationToken cancellationToken = default)
+    public async Task<ContinuousTestingResult> StopAsync(CancellationToken cancellationToken = default)
     {
-        if (_loop is null) return new { running = false, note = "Not running." };
+        if (_loop is null)
+            return new ContinuousTestingLoopResult { Running = false, Note = "Not running." };
 
         try { _loop.Cancel(); } catch { /* already cancelled */ }
         if (_loopTask is not null)
@@ -74,37 +80,47 @@ public sealed class ContinuousTestingService : IContinuousTestingService
         _loopTask = null;
         _running = false;
 
-        return new { running = false, runs = _runs, note = "Continuous testing stopped; the last result is still in status." };
+        return new ContinuousTestingLoopResult
+        {
+            Running = false,
+            Runs = _runs,
+            Note = "Continuous testing stopped; the last result is still in status.",
+        };
     }
 
-    public object Status()
+    public ContinuousTestingResult Status()
     {
-        return new
+        return new ContinuousTestingStatusResult
         {
-            running = _running,
-            intervalSeconds = _intervalSeconds,
-            watchedFiles = _watchedFiles,
-            runs = _runs,
-            lastRunUtc = _lastRunTicks == 0 ? null : new DateTimeOffset(_lastRunTicks, TimeSpan.Zero).ToString("u"),
-            lastRunMs = _lastRunMs,
-            lastPassed = _lastPassed,
-            lastFailed = _lastFailed,
-            lastFailures = _lastFailures,
-            lastError = _lastError,
-            note = _running
+            Running = _running,
+            IntervalSeconds = _intervalSeconds,
+            WatchedFiles = _watchedFiles,
+            Runs = _runs,
+            LastRunUtc = _lastRunTicks == 0 ? null : new DateTimeOffset(_lastRunTicks, TimeSpan.Zero).ToString("u"),
+            LastRunMs = _lastRunMs,
+            LastPassed = _lastPassed,
+            LastFailed = _lastFailed,
+            LastFailures = _lastFailures.ToList(),
+            LastError = _lastError,
+            Note = _running
                 ? "A change in a source document triggers one run after a short debounce; status is cheap to poll."
                 : "Not running: start it, or use run-now for a single run.",
         };
     }
 
-    public async Task<object> RunNowAsync(
+    public async Task<ContinuousTestingResult> RunNowAsync(
         string? projectName, string? testFilter, int timeoutSeconds, CancellationToken cancellationToken = default)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
-        if (solution is null) return new { error = "No C# solution could be auto-loaded from the working directory." };
+        if (solution is null)
+            return new ContinuousTestingRunResult
+            {
+                Error = "No C# solution could be auto-loaded from the working directory.",
+            };
 
         var project = TestSuiteRunner.ResolveTestProject(solution, projectName, out var resolveError);
-        if (project is null) return new { error = resolveError };
+        if (project is null)
+            return new ContinuousTestingRunResult { Error = resolveError };
 
         return await RunOnceAsync(project.Name, project.FilePath!, testFilter, timeoutSeconds, cancellationToken);
     }
@@ -161,7 +177,7 @@ public sealed class ContinuousTestingService : IContinuousTestingService
         }
     }
 
-    private async Task<object> RunOnceAsync(
+    private async Task<ContinuousTestingResult> RunOnceAsync(
         string projectName, string projectPath, string? filter, int timeoutSeconds, CancellationToken cancellationToken)
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -180,20 +196,20 @@ public sealed class ContinuousTestingService : IContinuousTestingService
             .ToArray();
         Interlocked.Exchange(ref _lastRunTicks, DateTimeOffset.UtcNow.UtcTicks);
 
-        return new
+        return new ContinuousTestingRunResult
         {
-            ran = result.Ran,
-            project = projectName,
-            filter = filter ?? "all tests",
-            passed = result.Passed,
-            failed = result.Failed,
-            skipped = result.Skipped,
-            tests = result.Outcomes.Count,
-            failures = _lastFailures,
-            elapsedMs = _lastRunMs,
-            running = _running,
-            error = result.Error,
-            note = result.Ran
+            Ran = result.Ran,
+            Project = projectName,
+            Filter = filter ?? "all tests",
+            Passed = result.Passed,
+            Failed = result.Failed,
+            Skipped = result.Skipped,
+            Tests = result.Outcomes.Count,
+            Failures = _lastFailures.ToList(),
+            ElapsedMs = _lastRunMs,
+            Running = _running,
+            Error = result.Error,
+            Note = result.Ran
                 ? "One run; the same shape run_tests reports for a filter."
                 : "The run produced no TRX result: check the filter and the project's test framework.",
         };

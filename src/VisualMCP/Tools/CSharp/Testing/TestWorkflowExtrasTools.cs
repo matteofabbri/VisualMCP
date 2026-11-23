@@ -52,7 +52,7 @@ public static class TestWorkflowExtrasTools
         "short debounce, runs the tests once (all, or testFilter), keeping the last result; stop ends the loop, " +
         "status reports it (runs, last counts, last failures) and is cheap to poll, run-now runs once immediately. " +
         "The change signal is the file's write time, so an editor save counts, not only a tool write.")]
-    public static Task<object> ContinuousTesting(
+    public static Task<ContinuousTestingResult> ContinuousTesting(
         IContinuousTestingService continuous,
         [Description("'start' (default), 'stop', 'status' or 'run-now'.")] string action = "start",
         [Description("Seconds between change checks (default 10, min 2, max 600).")] int intervalSeconds = 10,
