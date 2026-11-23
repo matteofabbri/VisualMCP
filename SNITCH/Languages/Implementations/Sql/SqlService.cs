@@ -840,10 +840,10 @@ public sealed class SqlSchema
 public interface ISqlService
 {
     /// <summary>What the <c>.sql</c> files are: statements, verbs, tables and finding counts.</summary>
-    Task<object> InventoryAsync(string? path, int maxFiles);
+    Task<SqlResult> InventoryAsync(string? path, int maxFiles);
 
     /// <summary>The findings of the rule set, filtered by severity and rule id.</summary>
-    Task<object> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings,
+    Task<SqlResult> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings,
         string? schema);
 }
 
@@ -856,12 +856,12 @@ public sealed class SqlService : ISqlService
 
     public SqlService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> InventoryAsync(string? path, int maxFiles)
+    public async Task<SqlResult> InventoryAsync(string? path, int maxFiles)
     {
         maxFiles = Math.Clamp(maxFiles, 1, 5_000);
         var (root, files, truncated) = Discover(path, maxFiles);
 
-        var entries = new List<object>();
+        var entries = new List<SqlFileRow>();
         var totalStatements = 0;
         var totalFindings = 0;
         foreach (var file in files)
@@ -871,49 +871,49 @@ public sealed class SqlService : ISqlService
 
             totalStatements += analysis.Statements;
             totalFindings += analysis.Findings.Count;
-            entries.Add(new
-            {
-                file = Relative(root, file),
-                lines = analysis.Lines,
-                statements = analysis.Statements,
-                verbs = analysis.Verbs,
-                tableCount = analysis.Tables.Count,
-                tables = analysis.Tables.Take(50).ToList(),
-                findings = analysis.Findings.Count,
-            });
+            entries.Add(new SqlFileRow(
+                Relative(root, file),
+                analysis.Lines,
+                analysis.Statements,
+                analysis.Verbs.ToList(),
+                analysis.Tables.Count,
+                analysis.Tables.Take(50).ToList(),
+                analysis.Findings.Count));
         }
 
-        return new
+        return new SqlInventoryResult
         {
-            root,
-            fileCount = entries.Count,
-            truncated,
-            maxFiles,
-            totalStatements,
-            totalFindings,
-            files = entries,
-            hint = "analyze_sql lists the findings themselves; sql_files only says what is there.",
+            Root = root,
+            FileCount = entries.Count,
+            Truncated = truncated,
+            MaxFiles = maxFiles,
+            TotalStatements = totalStatements,
+            TotalFindings = totalFindings,
+            Files = entries,
+            Hint = "analyze_sql lists the findings themselves; sql_files only says what is there.",
         };
     }
 
-    public async Task<object> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings,
-        string? schema = "auto")
+    public async Task<SqlResult> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles,
+        int maxFindings, string? schema = "auto")
     {
         var severity = (minSeverity ?? "info").Trim().ToLowerInvariant();
         if (severity is not ("info" or "warning" or "error"))
-            return new { error = "minSeverity must be info, warning or error." };
+            return new SqlFailure { Error = "minSeverity must be info, warning or error." };
 
         var ruleId = string.IsNullOrWhiteSpace(rule) ? null : rule.Trim().ToUpperInvariant();
         if (ruleId is not null && !SqlAnalyzer.Rules.ContainsKey(ruleId))
-            return new
+            return new SqlFailure
             {
-                error = $"Unknown rule '{rule}'.",
-                rules = SqlAnalyzer.Rules.Select(pair => new { id = pair.Key, proves = pair.Value }).ToList(),
+                Error = $"Unknown rule '{rule}'.",
+                Rules = SqlAnalyzer.Rules
+                    .Select(pair => new SqlRuleRow(pair.Key, pair.Value))
+                    .ToList(),
             };
 
         var schemaMode = string.IsNullOrWhiteSpace(schema) ? "auto" : schema.Trim().ToLowerInvariant();
         if (schemaMode is not ("auto" or "off"))
-            return new { error = "schema must be auto (validate against the scanned DDL) or off." };
+            return new SqlFailure { Error = "schema must be auto (validate against the scanned DDL) or off." };
         var useSchema = schemaMode == "auto";
 
         maxFiles = Math.Clamp(maxFiles, 1, 5_000);
@@ -948,37 +948,33 @@ public sealed class SqlService : ISqlService
         }
 
         var shown = findings.Take(maxFindings).ToList();
-        return new
+        return new SqlAnalyzeResult
         {
-            root,
-            filesAnalyzed = analyzed,
-            filesTruncated = truncated,
-            minSeverity = severity,
-            rule = ruleId,
-            findingCount = findings.Count,
-            counts = new
-            {
-                error = findings.Count(finding => finding.Severity == "error"),
-                warning = findings.Count(finding => finding.Severity == "warning"),
-                info = findings.Count(finding => finding.Severity == "info"),
-            },
-            byRule = findings.GroupBy(finding => finding.RuleId)
+            Root = root,
+            FilesAnalyzed = analyzed,
+            FilesTruncated = truncated,
+            MinSeverity = severity,
+            Rule = ruleId,
+            FindingCount = findings.Count,
+            Counts = new SqlSeverityCounts(
+                findings.Count(finding => finding.Severity == "error"),
+                findings.Count(finding => finding.Severity == "warning"),
+                findings.Count(finding => finding.Severity == "info")),
+            ByRule = findings.GroupBy(finding => finding.RuleId)
                 .OrderByDescending(group => group.Count())
                 .ToDictionary(group => group.Key, group => group.Count()),
-            schema = new
-            {
-                enabled = useSchema,
-                tableCount = model.TableCount,
-                columnCount = model.ColumnCount,
-                tables = model.Tables.Take(200).ToList(),
-                note = useSchema
+            Schema = new SqlSchemaSummary(
+                useSchema,
+                model.TableCount,
+                model.ColumnCount,
+                model.Tables.Take(200).ToList(),
+                useSchema
                     ? "SQL0011/SQL0012 are checked against the DDL the scanned files declare, not against a database. " +
                       "A table the scan does not define is reported as undeclared, never as invalid."
-                    : "Schema validation is off: only the lexical and pattern rules ran.",
-            },
-            findings = shown,
-            truncated = findings.Count > shown.Count,
-            note = "A pattern scan, not a dialect parser: it proves the shape of a statement. When the scanned files " +
+                    : "Schema validation is off: only the lexical and pattern rules ran."),
+            Findings = shown,
+            Truncated = findings.Count > shown.Count,
+            Note = "A pattern scan, not a dialect parser: it proves the shape of a statement. When the scanned files " +
                    "carry their DDL, the table and column names are also checked against that model (SQL0011/SQL0012).",
         };
     }

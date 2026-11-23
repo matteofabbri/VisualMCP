@@ -12,7 +12,7 @@ public static class SqlTools
         "statement counts, the statement verbs (SELECT/INSERT/UPDATE/DELETE/DDL), the tables it names and how many " +
         "findings it carries. Use it to find the schema scripts before reading them; analyze_sql lists the findings " +
         "themselves. Build output, node_modules and VCS folders are skipped. Read-only.")]
-    public static Task<object> SqlFiles(
+    public static Task<SqlResult> SqlFiles(
         ISqlService sql,
         [Description("A .sql file or a directory (default: the solution directory).")] string? path = null,
         [Description("Maximum files to read (default 500).")] int maxFiles = 500)
@@ -28,7 +28,7 @@ public static class SqlTools
         "does not have. Every finding has rule, severity, file:line:column, the line and a fix. It masks comments " +
         "and literals first, so a keyword inside a comment or a string does not fire. A pattern scanner, not a " +
         "dialect parser: the schema it checks is the one the scan reads, never a live database. Read-only.")]
-    public static Task<object> AnalyzeSql(
+    public static Task<SqlResult> AnalyzeSql(
         ISqlService sql,
         [Description("A .sql file or a directory (default: the solution directory).")] string? path = null,
         [Description("Minimum severity: info (default), warning or error.")] string minSeverity = "info",

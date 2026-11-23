@@ -159,10 +159,10 @@ public sealed class SqlAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "db", "seed.sql"), "DELETE FROM dbo.T");
         await File.WriteAllTextAsync(Path.Combine(root, "bin", "ignored.sql"), "DELETE FROM dbo.Ignored");
 
-        var inventory = ResultAssert.Json(await service.InventoryAsync(root, 100));
+        var inventory = ResultAssert.Wire(await service.InventoryAsync(root, 100));
         Assert.Equal(2, inventory.GetProperty("fileCount").GetInt32());
 
-        var analysis = ResultAssert.Json(await service.AnalyzeAsync(root, "info", "SQL0004", 100, 100));
+        var analysis = ResultAssert.Wire(await service.AnalyzeAsync(root, "info", "SQL0004", 100, 100));
         Assert.Equal(1, analysis.GetProperty("findingCount").GetInt32());
         Assert.Equal(2, analysis.GetProperty("filesAnalyzed").GetInt32());
 
