@@ -12,5 +12,5 @@ public static class ListLicensesTool
         "(permissive, weak-copyleft, strong-copyleft, network-copyleft, public-domain, source-available), " +
         "OSI approval and whether the license carries an explicit patent grant. Call it before " +
         "add_license when the user has not named a license.")]
-    public static object ListLicenses(IScaffoldService scaffold) => scaffold.ListLicenses();
+    public static ScaffoldResult ListLicenses(IScaffoldService scaffold) => scaffold.ListLicenses();
 }

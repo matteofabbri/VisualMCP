@@ -152,7 +152,7 @@ public sealed class ScaffoldingTests : IDisposable
     // ── helpers ───────────────────────────────────────────────────────────────
     private List<string> CatalogueIds()
     {
-        var json = JsonSerializer.SerializeToElement(_service.ListLicenses(), Web);
+        var json = Result(_service.ListLicenses());
         return json.GetProperty("licenses").EnumerateArray()
             .Select(license => license.GetProperty("id").GetString()!)
             .ToList();
@@ -161,8 +161,8 @@ public sealed class ScaffoldingTests : IDisposable
     private static JsonElement Result(object result)
     {
         var json = JsonSerializer.SerializeToElement(result, Web);
-        if (json.TryGetProperty("error", out var error))
-            throw new Xunit.Sdk.XunitException("scaffold returned an error: " + error.GetString() + Environment.NewLine + json.GetRawText());
+        if (json.TryGetProperty("error", out var error) && error.GetString() is { } text)
+            throw new Xunit.Sdk.XunitException("scaffold returned an error: " + text + Environment.NewLine + json.GetRawText());
 
         return json;
     }

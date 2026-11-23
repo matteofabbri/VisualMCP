@@ -14,7 +14,7 @@ public static class AddLicenseTool
         "lgpl-3.0-only, agpl-3.0-only, mpl-2.0, ms-pl, unlicense. Also: 0bsd, boost-1.0, cc0-1.0, " +
         "epl-2.0, gpl-2.0-only, isc, lgpl-2.1-only, polyform-noncommercial-1.0.0, " +
         "polyform-small-business-1.0.0, zlib. Use this INSTEAD OF hand-writing or shell-copying a license.")]
-    public static object AddLicense(
+    public static ScaffoldResult AddLicense(
         IScaffoldService scaffold,
         [Description("License id, e.g. 'mit', 'apache-2.0' or 'gpl-3.0-only' (call list_licenses for all).")] string licenseId,
         [Description("Repository directory to write LICENSE into.")] string directory,

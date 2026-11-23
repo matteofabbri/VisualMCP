@@ -11,7 +11,7 @@ public static class AddContributingTool
         "Write a CONTRIBUTING.md into a repository, optionally including a Contributor License Agreement (CLA) " +
         "that grants the maintainer a broad license — with the right to relicense commercially — over " +
         "contributions (important when the project is dual/commercial-licensed). Use INSTEAD OF hand-writing it.")]
-    public static object AddContributing(
+    public static ScaffoldResult AddContributing(
         IScaffoldService scaffold,
         [Description("Repository directory to write CONTRIBUTING.md into.")] string directory,
         [Description("The maintainer name/org the CLA grants rights to (e.g. 'Matteo Fabbri').")] string? holder = null,
