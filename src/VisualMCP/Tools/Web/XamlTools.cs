@@ -116,7 +116,7 @@ public static class XamlRenameTool
         "DynamicResource use across the project's XAML files, plus the string literals the code-behind passes to a " +
         "resource lookup. The result must still parse as XML and the new name must not already exist, or nothing is " +
         "written. Preview by default; every write is recorded in the edit history (revert_edit).")]
-    public static Task<object> XamlRename(
+    public static Task<XamlEditResult> XamlRename(
         IXamlEditService xaml,
         [Description("The .xaml/.axaml file that declares the name or key.")] string path,
         [Description("The current x:Name or x:Key.")] string oldName,
@@ -144,7 +144,7 @@ public static class XamlExtractStyleTool
         "<X.Resources> of the element's tree — created after the root's start tag when the file has none — and the " +
         "element gains Style=\"{StaticResource Key}\". Verified: the file must still parse as XML and the key must not " +
         "exist already, or nothing is written. Preview by default; the write is recorded in the edit history.")]
-    public static Task<object> XamlExtractStyle(
+    public static Task<XamlEditResult> XamlExtractStyle(
         IXamlEditService xaml,
         [Description("The .xaml/.axaml file to edit.")] string path,
         [Description("The line the element's start tag begins on (xaml_tree reports it).")] int line,
@@ -172,7 +172,7 @@ public static class XamlPromoteResourceTool
         "Foreground/Background/Fill/Stroke brushes, Text/Content/Title strings) or passed explicitly. Verified: the " +
         "file must still parse as XML and the key must not exist already. Preview by default; the write is recorded in " +
         "the edit history.")]
-    public static Task<object> XamlPromoteResource(
+    public static Task<XamlEditResult> XamlPromoteResource(
         IXamlEditService xaml,
         [Description("The .xaml/.axaml file to edit.")] string path,
         [Description("The line the element's start tag begins on.")] int line,
@@ -202,7 +202,7 @@ public static class FormatXamlTool
         "removed — nothing else. Attribute layout, quoting, comments and text content are left byte for byte: the " +
         "document's element/attribute signature must be identical after the rewrite or nothing is written. Preview by " +
         "default; the write is recorded in the edit history.")]
-    public static Task<object> FormatXaml(
+    public static Task<XamlEditResult> FormatXaml(
         IXamlEditService xaml,
         [Description("The .xaml/.axaml file to format.")] string path,
         [Description("auto (default: the file's own unit), 2, 4, tab, or a number of spaces (1-12).")] string indent = "auto",

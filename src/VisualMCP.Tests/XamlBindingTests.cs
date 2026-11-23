@@ -410,7 +410,7 @@ public sealed class XamlBindingTests
 
         var edits = new XamlEditService(store: null, workspace);
 
-        var preview = ResultAssert.Json(await edits.RenameAsync(new XamlRenameRequest
+        var preview = ResultAssert.Wire(await edits.RenameAsync(new XamlRenameRequest
         {
             Path = workspace.PathOf("MainWindow.xaml"),
             OldName = "TitleText",
@@ -422,7 +422,7 @@ public sealed class XamlBindingTests
         Assert.Equal(2, preview.GetProperty("filesChanged").GetInt32());
         Assert.Contains("TitleText", await File.ReadAllTextAsync(workspace.PathOf("MainWindow.xaml")));
 
-        var applied = ResultAssert.Json(await edits.RenameAsync(new XamlRenameRequest
+        var applied = ResultAssert.Wire(await edits.RenameAsync(new XamlRenameRequest
         {
             Path = workspace.PathOf("MainWindow.xaml"),
             OldName = "TitleText",
@@ -493,7 +493,7 @@ public sealed class XamlBindingTests
             """);
 
         var edits = new XamlEditService(store: null, workspace);
-        var result = ResultAssert.Json(await edits.ExtractStyleAsync(new XamlExtractStyleRequest
+        var result = ResultAssert.Wire(await edits.ExtractStyleAsync(new XamlExtractStyleRequest
         {
             Path = path,
             Line = 3,
@@ -568,7 +568,7 @@ public sealed class XamlBindingTests
             """);
 
         var edits = new XamlEditService(store: null, workspace);
-        var result = ResultAssert.Json(await edits.PromoteResourceAsync(new XamlPromoteRequest
+        var result = ResultAssert.Wire(await edits.PromoteResourceAsync(new XamlPromoteRequest
         {
             Path = path, Line = 3, Attribute = "FontSize", Key = "BodyFont", DryRun = false,
         }));
@@ -599,7 +599,7 @@ public sealed class XamlBindingTests
             "</UserControl>\n");
 
         var edits = new XamlEditService(store: null, workspace);
-        var result = ResultAssert.Json(await edits.FormatAsync(new XamlFormatRequest
+        var result = ResultAssert.Wire(await edits.FormatAsync(new XamlFormatRequest
         {
             Path = path, Indent = "2", DryRun = false,
         }));

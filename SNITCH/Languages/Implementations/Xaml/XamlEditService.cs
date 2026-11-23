@@ -70,10 +70,10 @@ public sealed record XamlFormatRequest
 /// </summary>
 public interface IXamlEditService
 {
-    Task<object> RenameAsync(XamlRenameRequest request, CancellationToken cancellationToken = default);
-    Task<object> ExtractStyleAsync(XamlExtractStyleRequest request, CancellationToken cancellationToken = default);
-    Task<object> PromoteResourceAsync(XamlPromoteRequest request, CancellationToken cancellationToken = default);
-    Task<object> FormatAsync(XamlFormatRequest request, CancellationToken cancellationToken = default);
+    Task<XamlEditResult> RenameAsync(XamlRenameRequest request, CancellationToken cancellationToken = default);
+    Task<XamlEditResult> ExtractStyleAsync(XamlExtractStyleRequest request, CancellationToken cancellationToken = default);
+    Task<XamlEditResult> PromoteResourceAsync(XamlPromoteRequest request, CancellationToken cancellationToken = default);
+    Task<XamlEditResult> FormatAsync(XamlFormatRequest request, CancellationToken cancellationToken = default);
 }
 
 public sealed class XamlEditService : IXamlEditService
@@ -107,42 +107,48 @@ public sealed class XamlEditService : IXamlEditService
     }
 
     // ── rename ──────────────────────────────────────────────────────────────
-    public async Task<object> RenameAsync(XamlRenameRequest request, CancellationToken cancellationToken = default)
+    public async Task<XamlEditResult> RenameAsync(XamlRenameRequest request, CancellationToken cancellationToken = default)
     {
         if (!TryResolveFile(request.Path, out var path, out var problem))
-            return new { error = problem![0] };
+            return new XamlEditFailure { Error = problem![0] };
 
         if (string.IsNullOrWhiteSpace(request.OldName) || string.IsNullOrWhiteSpace(request.NewName))
-            return new { error = "Both oldName and newName are required." };
+            return new XamlEditFailure { Error = "Both oldName and newName are required." };
 
         var oldName = request.OldName.Trim();
         var newName = request.NewName.Trim();
         if (!Identifier.IsMatch(newName))
-            return new { error = $"'{newName}' is not a valid XAML name: use letters, digits and underscores, starting with a letter or an underscore." };
+            return new XamlEditFailure
+            {
+                Error = $"'{newName}' is not a valid XAML name: use letters, digits and underscores, starting with a letter or an underscore.",
+            };
 
         var text = await File.ReadAllTextAsync(path, cancellationToken);
         var tags = XamlTextIndex.Scan(text);
         var kind = (request.Kind ?? "auto").Trim().ToLowerInvariant();
         if (kind is not ("auto" or "name" or "resource"))
-            return new { error = "kind must be auto, name or resource." };
+            return new XamlEditFailure { Error = "kind must be auto, name or resource." };
 
         var declaresName = tags.Any(tag => Attributes(text, tags, tag, "Name", oldName).Count > 0);
         var declaresKey = tags.Any(tag => Attributes(text, tags, tag, "Key", oldName).Count > 0);
 
         if (kind == "auto") kind = declaresName ? "name" : declaresKey ? "resource" : "unknown";
         if (kind == "unknown")
-            return new
+            return new XamlEditFailure
             {
-                error = $"No x:Name or x:Key '{oldName}' is declared in {Path.GetFileName(path)}.",
-                names = Declared(text, tags, "Name"),
-                keys = Declared(text, tags, "Key"),
+                Error = $"No x:Name or x:Key '{oldName}' is declared in {Path.GetFileName(path)}.",
+                Names = Declared(text, tags, "Name").ToList(),
+                Keys = Declared(text, tags, "Key").ToList(),
             };
 
         if (kind == "name" ? !declaresName : !declaresKey)
-            return new { error = $"'{oldName}' is not declared as an x:{(kind == "name" ? "Name" : "Key")} in {Path.GetFileName(path)}." };
+            return new XamlEditFailure
+            {
+                Error = $"'{oldName}' is not declared as an x:{(kind == "name" ? "Name" : "Key")} in {Path.GetFileName(path)}.",
+            };
 
         if (kind == "name" && Declared(text, tags, "Name").Contains(newName, StringComparer.Ordinal))
-            return new { error = $"x:Name '{newName}' already exists in this file." };
+            return new XamlEditFailure { Error = $"x:Name '{newName}' already exists in this file." };
 
         // Collect the whole project (or, without one, the file's own folder) so a resource key can be
         // followed to the other files that reference it.
@@ -160,11 +166,14 @@ public sealed class XamlEditService : IXamlEditService
             // An x:Name namescope is the file: the declaration and every reference to it are here.
             var splices = NameSplices(text, tags, oldName, newName, skipped);
             if (splices.Count == 0)
-                return new { error = $"No declaration of x:Name '{oldName}' was found to rewrite." };
+                return new XamlEditFailure { Error = $"No declaration of x:Name '{oldName}' was found to rewrite." };
 
             var after = Apply(text, splices);
             if (ParseProblem(after) is { } parseProblem)
-                return new { error = $"Refused: the rename would produce invalid XML ({parseProblem}). Nothing was written." };
+                return new XamlEditFailure
+                {
+                    Error = $"Refused: the rename would produce invalid XML ({parseProblem}). Nothing was written.",
+                };
 
             plans.Add(new PlannedFile(path, text, after, splices.Count));
 
@@ -188,7 +197,10 @@ public sealed class XamlEditService : IXamlEditService
             var keySplices = KeySplices(text, tags, oldName, newName);
             var after = Apply(text, keySplices);
             if (ParseProblem(after) is { } parseProblem)
-                return new { error = $"Refused: the rename would produce invalid XML ({parseProblem}). Nothing was written." };
+                return new XamlEditFailure
+                {
+                    Error = $"Refused: the rename would produce invalid XML ({parseProblem}). Nothing was written.",
+                };
 
             plans.Add(new PlannedFile(path, text, after, keySplices.Count));
 
@@ -212,32 +224,37 @@ public sealed class XamlEditService : IXamlEditService
         }
 
         if (plans.All(plan => plan.Changed == false))
-            return new { file = path, kind, changed = false, applied = false, note = "The files already hold the new name." };
+            return new XamlRenameResult
+            {
+                File = path,
+                Kind = kind,
+                Changed = false,
+                Applied = false,
+                Note = "The files already hold the new name.",
+            };
 
         var diff = plans
             .Where(plan => plan.Before != plan.After)
-            .Select(plan => new
-            {
-                file = plan.File,
-                replacements = plan.Replacements,
-                lineDiff = TextDiff.Lines(plan.Before, plan.After),
-            })
+            .Select(plan => new XamlFileChange(
+                plan.File,
+                plan.Replacements,
+                TextDiff.Lines(plan.Before, plan.After)))
             .ToList();
 
         if (request.DryRun)
-            return new
+            return new XamlRenameResult
             {
-                file = path,
-                kind,
-                oldName,
-                newName,
-                dryRun = true,
-                applied = false,
-                filesChanged = diff.Count,
-                files = diff,
-                skipped,
-                notes,
-                note = "Preview only: pass dryRun=false to write the files.",
+                File = path,
+                Kind = kind,
+                OldName = oldName,
+                NewName = newName,
+                DryRun = true,
+                Applied = false,
+                FilesChanged = diff.Count,
+                Files = diff,
+                Skipped = skipped,
+                Notes = notes,
+                Note = "Preview only: pass dryRun=false to write the files.",
             };
 
         foreach (var plan in plans.Where(plan => plan.Before != plan.After))
@@ -246,18 +263,18 @@ public sealed class XamlEditService : IXamlEditService
             Record(kind == "name" ? "xaml_rename(x:Name)" : "xaml_rename(x:Key)", plan.File, plan.Before, plan.After);
         }
 
-        return new
+        return new XamlRenameResult
         {
-            file = path,
-            kind,
-            oldName,
-            newName,
-            applied = true,
-            filesChanged = diff.Count,
-            files = diff,
-            skipped,
-            notes,
-            history = _store is null ? "unavailable (no solution store)" : "recorded (revert with revert_edit)",
+            File = path,
+            Kind = kind,
+            OldName = oldName,
+            NewName = newName,
+            Applied = true,
+            FilesChanged = diff.Count,
+            Files = diff,
+            Skipped = skipped,
+            Notes = notes,
+            History = _store is null ? "unavailable (no solution store)" : "recorded (revert with revert_edit)",
         };
     }
 
@@ -462,47 +479,59 @@ public sealed class XamlEditService : IXamlEditService
     }
 
     // ── extract a style ─────────────────────────────────────────────────────
-    public async Task<object> ExtractStyleAsync(XamlExtractStyleRequest request, CancellationToken cancellationToken = default)
+    public async Task<XamlEditResult> ExtractStyleAsync(XamlExtractStyleRequest request,
+        CancellationToken cancellationToken = default)
     {
         if (!TryResolveFile(request.Path, out var path, out var problem))
-            return new { error = problem![0] };
+            return new XamlEditFailure { Error = problem![0] };
 
         if (string.IsNullOrWhiteSpace(request.Key) || !Identifier.IsMatch(request.Key))
-            return new { error = $"'{request.Key}' is not a valid resource key: use letters, digits and underscores." };
+            return new XamlEditFailure
+            {
+                Error = $"'{request.Key}' is not a valid resource key: use letters, digits and underscores.",
+            };
 
         var text = await File.ReadAllTextAsync(path, cancellationToken);
         var xml = TryParse(text, out var parseProblem);
-        if (xml is null) return new { error = $"The file is not well-formed XML: {parseProblem}" };
+        if (xml is null)
+            return new XamlEditFailure { Error = $"The file is not well-formed XML: {parseProblem}" };
 
         if (request.Line <= 0)
-            return new { error = "A line is required: the line the element's start tag begins on (xaml_tree gives the lines)." };
+            return new XamlEditFailure
+            {
+                Error = "A line is required: the line the element's start tag begins on (xaml_tree gives the lines).",
+            };
 
         var element = ElementAt(xml, request.Line);
         if (element is null)
-            return new
+            return new XamlEditFailure
             {
-                error = $"No element starts on line {request.Line}.",
-                elements = xml.Descendants().Take(20).Select(candidate => new
-                {
-                    line = XamlAnalysis.LineOf(candidate),
-                    element = candidate.Name.LocalName,
-                }).ToList(),
+                Error = $"No element starts on line {request.Line}.",
+                Elements = xml.Descendants().Take(20)
+                    .Select(candidate => new XamlCandidateRow(
+                        XamlAnalysis.LineOf(candidate), candidate.Name.LocalName))
+                    .ToList(),
             };
 
         var tags = XamlTextIndex.Scan(text);
         var tag = LocateTag(text, tags, element);
         if (tag is null)
-            return new
+            return new XamlEditFailure
             {
-                error = "The element's start tag could not be located in the text.",
-                element = element.Name.LocalName,
-                line = XamlAnalysis.LineOf(element),
-                column = XamlAnalysis.ColumnOf(element),
-                tags = tags.Take(8).Select(candidate => new { candidate.Name, candidate.Start, candidate.End }).ToList(),
+                Error = "The element's start tag could not be located in the text.",
+                Element = element.Name.LocalName,
+                Line = XamlAnalysis.LineOf(element),
+                Column = XamlAnalysis.ColumnOf(element),
+                Tags = tags.Take(8)
+                    .Select(candidate => new XamlTagRow(candidate.Name, candidate.Start, candidate.End))
+                    .ToList(),
             };
 
         if (XamlTextIndex.Attributes(text, tag).Any(attribute => attribute.Name == "Style"))
-            return new { error = "The element already sets Style; merging two styles is not something this tool invents." };
+            return new XamlEditFailure
+            {
+                Error = "The element already sets Style; merging two styles is not something this tool invents.",
+            };
 
         var targetType = string.IsNullOrWhiteSpace(request.TargetType) ? element.Name.LocalName : request.TargetType.Trim();
 
@@ -519,21 +548,24 @@ public sealed class XamlEditService : IXamlEditService
         }
 
         if (setters.Count == 0)
-            return new
+            return new XamlEditFailure
             {
-                error = "The element has no attribute a Setter could take: only x:*, Name, Style and event handlers were found.",
-                element = element.Name.LocalName,
-                line = XamlAnalysis.LineOf(element),
+                Error = "The element has no attribute a Setter could take: only x:*, Name, Style and event handlers were found.",
+                Element = element.Name.LocalName,
+                Line = XamlAnalysis.LineOf(element),
             };
 
         if (Declared(text, tags, "Key").Contains(request.Key, StringComparer.Ordinal))
-            return new { error = $"x:Key '{request.Key}' already exists in this file." };
+            return new XamlEditFailure { Error = $"x:Key '{request.Key}' already exists in this file." };
 
         var newLine = XamlTextIndex.NewLine(text);
         var unit = XamlTextIndex.IndentUnit(text);
         var resources = FindResourcesHost(text, tags, xml, element, out var resourcesProblem);
         if (resources is null)
-            return new { error = resourcesProblem ?? "No place to put the resource was found in this file." };
+            return new XamlEditFailure
+            {
+                Error = resourcesProblem ?? "No place to put the resource was found in this file.",
+            };
 
         var styleIndent = resources.StyleIndent;
         var setterIndent = styleIndent + unit;
@@ -555,78 +587,104 @@ public sealed class XamlEditService : IXamlEditService
 
         var after = Apply(text, splices);
         if (TryParse(after, out var problem2) is null)
-            return new
+            return new XamlEditFailure
             {
-                error = $"Refused: the edit would produce invalid XML ({problem2}). Nothing was written.",
-                preview = Preview(after),
+                Error = $"Refused: the edit would produce invalid XML ({problem2}). Nothing was written.",
+                Preview = Preview(after),
             };
 
-        return await WriteAsync("xaml_extract_style", path, text, after, request.DryRun, cancellationToken, new
+        var outcome = await WriteAsync("xaml_extract_style", path, text, after, request.DryRun, cancellationToken);
+        return new XamlExtractStyleResult
         {
-            element = element.Name.LocalName,
-            line = XamlAnalysis.LineOf(element),
-            key = request.Key,
-            targetType,
-            setters = setters.Select(setter => new { property = setter.Name, value = setter.Value(text) }).ToList(),
-            resources = resources.Description,
-        });
+            File = path,
+            DryRun = outcome.DryRun ? true : null,
+            Applied = !outcome.DryRun,
+            Changed = true,
+            Diff = outcome.Diff,
+            Note = outcome.Note,
+            History = outcome.History,
+            Details = new XamlExtractDetails
+            {
+                Element = element.Name.LocalName,
+                Line = XamlAnalysis.LineOf(element),
+                Key = request.Key,
+                TargetType = targetType,
+                Setters = setters
+                    .Select(setter => new XamlSetterRow(setter.Name, setter.Value(text)))
+                    .ToList(),
+                Resources = resources.Description,
+            },
+        };
     }
 
     // ── promote a literal to a resource ─────────────────────────────────────
-    public async Task<object> PromoteResourceAsync(XamlPromoteRequest request, CancellationToken cancellationToken = default)
+    public async Task<XamlEditResult> PromoteResourceAsync(XamlPromoteRequest request,
+        CancellationToken cancellationToken = default)
     {
         if (!TryResolveFile(request.Path, out var path, out var problem))
-            return new { error = problem![0] };
+            return new XamlEditFailure { Error = problem![0] };
 
         if (string.IsNullOrWhiteSpace(request.Key) || !Identifier.IsMatch(request.Key))
-            return new { error = $"'{request.Key}' is not a valid resource key: use letters, digits and underscores." };
+            return new XamlEditFailure
+            {
+                Error = $"'{request.Key}' is not a valid resource key: use letters, digits and underscores.",
+            };
 
         var text = await File.ReadAllTextAsync(path, cancellationToken);
         var xml = TryParse(text, out var parseProblem);
-        if (xml is null) return new { error = $"The file is not well-formed XML: {parseProblem}" };
+        if (xml is null)
+            return new XamlEditFailure { Error = $"The file is not well-formed XML: {parseProblem}" };
 
         var element = ElementAt(xml, request.Line);
         if (element is null)
-            return new { error = $"No element starts on line {request.Line}.", hint = "xaml_tree reports the line of every element." };
+            return new XamlEditFailure
+            {
+                Error = $"No element starts on line {request.Line}.",
+                Hint = "xaml_tree reports the line of every element.",
+            };
 
         var tags = XamlTextIndex.Scan(text);
         var tag = LocateTag(text, tags, element);
-        if (tag is null) return new { error = "The element's start tag could not be located in the text." };
+        if (tag is null)
+            return new XamlEditFailure { Error = "The element's start tag could not be located in the text." };
 
         var attribute = XamlTextIndex.Attributes(text, tag)
             .FirstOrDefault(candidate => candidate.Name.Equals(request.Attribute, StringComparison.Ordinal));
         if (attribute is null)
-            return new
+            return new XamlEditFailure
             {
-                error = $"The element on line {request.Line} declares no '{request.Attribute}'.",
-                attributes = XamlTextIndex.Attributes(text, tag).Select(candidate => candidate.Name).ToList(),
+                Error = $"The element on line {request.Line} declares no '{request.Attribute}'.",
+                Attributes = XamlTextIndex.Attributes(text, tag).Select(candidate => candidate.Name).ToList(),
             };
 
         var value = attribute.Value(text);
         if (value.StartsWith('{'))
-            return new { error = $"'{request.Attribute}' is already a markup extension ('{value}'), not a literal to promote." };
+            return new XamlEditFailure
+            {
+                Error = $"'{request.Attribute}' is already a markup extension ('{value}'), not a literal to promote.",
+            };
         if (value.Length == 0)
-            return new { error = $"'{request.Attribute}' is empty: there is nothing to promote." };
+            return new XamlEditFailure { Error = $"'{request.Attribute}' is empty: there is nothing to promote." };
 
         var kind = (request.Kind ?? "auto").Trim().ToLowerInvariant();
         if (kind == "auto")
         {
             if (!PromotableAttributes.TryGetValue(attribute.Name, out var known))
-                return new
+                return new XamlEditFailure
                 {
-                    error = $"The kind of '{attribute.Name}' is not known, so the resource element it would need is not either.",
-                    hint = "Pass kind=double|string|color|brush explicitly.",
-                    known = PromotableAttributes.Keys.OrderBy(name => name, StringComparer.Ordinal).ToList(),
+                    Error = $"The kind of '{attribute.Name}' is not known, so the resource element it would need is not either.",
+                    Hint = "Pass kind=double|string|color|brush explicitly.",
+                    Known = PromotableAttributes.Keys.OrderBy(name => name, StringComparer.Ordinal).ToList(),
                 };
 
             kind = known.Kind;
         }
 
         if (kind is not ("double" or "string" or "color" or "brush"))
-            return new { error = "kind must be auto, double, string, color or brush." };
+            return new XamlEditFailure { Error = "kind must be auto, double, string, color or brush." };
 
         if (Declared(text, tags, "Key").Contains(request.Key, StringComparer.Ordinal))
-            return new { error = $"x:Key '{request.Key}' already exists in this file." };
+            return new XamlEditFailure { Error = $"x:Key '{request.Key}' already exists in this file." };
 
         var collection = await CollectAsync(null, Path.GetDirectoryName(path));
         var facts = collection.Files
@@ -637,7 +695,10 @@ public sealed class XamlEditService : IXamlEditService
 
         var resources = FindResourcesHost(text, tags, xml, element, out var resourcesProblem);
         if (resources is null)
-            return new { error = resourcesProblem ?? "No place to put the resource was found in this file." };
+            return new XamlEditFailure
+            {
+                Error = resourcesProblem ?? "No place to put the resource was found in this file.",
+            };
 
         var resource = ResourceElement(request.Key, kind, value, dialect);
         var reference = request.ResourceKind.Equals("dynamic", StringComparison.OrdinalIgnoreCase)
@@ -666,26 +727,37 @@ public sealed class XamlEditService : IXamlEditService
 
         var after = Apply(text, splices);
         if (TryParse(after, out var problem2) is null)
-            return new
+            return new XamlEditFailure
             {
-                error = $"Refused: the edit would produce invalid XML ({problem2}). Nothing was written.",
-                preview = Preview(after),
+                Error = $"Refused: the edit would produce invalid XML ({problem2}). Nothing was written.",
+                Preview = Preview(after),
             };
 
-        return await WriteAsync("xaml_promote_resource", path, text, after, request.DryRun, cancellationToken, new
+        var outcome = await WriteAsync("xaml_promote_resource", path, text, after, request.DryRun, cancellationToken);
+        return new XamlPromoteResult
         {
-            element = element.Name.LocalName,
-            line = XamlAnalysis.LineOf(element),
-            attribute = attribute.Name,
-            literal = value,
-            key = request.Key,
-            kind,
-            dialect = facts?.DialectName ?? "unknown",
-            resource,
-            reference,
-            namespacesAdded = namespacesAdded.Count > 0 ? namespacesAdded : null,
-            resources = resources.Description,
-        });
+            File = path,
+            DryRun = outcome.DryRun ? true : null,
+            Applied = !outcome.DryRun,
+            Changed = true,
+            Diff = outcome.Diff,
+            Note = outcome.Note,
+            History = outcome.History,
+            Details = new XamlPromoteDetails
+            {
+                Element = element.Name.LocalName,
+                Line = XamlAnalysis.LineOf(element),
+                Attribute = attribute.Name,
+                Literal = value,
+                Key = request.Key,
+                Kind = kind,
+                Dialect = facts?.DialectName ?? "unknown",
+                Resource = resource,
+                Reference = reference,
+                NamespacesAdded = namespacesAdded.Count > 0 ? namespacesAdded : null,
+                Resources = resources.Description,
+            },
+        };
     }
 
     /// <summary>The resource element in the dialect's own syntax: WPF needs <c>sys:</c>, the rest have x:.</summary>
@@ -703,14 +775,18 @@ public sealed class XamlEditService : IXamlEditService
     }
 
     // ── format ──────────────────────────────────────────────────────────────
-    public async Task<object> FormatAsync(XamlFormatRequest request, CancellationToken cancellationToken = default)
+    public async Task<XamlEditResult> FormatAsync(XamlFormatRequest request, CancellationToken cancellationToken = default)
     {
         if (!TryResolveFile(request.Path, out var path, out var problem))
-            return new { error = problem![0] };
+            return new XamlEditFailure { Error = problem![0] };
 
         var text = await File.ReadAllTextAsync(path, cancellationToken);
         var xml = TryParse(text, out var parseProblem);
-        if (xml is null) return new { error = $"The file is not well-formed XML, so it cannot be formatted: {parseProblem}" };
+        if (xml is null)
+            return new XamlEditFailure
+            {
+                Error = $"The file is not well-formed XML, so it cannot be formatted: {parseProblem}",
+            };
 
         var unit = (request.Indent ?? "auto").Trim().ToLowerInvariant() switch
         {
@@ -722,7 +798,11 @@ public sealed class XamlEditService : IXamlEditService
             _ => null,
         };
 
-        if (unit is null) return new { error = "indent must be auto, 2, 4, tab or a number of spaces (1-12)." };
+        if (unit is null)
+            return new XamlEditFailure
+            {
+                Error = "indent must be auto, 2, 4, tab or a number of spaces (1-12).",
+            };
 
         var tags = XamlTextIndex.Scan(text);
 
@@ -790,21 +870,38 @@ public sealed class XamlEditService : IXamlEditService
 
         var after = builder.ToString();
         if (string.Equals(after, text, StringComparison.Ordinal))
-            return new { file = path, changed = false, applied = false, note = "The file is already indented with this style." };
+            return new XamlFormatResult
+            {
+                File = path,
+                Changed = false,
+                Applied = false,
+                Note = "The file is already indented with this style.",
+            };
 
         // The gate: indentation is whitespace between tags, so the document's shape must be identical.
         if (TryParse(after, out var problem2) is null ||
             !string.Equals(XamlTextIndex.Signature(text), XamlTextIndex.Signature(after), StringComparison.Ordinal))
-            return new
+            return new XamlEditFailure
             {
-                error = $"Refused: the rewrite would change the document's structure, not only its indentation{(problem2 is null ? string.Empty : $" ({problem2})")}. Nothing was written.",
+                Error = $"Refused: the rewrite would change the document's structure, not only its indentation{(problem2 is null ? string.Empty : $" ({problem2})")}. Nothing was written.",
             };
 
-        return await WriteAsync("format_xaml", path, text, after, request.DryRun, cancellationToken, new
+        var outcome = await WriteAsync("format_xaml", path, text, after, request.DryRun, cancellationToken);
+        return new XamlFormatResult
         {
-            indent = unit == "\t" ? "tab" : unit.Length.ToString(),
-            linesChanged = changedLines,
-        });
+            File = path,
+            DryRun = outcome.DryRun ? true : null,
+            Applied = !outcome.DryRun,
+            Changed = true,
+            Diff = outcome.Diff,
+            Note = outcome.Note,
+            History = outcome.History,
+            Details = new XamlFormatDetails
+            {
+                Indent = unit == "\t" ? "tab" : unit.Length.ToString(),
+                LinesChanged = changedLines,
+            },
+        };
     }
 
     // ── shared plumbing ─────────────────────────────────────────────────────
@@ -997,35 +1094,21 @@ public sealed class XamlEditService : IXamlEditService
         return true;
     }
 
-    private async Task<object> WriteAsync(string tool, string path, string before, string after, bool dryRun,
-        CancellationToken cancellationToken, object? details)
+    private sealed record XamlWriteOutcome(bool DryRun, string Diff, string? Note, string? History);
+
+    private async Task<XamlWriteOutcome> WriteAsync(string tool, string path, string before, string after, bool dryRun,
+        CancellationToken cancellationToken)
     {
         var diff = TextDiff.Lines(before, after);
 
         if (dryRun)
-            return new
-            {
-                file = path,
-                dryRun = true,
-                applied = false,
-                changed = true,
-                details,
-                diff,
-                note = "Preview only: pass dryRun=false to write the file.",
-            };
+            return new XamlWriteOutcome(true, diff, "Preview only: pass dryRun=false to write the file.", null);
 
         await FileText.WriteAsync(path, after, cancellationToken);
         Record(tool, path, before, after);
 
-        return new
-        {
-            file = path,
-            applied = true,
-            changed = true,
-            details,
-            diff,
-            history = _store is null ? "unavailable (no solution store)" : "recorded (revert with revert_edit)",
-        };
+        return new XamlWriteOutcome(false, diff, null,
+            _store is null ? "unavailable (no solution store)" : "recorded (revert with revert_edit)");
     }
 
     private void Record(string tool, string file, string before, string after)
