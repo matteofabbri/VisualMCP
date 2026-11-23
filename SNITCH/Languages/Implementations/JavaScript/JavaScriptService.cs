@@ -6,10 +6,10 @@ namespace Snitch.Languages.JavaScript;
 public interface IJavaScriptService
 {
     /// <summary>What the script files are: modules imported and exported, declarations, JSX, finding counts.</summary>
-    Task<object> InventoryAsync(string? path, int maxFiles);
+    Task<JavaScriptScanResult> InventoryAsync(string? path, int maxFiles);
 
     /// <summary>The findings of the rule set, filtered by severity and rule id.</summary>
-    Task<object> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings);
+    Task<JavaScriptScanResult> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings);
 }
 
 public sealed class JavaScriptService : IJavaScriptService
@@ -18,13 +18,13 @@ public sealed class JavaScriptService : IJavaScriptService
 
     public JavaScriptService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> InventoryAsync(string? path, int maxFiles)
+    public async Task<JavaScriptScanResult> InventoryAsync(string? path, int maxFiles)
     {
         maxFiles = Math.Clamp(maxFiles, 1, 20_000);
         var (root, files, truncated) = Discover(path, maxFiles);
         var scanned = files.Select(file => Path.GetFullPath(file)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var entries = new List<object>();
+        var entries = new List<JsFileRow>();
         var edges = new List<(string From, string To)>();
         var totalImports = 0;
         var totalFindings = 0;
@@ -63,23 +63,21 @@ public sealed class JavaScriptService : IJavaScriptService
             foreach (var target in dependsOn)
                 edges.Add((name, target));
 
-            entries.Add(new
-            {
-                file = name,
-                lines = analysis.Lines,
-                typeScript = analysis.TypeScript,
-                jsx = analysis.Jsx,
-                imports = analysis.Imports.Count,
-                resolvedImports = targets.Count,
-                externalImports = external,
-                unresolvedImports = unresolved,
-                modules = analysis.Imports.Take(50).ToList(),
-                dependsOn = dependsOn.Take(50).ToList(),
-                exports = analysis.Exports.Take(50).ToList(),
-                functions = analysis.Functions,
-                classes = analysis.Classes,
-                findings = analysis.Findings.Count,
-            });
+            entries.Add(new JsFileRow(
+                name,
+                analysis.Lines,
+                analysis.TypeScript,
+                analysis.Jsx,
+                analysis.Imports.Count,
+                targets.Count,
+                external,
+                unresolved,
+                analysis.Imports.Take(50).ToList(),
+                dependsOn.Take(50).ToList(),
+                analysis.Exports.Take(50).ToList(),
+                analysis.Functions,
+                analysis.Classes,
+                analysis.Findings.Count));
         }
 
         var moduleEdges = edges
@@ -89,29 +87,27 @@ public sealed class JavaScriptService : IJavaScriptService
             .ToList();
         var (cycles, cyclesSkipped) = FindCycles(moduleEdges);
 
-        return new
+        return new JavaScriptInventoryResult
         {
-            root,
-            fileCount = entries.Count,
-            truncated,
-            maxFiles,
-            totalImports,
-            totalUnresolvedImports,
-            totalExternalImports,
-            totalFindings,
-            moduleGraph = new
-            {
-                nodeCount = entries.Count,
-                edgeCount = moduleEdges.Count,
-                edges = moduleEdges.Take(500).Select(edge => new { from = edge.From, to = edge.To }).ToList(),
-                edgesTruncated = moduleEdges.Count > 500,
-                cycleCount = cycles.Count,
-                cycles = cycles.Take(20).ToList(),
-                cyclesTruncated = cycles.Count > 20,
-                cyclesSkipped,
-            },
-            files = entries,
-            hint = "analyze_js lists the findings themselves; js_files only says what is there. " +
+            Root = root,
+            FileCount = entries.Count,
+            Truncated = truncated,
+            MaxFiles = maxFiles,
+            TotalImports = totalImports,
+            TotalUnresolvedImports = totalUnresolvedImports,
+            TotalExternalImports = totalExternalImports,
+            TotalFindings = totalFindings,
+            ModuleGraph = new JavaScriptModuleGraph(
+                entries.Count,
+                moduleEdges.Count,
+                moduleEdges.Take(500).Select(edge => new JavaScriptEdge(edge.From, edge.To)).ToList(),
+                moduleEdges.Count > 500,
+                cycles.Count,
+                cycles.Take(20).ToList(),
+                cycles.Count > 20,
+                cyclesSkipped),
+            Files = entries,
+            Hint = "analyze_js lists the findings themselves; js_files only says what is there. " +
                    "resolvedImports counts the specifiers that point at a file: a relative path, a " +
                    "tsconfig baseUrl/paths alias, or a package in node_modules; externalImports are the " +
                    "resolved ones outside the scan, and unresolvedImports the relative ones that point at " +
@@ -120,19 +116,21 @@ public sealed class JavaScriptService : IJavaScriptService
         };
     }
 
-    public async Task<object> AnalyzeAsync(
+    public async Task<JavaScriptScanResult> AnalyzeAsync(
         string? path, string minSeverity, string? rule, int maxFiles, int maxFindings)
     {
         var severity = (minSeverity ?? "info").Trim().ToLowerInvariant();
         if (severity is not ("info" or "warning" or "error"))
-            return new { error = "minSeverity must be info, warning or error." };
+            return new JavaScriptScanFailure { Error = "minSeverity must be info, warning or error." };
 
         var ruleId = string.IsNullOrWhiteSpace(rule) ? null : rule.Trim().ToUpperInvariant();
         if (ruleId is not null && !JavaScriptAnalyzer.Rules.ContainsKey(ruleId))
-            return new
+            return new JavaScriptScanFailure
             {
-                error = $"Unknown rule '{rule}'.",
-                rules = JavaScriptAnalyzer.Rules.Select(pair => new { id = pair.Key, proves = pair.Value }).ToList(),
+                Error = $"Unknown rule '{rule}'.",
+                Rules = JavaScriptAnalyzer.Rules
+                    .Select(pair => new JavaScriptRuleRow(pair.Key, pair.Value))
+                    .ToList(),
             };
 
         maxFiles = Math.Clamp(maxFiles, 1, 20_000);
@@ -196,26 +194,24 @@ public sealed class JavaScriptService : IJavaScriptService
         }
 
         var shown = findings.Take(maxFindings).ToList();
-        return new
+        return new JavaScriptAnalyzeResult
         {
-            root,
-            filesAnalyzed = analyzed,
-            filesTruncated = truncated,
-            minSeverity = severity,
-            rule = ruleId,
-            findingCount = findings.Count,
-            counts = new
-            {
-                error = findings.Count(finding => finding.Severity == "error"),
-                warning = findings.Count(finding => finding.Severity == "warning"),
-                info = findings.Count(finding => finding.Severity == "info"),
-            },
-            byRule = findings.GroupBy(finding => finding.RuleId)
+            Root = root,
+            FilesAnalyzed = analyzed,
+            FilesTruncated = truncated,
+            MinSeverity = severity,
+            Rule = ruleId,
+            FindingCount = findings.Count,
+            Counts = new JavaScriptSeverityCounts(
+                findings.Count(finding => finding.Severity == "error"),
+                findings.Count(finding => finding.Severity == "warning"),
+                findings.Count(finding => finding.Severity == "info")),
+            ByRule = findings.GroupBy(finding => finding.RuleId)
                 .OrderByDescending(group => group.Count())
                 .ToDictionary(group => group.Key, group => group.Count()),
-            findings = shown,
-            truncated = findings.Count > shown.Count,
-            note = "A pattern scan over masked source, not a parser: it proves the shape of a line, never that a " +
+            Findings = shown,
+            Truncated = findings.Count > shown.Count,
+            Note = "A pattern scan over masked source, not a parser: it proves the shape of a line, never that a " +
                    "type holds. JS0017 resolves a relative import against the file system (the path itself, a " +
                    "source extension, or an index file); an alias or a package specifier is not a defect there. " +
                    "JS0018 follows every specifier js_files follows — a relative path, a tsconfig alias, a " +

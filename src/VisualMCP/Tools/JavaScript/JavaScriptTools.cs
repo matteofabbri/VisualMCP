@@ -15,7 +15,7 @@ public static class JavaScriptTools
         "cycles, the names it exports, its function and class counts and how many findings it carries. " +
         "node_modules, dist, build, out, coverage and the other generated folders are skipped. Use it to find " +
         "the source before reading it; analyze_js lists the findings. Read-only.")]
-    public static Task<object> JsFiles(
+    public static Task<JavaScriptScanResult> JsFiles(
         IJavaScriptService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("Maximum files to read (default 500).")] int maxFiles = 500)
@@ -36,7 +36,7 @@ public static class JavaScriptTools
         "against the file system, JS0018 resolves every specifier the way js_files does, and js_files/js_symbols " +
         "resolve the module graph, but a type is never resolved. " +
         "Read-only.")]
-    public static Task<object> AnalyzeJs(
+    public static Task<JavaScriptScanResult> AnalyzeJs(
         IJavaScriptService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("Minimum severity: info (default), warning or error.")] string minSeverity = "info",

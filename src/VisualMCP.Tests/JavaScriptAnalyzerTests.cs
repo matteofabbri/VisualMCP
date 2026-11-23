@@ -143,15 +143,15 @@ public sealed class JavaScriptAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "src", "b.ts"), "export const b = 1;");
         await File.WriteAllTextAsync(Path.Combine(root, "src", "c.ts"), "import { b } from './b.js';");
 
-        var inventory = ResultAssert.Json(await service.InventoryAsync(root, 100));
+        var inventory = ResultAssert.Wire(await service.InventoryAsync(root, 100));
         Assert.Equal(1, inventory.GetProperty("totalUnresolvedImports").GetInt32());
 
-        var analysis = ResultAssert.Json(await service.AnalyzeAsync(root, "info", "JS0017", 100, 100));
+        var analysis = ResultAssert.Wire(await service.AnalyzeAsync(root, "info", "JS0017", 100, 100));
         Assert.Equal(1, analysis.GetProperty("findingCount").GetInt32());
 
         var finding = analysis.GetProperty("findings")[0];
-        Assert.Equal("src/a.ts", finding.GetProperty("File").GetString());
-        Assert.Equal(2, finding.GetProperty("Line").GetInt32());
+        Assert.Equal("src/a.ts", finding.GetProperty("file").GetString());
+        Assert.Equal(2, finding.GetProperty("line").GetInt32());
     }
 
     [Fact]
@@ -165,15 +165,15 @@ public sealed class JavaScriptAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "src", "a.ts"), "import { b } from './b';\n");
         await File.WriteAllTextAsync(Path.Combine(root, "src", "b.ts"), "import { a } from './a';\n");
 
-        var analysis = ResultAssert.Json(await service.AnalyzeAsync(root, "info", "JS0018", 100, 100));
+        var analysis = ResultAssert.Wire(await service.AnalyzeAsync(root, "info", "JS0018", 100, 100));
 
         Assert.Equal(1, analysis.GetProperty("findingCount").GetInt32());
         var finding = analysis.GetProperty("findings")[0];
-        Assert.Equal("JS0018", finding.GetProperty("RuleId").GetString());
-        Assert.Equal("src/a.ts", finding.GetProperty("File").GetString());
-        Assert.Equal(1, finding.GetProperty("Line").GetInt32());
-        Assert.Contains("src/a.ts", finding.GetProperty("Message").GetString());
-        Assert.Contains("src/b.ts", finding.GetProperty("Message").GetString());
+        Assert.Equal("JS0018", finding.GetProperty("ruleId").GetString());
+        Assert.Equal("src/a.ts", finding.GetProperty("file").GetString());
+        Assert.Equal(1, finding.GetProperty("line").GetInt32());
+        Assert.Contains("src/a.ts", finding.GetProperty("message").GetString());
+        Assert.Contains("src/b.ts", finding.GetProperty("message").GetString());
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public sealed class JavaScriptAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "a.js"), "import { b } from './b.js';\n");
         await File.WriteAllTextAsync(Path.Combine(root, "b.js"), "export const b = 1;\n");
 
-        var analysis = ResultAssert.Json(await service.AnalyzeAsync(root, "info", "JS0018", 100, 100));
+        var analysis = ResultAssert.Wire(await service.AnalyzeAsync(root, "info", "JS0018", 100, 100));
 
         Assert.Equal(0, analysis.GetProperty("findingCount").GetInt32());
     }
@@ -205,7 +205,7 @@ public sealed class JavaScriptAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "src", "c.ts"), "import { a } from './a';");
         await File.WriteAllTextAsync(Path.Combine(root, "src", "d.ts"), "import { b } from './b';");
 
-        var inventory = ResultAssert.Json(await service.InventoryAsync(root, 100));
+        var inventory = ResultAssert.Wire(await service.InventoryAsync(root, 100));
         var graph = inventory.GetProperty("moduleGraph");
 
         Assert.Equal(4, graph.GetProperty("edgeCount").GetInt32());
@@ -235,10 +235,10 @@ public sealed class JavaScriptAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "src", "b.ts"), "eval(input);");
         await File.WriteAllTextAsync(Path.Combine(root, "node_modules", "ignored.js"), "eval(input);");
 
-        var inventory = ResultAssert.Json(await service.InventoryAsync(root, 100));
+        var inventory = ResultAssert.Wire(await service.InventoryAsync(root, 100));
         Assert.Equal(2, inventory.GetProperty("fileCount").GetInt32());
 
-        var analysis = ResultAssert.Json(await service.AnalyzeAsync(root, "info", "JS0002", 100, 100));
+        var analysis = ResultAssert.Wire(await service.AnalyzeAsync(root, "info", "JS0002", 100, 100));
         Assert.Equal(1, analysis.GetProperty("findingCount").GetInt32());
         Assert.Equal(2, analysis.GetProperty("filesAnalyzed").GetInt32());
 

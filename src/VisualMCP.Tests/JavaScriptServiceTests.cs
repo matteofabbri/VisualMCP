@@ -77,7 +77,7 @@ public sealed class JavaScriptServiceTests
         Assert.Single(inventory.GetProperty("files").EnumerateArray(),
             file => file.GetProperty("file").GetString() == name);
 
-    private static JsonElement Json(object result) => JsonSerializer.SerializeToElement(result);
+    private static JsonElement Json(object result) => ResultAssert.Wire(result);
 
     /// <summary>A temp folder of script files, which the service scans from disk.</summary>
     private sealed class Scripts : IDisposable
