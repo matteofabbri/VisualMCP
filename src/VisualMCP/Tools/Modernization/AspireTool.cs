@@ -18,7 +18,7 @@ public static class AspireTool
         "into each service, and compiles the AppHost — reverting the Program.cs wiring if it does not build. " +
         "Everything is idempotent: an existing AppHost or template is reported, not recreated. Missing " +
         "templates are installed automatically when add runs with installIfMissing=true (the default).")]
-    public static Task<object> Aspire(
+    public static Task<AspireResult> Aspire(
         IAspireService aspire,
         [Description("'status' (default), 'install' or 'add'.")] string action = "status",
         [Description("For action='add': the AppHost project name (default '<solution>.AppHost').")] string? appHostName = null,
@@ -35,9 +35,9 @@ public static class AspireTool
             "status" => aspire.StatusAsync(timeoutSeconds),
             "install" => aspire.InstallAsync(includeWorkload, force, timeoutSeconds),
             "add" => aspire.AddAsync(appHostName, projects, serviceDefaults, installIfMissing, verify, timeoutSeconds),
-            _ => Task.FromResult<object>(new
+            _ => Task.FromResult<AspireResult>(new AspireFailure
             {
-                error = $"Unknown action '{action}'. Supported: status, install, add.",
+                Error = $"Unknown action '{action}'. Supported: status, install, add.",
             }),
         };
     }

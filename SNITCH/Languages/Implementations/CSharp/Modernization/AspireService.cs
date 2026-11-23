@@ -13,11 +13,11 @@ namespace Snitch.Languages.CSharp.Modernization;
 /// </summary>
 public interface IAspireService
 {
-    Task<object> StatusAsync(int timeoutSeconds, CancellationToken cancellationToken = default);
+    Task<AspireResult> StatusAsync(int timeoutSeconds, CancellationToken cancellationToken = default);
 
-    Task<object> InstallAsync(bool includeWorkload, bool force, int timeoutSeconds, CancellationToken cancellationToken = default);
+    Task<AspireResult> InstallAsync(bool includeWorkload, bool force, int timeoutSeconds, CancellationToken cancellationToken = default);
 
-    Task<object> AddAsync(
+    Task<AspireResult> AddAsync(
         string? appHostName, string[]? projects, bool serviceDefaults, bool installIfMissing, bool verify,
         int timeoutSeconds, CancellationToken cancellationToken = default);
 }
@@ -29,22 +29,22 @@ public sealed class AspireService : IAspireService
     public AspireService(IRoslynWorkspace workspace) => _workspace = workspace;
 
     // ── status ────────────────────────────────────────────────────────────────
-    public async Task<object> StatusAsync(int timeoutSeconds, CancellationToken cancellationToken = default)
+    public async Task<AspireResult> StatusAsync(int timeoutSeconds, CancellationToken cancellationToken = default)
     {
         var context = await ContextAsync(cancellationToken);
         var version = await DotnetAsync("--version", context.Directory, timeoutSeconds);
         if (!version.Succeeded)
-            return new
+            return new AspireFailure
             {
-                error = "The .NET SDK was not found ('dotnet --version' failed).",
-                output = ProcessRunner.Truncate(version.Output, 2000),
+                Error = "The .NET SDK was not found ('dotnet --version' failed).",
+                Output = ProcessRunner.Truncate(version.Output, 2000),
             };
 
         var sdkVersion = version.Output.Trim();
         var workload = await DotnetAsync("workload list", context.Directory, timeoutSeconds);
         var templates = await DotnetAsync("new list aspire", context.Directory, timeoutSeconds);
 
-        var projects = new List<object>();
+        var projects = new List<AspireProjectRow>();
         var appHosts = new List<string>();
         var serviceDefaults = new List<string>();
         var consumers = new List<string>();
@@ -61,73 +61,66 @@ public sealed class AspireService : IAspireService
                 if (isServiceDefaults) serviceDefaults.Add(project.Name);
                 if (isConsumer) consumers.Add(project.Name);
 
-                projects.Add(new
-                {
-                    name = project.Name,
-                    path = file,
-                    isAppHost,
-                    isServiceDefaults,
-                    isAspireConsumer = isConsumer,
-                });
+                projects.Add(new AspireProjectRow(project.Name, file, isAppHost, isServiceDefaults, isConsumer));
             }
 
         var templatesInstalled = templates.Succeeded && AspireProbe.TemplatesInstalled(templates.Output);
-        return new
+        return new AspireStatusResult
         {
-            action = "status",
-            solution = context.SolutionPath,
-            sdk = new
-            {
-                version = sdkVersion,
-                target = ProjectFiles.SdkTargetFromVersion(sdkVersion),
-            },
-            templatesInstalled,
-            workloadInstalled = workload.Succeeded && AspireProbe.WorkloadInstalled(workload.Output),
-            appHosts,
-            serviceDefaults,
-            aspireProjects = consumers,
-            projects,
-            next = templatesInstalled
+            Action = "status",
+            Solution = context.SolutionPath,
+            Sdk = new AspireSdkInfo(sdkVersion, ProjectFiles.SdkTargetFromVersion(sdkVersion)),
+            TemplatesInstalled = templatesInstalled,
+            WorkloadInstalled = workload.Succeeded && AspireProbe.WorkloadInstalled(workload.Output),
+            AppHosts = appHosts,
+            ServiceDefaults = serviceDefaults,
+            AspireProjects = consumers,
+            Projects = projects,
+            Next = templatesInstalled
                 ? (appHosts.Count > 0
                     ? "The solution already has an AppHost; add Aspire resources in its Program.cs."
                     : "Call aspire(action='add') to create the AppHost and ServiceDefaults projects.")
                 : "Call aspire(action='install') to install Aspire.ProjectTemplates.",
-            probe = new
-            {
-                templates = templates.ToReport(),
-                workload = workload.ToReport(),
-            },
+            Probe = new AspireProbeInfo(templates.ToReport(), workload.ToReport()),
         };
     }
 
     // ── install ───────────────────────────────────────────────────────────────
-    public async Task<object> InstallAsync(bool includeWorkload, bool force, int timeoutSeconds, CancellationToken cancellationToken = default)
+    public async Task<AspireResult> InstallAsync(bool includeWorkload, bool force, int timeoutSeconds,
+        CancellationToken cancellationToken = default)
     {
         var context = await ContextAsync(cancellationToken);
         var version = await DotnetAsync("--version", context.Directory, timeoutSeconds);
         if (!version.Succeeded)
-            return new { error = "The .NET SDK was not found ('dotnet --version' failed)." };
+            return new AspireFailure { Error = "The .NET SDK was not found ('dotnet --version' failed)." };
 
         var sdkVersion = version.Output.Trim();
-        var steps = new List<object>();
+        var steps = new List<AspireStep>();
 
         var probe = await DotnetAsync("new list aspire", context.Directory, timeoutSeconds);
         var templatesInstalled = probe.Succeeded && AspireProbe.TemplatesInstalled(probe.Output);
 
         if (templatesInstalled && !force)
         {
-            return new
+            return new AspireInstallResult
             {
-                action = "install",
-                alreadyInstalled = true,
-                templatesInstalled = true,
-                sdkVersion,
-                note = "Aspire.ProjectTemplates is already installed; pass force=true to reinstall it.",
+                Action = "install",
+                AlreadyInstalled = true,
+                TemplatesInstalled = true,
+                SdkVersion = sdkVersion,
+                Note = "Aspire.ProjectTemplates is already installed; pass force=true to reinstall it.",
             };
         }
 
         var install = await DotnetAsync("new install Aspire.ProjectTemplates", context.Directory, timeoutSeconds);
-        steps.Add(install.ToReport());
+        steps.Add(new AspireStep
+        {
+            Command = install.ToReport().Command,
+            ExitCode = install.ToReport().ExitCode,
+            TimedOut = install.ToReport().TimedOut,
+            Succeeded = install.ToReport().Succeeded,
+            Output = install.ToReport().Output,
+        });
 
         // The workload is a .NET 8-era requirement; from .NET 9 the AppHost SDK arrives through NuGet.
         // Install it automatically only there, or when the caller asks for it.
@@ -137,43 +130,50 @@ public sealed class AspireService : IAspireService
         if (wantsWorkload)
         {
             workload = await DotnetAsync("workload install aspire", context.Directory, timeoutSeconds);
-            steps.Add(workload.ToReport());
+            steps.Add(new AspireStep
+            {
+                Command = workload.ToReport().Command,
+                ExitCode = workload.ToReport().ExitCode,
+                TimedOut = workload.ToReport().TimedOut,
+                Succeeded = workload.ToReport().Succeeded,
+                Output = workload.ToReport().Output,
+            });
         }
 
         var after = await DotnetAsync("new list aspire", context.Directory, timeoutSeconds);
         var installed = after.Succeeded && AspireProbe.TemplatesInstalled(after.Output);
 
         if (!installed)
-            return new
+            return new AspireFailure
             {
-                error = "Aspire.ProjectTemplates is still not listed after the install.",
-                steps,
-                hint = "Run 'dotnet new install Aspire.ProjectTemplates' from a shell to see the full error (NuGet feed, proxy or elevation).",
+                Error = "Aspire.ProjectTemplates is still not listed after the install.",
+                Steps = steps,
+                Hint = "Run 'dotnet new install Aspire.ProjectTemplates' from a shell to see the full error (NuGet feed, proxy or elevation).",
             };
 
         var workloadList = await DotnetAsync("workload list", context.Directory, timeoutSeconds);
-        return new
+        return new AspireInstallResult
         {
-            action = "install",
-            templatesInstalled = true,
-            workloadInstalled = workloadList.Succeeded && AspireProbe.WorkloadInstalled(workloadList.Output),
-            workloadAttempted = wantsWorkload,
-            sdkVersion,
-            steps,
-            note = "Templates installed. Call aspire(action='add') to scaffold the AppHost, or 'dotnet new aspire-starter' for a full sample.",
+            Action = "install",
+            TemplatesInstalled = true,
+            WorkloadInstalled = workloadList.Succeeded && AspireProbe.WorkloadInstalled(workloadList.Output),
+            WorkloadAttempted = wantsWorkload,
+            SdkVersion = sdkVersion,
+            Steps = steps,
+            Note = "Templates installed. Call aspire(action='add') to scaffold the AppHost, or 'dotnet new aspire-starter' for a full sample.",
         };
     }
 
     // ── add (scaffold into the solution) ──────────────────────────────────────
-    public async Task<object> AddAsync(
+    public async Task<AspireResult> AddAsync(
         string? appHostName, string[]? projects, bool serviceDefaults, bool installIfMissing, bool verify,
         int timeoutSeconds, CancellationToken cancellationToken = default)
     {
         var context = await ContextAsync(cancellationToken);
         if (context.Solution is null || context.SolutionPath is null)
-            return new
+            return new AspireFailure
             {
-                error = "No solution loaded. Call load_solution with a path, or open a folder that contains one.",
+                Error = "No solution loaded. Call load_solution with a path, or open a folder that contains one.",
             };
 
         var solution = context.Solution;
@@ -190,10 +190,10 @@ public sealed class AspireService : IAspireService
                 .ToList();
 
             if (unknown.Count > 0)
-                return new
+                return new AspireFailure
                 {
-                    error = $"Unknown project(s): {string.Join(", ", unknown)}.",
-                    knownProjects = solution.Projects.Select(project => project.Name),
+                    Error = $"Unknown project(s): {string.Join(", ", unknown)}.",
+                    KnownProjects = solution.Projects.Select(project => project.Name).ToList(),
                 };
         }
 
@@ -202,40 +202,46 @@ public sealed class AspireService : IAspireService
         {
             var text = await File.ReadAllTextAsync(project.FilePath!, cancellationToken);
             if (AspireProbe.IsAppHostProject(text))
-                return new
+                return new AspireAddResult
                 {
-                    alreadyPresent = true,
-                    appHost = project.Name,
-                    path = project.FilePath,
-                    note = "The solution already has an Aspire AppHost; nothing was scaffolded. Add resources in its Program.cs.",
+                    AlreadyPresent = true,
+                    AppHost = new AspireAppHostInfo(project.Name, project.FilePath!, false),
+                    Note = "The solution already has an Aspire AppHost; nothing was scaffolded. Add resources in its Program.cs.",
                 };
         }
 
-        var steps = new List<object>();
+        var steps = new List<AspireStep>();
         var templates = await DotnetAsync("new list aspire", solutionDir, timeoutSeconds);
         if (!(templates.Succeeded && AspireProbe.TemplatesInstalled(templates.Output)))
         {
             if (!installIfMissing)
-                return new
+                return new AspireFailure
                 {
-                    error = "The Aspire project templates are not installed.",
-                    templatesInstalled = false,
-                    hint = "Run aspire(action='install'), or call again with installIfMissing=true.",
+                    Error = "The Aspire project templates are not installed.",
+                    TemplatesInstalled = false,
+                    Hint = "Run aspire(action='install'), or call again with installIfMissing=true.",
                 };
 
             var install = await DotnetAsync("new install Aspire.ProjectTemplates", solutionDir, timeoutSeconds);
-            steps.Add(new { step = "install templates", result = install.ToReport() });
+            steps.Add(Wrap("install templates", install));
             if (!install.Succeeded)
-                return new { error = "Installing Aspire.ProjectTemplates failed.", steps };
+                return new AspireFailure
+                {
+                    Error = "Installing Aspire.ProjectTemplates failed.",
+                    Steps = steps,
+                };
         }
 
         var appHost = string.IsNullOrWhiteSpace(appHostName) ? baseName + ".AppHost" : appHostName!.Trim();
         if (appHost.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            return new { error = $"'{appHost}' is not a usable project name." };
+            return new AspireFailure { Error = $"'{appHost}' is not a usable project name." };
 
         var serviceDefaultsName = baseName + ".ServiceDefaults";
         if (solution.Projects.Any(p => string.Equals(p.Name, appHost, StringComparison.OrdinalIgnoreCase)))
-            return new { error = $"A project named '{appHost}' already exists; pass appHostName with another name." };
+            return new AspireFailure
+            {
+                Error = $"A project named '{appHost}' already exists; pass appHostName with another name.",
+            };
 
         var appHostDir = Path.Combine(solutionDir, appHost);
         var appHostProject = Path.Combine(appHostDir, appHost + ".csproj");
@@ -249,9 +255,13 @@ public sealed class AspireService : IAspireService
             var created = await DotnetAsync(
                 $"new aspire-servicedefaults -n \"{serviceDefaultsName}\" -o \"{serviceDefaultsDir}\"",
                 solutionDir, timeoutSeconds);
-            steps.Add(new { step = "create ServiceDefaults", result = created.ToReport() });
+            steps.Add(Wrap("create ServiceDefaults", created));
             if (!created.Succeeded)
-                return new { error = "dotnet new aspire-servicedefaults failed.", steps };
+                return new AspireFailure
+                {
+                    Error = "dotnet new aspire-servicedefaults failed.",
+                    Steps = steps,
+                };
         }
 
         if (!File.Exists(appHostProject))
@@ -259,17 +269,25 @@ public sealed class AspireService : IAspireService
             var created = await DotnetAsync(
                 $"new aspire-apphost -n \"{appHost}\" -o \"{appHostDir}\"",
                 solutionDir, timeoutSeconds);
-            steps.Add(new { step = "create AppHost", result = created.ToReport() });
+            steps.Add(Wrap("create AppHost", created));
             if (!created.Succeeded)
-                return new { error = "dotnet new aspire-apphost failed.", steps };
+                return new AspireFailure
+                {
+                    Error = "dotnet new aspire-apphost failed.",
+                    Steps = steps,
+                };
         }
 
         var slnAdd = $"sln \"{solutionPath}\" add \"{appHostProject}\""
                    + (File.Exists(serviceDefaultsProject) ? $" \"{serviceDefaultsProject}\"" : "");
         var added = await DotnetAsync(slnAdd, solutionDir, timeoutSeconds);
-        steps.Add(new { step = "add to solution", result = added.ToReport() });
+        steps.Add(Wrap("add to solution", added));
         if (!added.Succeeded)
-            return new { error = "Adding the new projects to the solution failed.", steps };
+            return new AspireFailure
+            {
+                Error = "Adding the new projects to the solution failed.",
+                Steps = steps,
+            };
 
         // Which projects become resources? Explicit names if given, otherwise every runnable project
         // (tests and libraries are not resources an AppHost can start).
@@ -298,26 +316,26 @@ public sealed class AspireService : IAspireService
             if (seen.Add(project.Name)) candidates.Add((project.Name, project.FilePath));
         }
 
-        var wired = new List<object>();
+        var wired = new List<AspireResourceRow>();
         var wiredProjects = new List<(string Name, string Path)>();
         var programOriginals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var programChanges = new List<object>();
+        var programChanges = new List<AspireProgramChange>();
 
         foreach (var (name, path) in candidates)
         {
             var reference = await DotnetAsync($"add \"{appHostProject}\" reference \"{path}\"", appHostDir, timeoutSeconds);
-            steps.Add(new { step = $"reference {name}", result = reference.ToReport() });
+            steps.Add(Wrap($"reference {name}", reference));
             if (!reference.Succeeded) continue;
 
             if (File.Exists(serviceDefaultsProject))
             {
                 var sdReference = await DotnetAsync($"add \"{path}\" reference \"{serviceDefaultsProject}\"",
                     Path.GetDirectoryName(path)!, timeoutSeconds);
-                steps.Add(new { step = $"ServiceDefaults reference {name}", result = sdReference.ToReport() });
+                steps.Add(Wrap($"ServiceDefaults reference {name}", sdReference));
             }
 
             wiredProjects.Add((name, path));
-            wired.Add(new { project = name, path, resource = ProjectFiles.ResourceName(name) });
+            wired.Add(new AspireResourceRow(name, path, ProjectFiles.ResourceName(name)));
         }
 
         // AppHost Program.cs: one AddProject<T>("name") line per resource, before builder.Build().
@@ -331,7 +349,7 @@ public sealed class AspireService : IAspireService
             {
                 programOriginals[appHostProgram] = text;
                 FileText.Write(appHostProgram, updated);
-                programChanges.Add(new { file = appHostProgram, added = addedLines });
+                programChanges.Add(new AspireProgramChange(appHostProgram, addedLines));
             }
         }
 
@@ -350,14 +368,14 @@ public sealed class AspireService : IAspireService
                 // which the seen-set already prevents; keep the first original either way.
                 programOriginals.TryAdd(program, text);
                 FileText.Write(program, updated);
-                programChanges.Add(new { file = program, added = new[] { "AddServiceDefaults()", "MapDefaultEndpoints()" } });
+                programChanges.Add(new AspireProgramChange(program, ["AddServiceDefaults()", "MapDefaultEndpoints()"]));
             }
 
-        object? buildResult = null;
+        AspireBuildReport? buildResult = null;
         if (verify && File.Exists(appHostProject))
         {
             var build = await DotnetAsync($"build \"{appHostProject}\" --verbosity minimal", solutionDir, timeoutSeconds);
-            buildResult = new { build.Succeeded, build.ExitCode, output = ProcessRunner.Truncate(build.Output, 4000) };
+            buildResult = new AspireBuildReport(build.Succeeded, build.ExitCode, ProcessRunner.Truncate(build.Output, 4000));
 
             if (!build.Succeeded)
             {
@@ -366,48 +384,52 @@ public sealed class AspireService : IAspireService
                 foreach (var (file, original) in programOriginals) FileText.Write(file, original);
                 await ReloadAsync();
 
-                return new
+                return new AspireFailure
                 {
-                    error = "The AppHost does not compile after the wiring; the Program.cs edits were reverted.",
-                    reverted = programOriginals.Keys,
-                    build = buildResult,
-                    steps,
-                    note = "The AppHost and ServiceDefaults projects and their references were kept. Fix the project and re-run, or wire Program.cs by hand.",
+                    Error = "The AppHost does not compile after the wiring; the Program.cs edits were reverted.",
+                    Reverted = programOriginals.Keys.ToList(),
+                    Build = buildResult,
+                    Steps = steps,
+                    Note = "The AppHost and ServiceDefaults projects and their references were kept. Fix the project and re-run, or wire Program.cs by hand.",
                 };
             }
         }
 
         await ReloadAsync();
-        return new
+        return new AspireAddResult
         {
-            succeeded = true,
-            solution = solutionPath,
-            appHost = new { name = appHost, path = appHostProject, addedToSolution = true },
-            serviceDefaults = File.Exists(serviceDefaultsProject)
-                ? (object)new { name = serviceDefaultsName, path = serviceDefaultsProject, created = createServiceDefaults }
+            Succeeded = true,
+            Solution = solutionPath,
+            AppHost = new AspireAppHostInfo(appHost, appHostProject, true),
+            ServiceDefaults = File.Exists(serviceDefaultsProject)
+                ? new AspireServiceDefaultsInfo(serviceDefaultsName, serviceDefaultsProject, createServiceDefaults)
                 : null,
-            projects = wired,
-            programChanges,
-            build = buildResult,
-            steps,
-            note = "Run build_project (or run_tests) to check the whole solution. Start the AppHost with run_project(projectName='" +
+            Projects = wired,
+            ProgramChanges = programChanges,
+            Build = buildResult,
+            Steps = steps,
+            Note = "Run build_project (or run_tests) to check the whole solution. Start the AppHost with run_project(projectName='" +
                    appHost + "') or 'dotnet run --project " + appHost + "'.",
         };
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
+    private static AspireStep Wrap(string step, DotnetResult result) => new()
+    {
+        Step = step,
+        Result = result.ToReport(),
+    };
+
     private sealed record DotnetResult(string Command, int ExitCode, bool TimedOut, string Output)
     {
         public bool Succeeded => !TimedOut && ExitCode == 0;
 
-        public object ToReport() => new
-        {
-            command = Command,
-            exitCode = ExitCode,
-            timedOut = TimedOut,
-            succeeded = Succeeded,
-            output = ProcessRunner.Truncate(Output, 3000),
-        };
+        public DotnetReport ToReport() => new(
+            Command,
+            ExitCode,
+            TimedOut,
+            Succeeded,
+            ProcessRunner.Truncate(Output, 3000));
     }
 
     private static async Task<DotnetResult> DotnetAsync(string args, string workingDirectory, int timeoutSeconds)
