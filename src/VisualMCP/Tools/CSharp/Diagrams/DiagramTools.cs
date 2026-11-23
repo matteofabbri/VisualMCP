@@ -13,7 +13,7 @@ public static class DiagramTools
         "The call graph of one method as a diagram artifact: a Mermaid flowchart (or Graphviz DOT) of the " +
         "methods that call it, that it calls, or both, walked to `depth`. Use it when a text list of callers " +
         "is not enough to see the shape; call_hierarchy remains the JSON tree.")]
-    public static Task<object> CallGraph(
+    public static Task<DiagramResult> CallGraph(
         ICallDiagramService diagrams,
         [Description("The method name (simple or qualified).")] string symbolName,
         [Description("Optional: the containing type, to disambiguate an overload or a same-named method.")] string? containingType = null,
@@ -27,7 +27,7 @@ public static class DiagramTools
         "A Mermaid sequence diagram of the calls a method makes, walked to `depth`: one participant per type, " +
         "one message per call site, with the depth in the label. It is the STATIC call order the source " +
         "writes, not the order a run takes, and a call in a loop appears once.")]
-    public static Task<object> SequenceDiagram(
+    public static Task<DiagramResult> SequenceDiagram(
         ICallDiagramService diagrams,
         [Description("The method name (simple or qualified).")] string symbolName,
         [Description("Optional: the containing type, to disambiguate.")] string? containingType = null,

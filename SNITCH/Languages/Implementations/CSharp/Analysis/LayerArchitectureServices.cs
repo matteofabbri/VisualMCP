@@ -159,7 +159,7 @@ public sealed class CheckLayerViolationsService : ICheckLayerViolationsService
 /// </summary>
 public interface IExportDependencyGraphService
 {
-    Task<object> Export(string format, string level, CancellationToken cancellationToken = default);
+    Task<DependencyGraphResult> Export(string format, string level, CancellationToken cancellationToken = default);
 }
 
 public sealed class ExportDependencyGraphService : IExportDependencyGraphService
@@ -171,19 +171,22 @@ public sealed class ExportDependencyGraphService : IExportDependencyGraphService
 
     public ExportDependencyGraphService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> Export(string format, string level, CancellationToken cancellationToken = default)
+    public async Task<DependencyGraphResult> Export(string format, string level, CancellationToken cancellationToken = default)
     {
         var kind = (format ?? "dot").Trim().ToLowerInvariant();
         if (kind is not ("dot" or "mermaid"))
-            return new { error = "format must be dot or mermaid." };
+            return new DependencyGraphResult { Error = "format must be dot or mermaid." };
 
         var scope = (level ?? "projects").Trim().ToLowerInvariant();
         if (scope is not ("projects" or "namespaces" or "types"))
-            return new { error = "level must be projects, namespaces or types." };
+            return new DependencyGraphResult { Error = "level must be projects, namespaces or types." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory. Call load_solution first." };
+            return new DependencyGraphResult
+            {
+                Error = "No C# solution could be auto-located from the working directory. Call load_solution first.",
+            };
 
         var edges = new List<(string From, string To)>();
         var truncated = false;
@@ -238,16 +241,16 @@ public sealed class ExportDependencyGraphService : IExportDependencyGraphService
         var nodes = allNodes;
         var graph = kind == "dot" ? Dot(nodes, edges) : Mermaid(nodes, edges);
 
-        return new
+        return new DependencyGraphResult
         {
-            tool = "export_dependency_graph",
-            format = kind,
-            level = scope,
-            nodeCount = nodes.Count,
-            edgeCount = edges.Distinct().Count(),
-            typeNodesFound = totalNodes > 0 ? totalNodes : (int?)null,
-            truncated,
-            graph,
+            Tool = "export_dependency_graph",
+            Format = kind,
+            Level = scope,
+            NodeCount = nodes.Count,
+            EdgeCount = edges.Distinct().Count(),
+            TypeNodesFound = totalNodes > 0 ? totalNodes : (int?)null,
+            Truncated = truncated,
+            Graph = graph,
         };
     }
 

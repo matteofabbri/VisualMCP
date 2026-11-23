@@ -12,7 +12,7 @@ public static class ExportDependencyGraphTool
         "TYPE level (types declared in source, edges from the types their code names; a type graph is cut at " +
         "300 nodes, most connected first, and says so). Use analyze_dependencies to reason about cycles and " +
         "roots; use this when the graph has to end up in a document, a PR or a wiki page.")]
-    public static Task<object> ExportDependencyGraph(
+    public static Task<DependencyGraphResult> ExportDependencyGraph(
         IExportDependencyGraphService svc,
         [Description("dot | mermaid (default dot)")] string format = "dot",
         [Description("projects | namespaces | types (default projects)")] string level = "projects")

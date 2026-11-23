@@ -13,9 +13,9 @@ namespace Snitch.Languages.CSharp.Diagrams;
 /// </summary>
 public interface ICallDiagramService
 {
-    Task<object> CallGraphAsync(string symbolName, string? containingType, string direction, int depth, string format, int maxNodes);
+    Task<DiagramResult> CallGraphAsync(string symbolName, string? containingType, string direction, int depth, string format, int maxNodes);
 
-    Task<object> SequenceAsync(string symbolName, string? containingType, int depth, int maxMessages);
+    Task<DiagramResult> SequenceAsync(string symbolName, string? containingType, int depth, int maxMessages);
 }
 
 public sealed class CallDiagramService : ICallDiagramService
@@ -25,16 +25,17 @@ public sealed class CallDiagramService : ICallDiagramService
     private readonly IRoslynWorkspace _workspace;
     public CallDiagramService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> CallGraphAsync(
+    public async Task<DiagramResult> CallGraphAsync(
         string symbolName, string? containingType, string direction = "outgoing", int depth = 2,
         string format = "mermaid", int maxNodes = DefaultNodes)
     {
         var (solution, entry, error) = await ResolveEntryAsync(symbolName, containingType);
-        if (error is not null) return new { error };
-        if (solution is null || entry is null) return new { error = $"No method named '{symbolName}' was found in the solution." };
+        if (error is not null) return new CallGraphResult { Error = error };
+        if (solution is null || entry is null)
+            return new CallGraphResult { Error = $"No method named '{symbolName}' was found in the solution." };
 
         var kind = (format ?? "mermaid").Trim().ToLowerInvariant();
-        if (kind is not ("mermaid" or "dot")) return new { error = "format must be mermaid or dot." };
+        if (kind is not ("mermaid" or "dot")) return new CallGraphResult { Error = "format must be mermaid or dot." };
 
         var guard = Math.Clamp(depth < 1 ? 2 : depth, 1, 5);
         var limit = Math.Clamp(maxNodes < 1 ? DefaultNodes : maxNodes, 1, 1000);
@@ -43,7 +44,7 @@ public sealed class CallDiagramService : ICallDiagramService
 
         var edgeDirection = (direction ?? "outgoing").Trim().ToLowerInvariant();
         if (edgeDirection is not ("outgoing" or "incoming" or "both"))
-            return new { error = "direction must be outgoing, incoming or both." };
+            return new CallGraphResult { Error = "direction must be outgoing, incoming or both." };
 
         var level = new List<IMethodSymbol> { entry };
         var visited = new HashSet<string>(StringComparer.Ordinal) { entry.ToDisplayString() };
@@ -85,26 +86,27 @@ public sealed class CallDiagramService : ICallDiagramService
 
         var graph = kind == "dot" ? Dot(nodes, edges) : Mermaid(nodes, edges);
 
-        return new
+        return new CallGraphResult
         {
-            tool = "call_graph",
-            entry = entry.ToDisplayString(),
-            direction = edgeDirection,
-            depth = guard,
-            format = kind,
-            nodeCount = nodes.Count,
-            edgeCount = edges.Count,
-            truncated,
-            graph,
+            Tool = "call_graph",
+            Entry = entry.ToDisplayString(),
+            Direction = edgeDirection,
+            Depth = guard,
+            Format = kind,
+            NodeCount = nodes.Count,
+            EdgeCount = edges.Count,
+            Truncated = truncated,
+            Graph = graph,
         };
     }
 
-    public async Task<object> SequenceAsync(
+    public async Task<DiagramResult> SequenceAsync(
         string symbolName, string? containingType, int depth = 2, int maxMessages = 60)
     {
         var (solution, entry, error) = await ResolveEntryAsync(symbolName, containingType);
-        if (error is not null) return new { error };
-        if (solution is null || entry is null) return new { error = $"No method named '{symbolName}' was found in the solution." };
+        if (error is not null) return new SequenceDiagramResult { Error = error };
+        if (solution is null || entry is null)
+            return new SequenceDiagramResult { Error = $"No method named '{symbolName}' was found in the solution." };
 
         var guard = Math.Clamp(depth < 1 ? 2 : depth, 1, 4);
         var limit = Math.Clamp(maxMessages < 1 ? 60 : maxMessages, 1, 300);
@@ -138,16 +140,16 @@ public sealed class CallDiagramService : ICallDiagramService
             builder.Append("  ").Append(Id(from)).Append("->>").Append(Id(to)).Append(": ")
                 .Append(Escape(call)).Append(" (depth ").Append(callDepth).AppendLine(")");
 
-        return new
+        return new SequenceDiagramResult
         {
-            tool = "sequence_diagram",
-            entry = entry.ToDisplayString(),
-            depth = guard,
-            messageCount = messages.Count,
-            truncated = messages.Count > limit,
-            participants,
-            graph = builder.ToString().TrimEnd(),
-            note = "A static call order: the messages are the calls the source makes, in the order the walk finds " +
+            Tool = "sequence_diagram",
+            Entry = entry.ToDisplayString(),
+            Depth = guard,
+            MessageCount = messages.Count,
+            Truncated = messages.Count > limit,
+            Participants = participants,
+            Graph = builder.ToString().TrimEnd(),
+            Note = "A static call order: the messages are the calls the source makes, in the order the walk finds " +
                    "them, not the order a run takes. Conditional and repeated calls appear once per site.",
         };
     }

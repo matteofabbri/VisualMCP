@@ -28,7 +28,7 @@ public sealed class DiagramAndExplorationTests
             }
             """));
 
-        var result = ResultAssert.Json(
+        var result = ResultAssert.Wire(
             await new ExportDependencyGraphService(workspace).Export("mermaid", "types"));
 
         Assert.Equal("types", result.GetProperty("level").GetString());
@@ -54,7 +54,7 @@ public sealed class DiagramAndExplorationTests
             }
             """));
 
-        var result = ResultAssert.Json(
+        var result = ResultAssert.Wire(
             await new CallDiagramService(workspace).CallGraphAsync("Add", "Calculator", "outgoing", 2, "mermaid", 50));
 
         Assert.Equal(1, result.GetProperty("edgeCount").GetInt32());
@@ -77,7 +77,7 @@ public sealed class DiagramAndExplorationTests
             }
             """));
 
-        var result = ResultAssert.Json(
+        var result = ResultAssert.Wire(
             await new CallDiagramService(workspace).SequenceAsync("Add", "Calculator", 2, 20));
 
         Assert.Equal(1, result.GetProperty("messageCount").GetInt32());
