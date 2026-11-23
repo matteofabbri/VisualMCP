@@ -12,40 +12,40 @@ namespace Snitch.Metacode.Symbols;
 public interface ISymbolIndexService
 {
     /// <summary>Indexes the documents whose content changed since the last build.</summary>
-    Task<object> BuildAsync(string? projectName = null, bool force = false, CancellationToken cancellationToken = default);
+    Task<SymbolIndexResult> BuildAsync(string? projectName = null, bool force = false, CancellationToken cancellationToken = default);
 
     /// <summary>What the index holds and how fresh it is.</summary>
-    object Status();
+    SymbolIndexResult Status();
 
     /// <summary>Declarations whose name matches, with how many places use each of them.</summary>
-    object Find(string query, string? kind = null, bool partial = false, int limit = 100);
+    SymbolIndexResult Find(string query, string? kind = null, bool partial = false, int limit = 100);
 
     /// <summary>Everything the index knows about one symbol: its declarations, its uses by kind, its callers.</summary>
-    object Describe(string symbol, int limit = 100);
+    SymbolIndexResult Describe(string symbol, int limit = 100);
 
     /// <summary>Every use of a symbol, with the kind of use and the member it happens inside.</summary>
-    object References(string symbol, string? kind = null, int limit = 200);
+    SymbolIndexResult References(string symbol, string? kind = null, int limit = 200);
 
     /// <summary>The members that use a symbol: the "find all references" list grouped by caller.</summary>
-    object Callers(string symbol, int limit = 100);
+    SymbolIndexResult Callers(string symbol, int limit = 100);
 
     /// <summary>The symbols a member uses: the other half of the call hierarchy.</summary>
-    object Callees(string symbol, int limit = 100);
+    SymbolIndexResult Callees(string symbol, int limit = 100);
 
     /// <summary>What a type extends and implements, and what extends and implements it.</summary>
-    object Hierarchy(string symbol, int limit = 100);
+    SymbolIndexResult Hierarchy(string symbol, int limit = 100);
 
     /// <summary>The members of a type, or every declaration in a file, in source order.</summary>
-    object Outline(string? symbol = null, string? path = null, int limit = 500);
+    SymbolIndexResult Outline(string? symbol = null, string? path = null, int limit = 500);
 
     /// <summary>
     /// The metacode tree of a declaration — or every tree of a file — read from the index: the same
     /// pseudocode the translator prints, stored per symbol when the document was indexed.
     /// </summary>
-    object Metacode(string? symbol = null, string? path = null, int limit = 50);
+    SymbolIndexResult Metacode(string? symbol = null, string? path = null, int limit = 50);
 
     /// <summary>Non-public declarations nothing uses.</summary>
-    object Unused(int limit = 200, string? kind = null);
+    SymbolIndexResult Unused(int limit = 200, string? kind = null);
 }
 
 public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
@@ -62,7 +62,7 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
         _builder = new SymbolIndexBuilder();
     }
 
-    public async Task<object> BuildAsync(
+    public async Task<SymbolIndexResult> BuildAsync(
         string? projectName = null, bool force = false, CancellationToken cancellationToken = default)
     {
         if (!TryOpen(out var error)) return error!;
@@ -70,14 +70,21 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
 
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory. Call load_solution first." };
+            return new SymbolIndexFailure
+            {
+                Error = "No C# solution could be auto-located from the working directory. Call load_solution first.",
+            };
 
         var projects = solution.Projects
             .Where(project => projectName is null || project.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (projectName is not null && projects.Count == 0)
-            return new { error = $"No project '{projectName}'.", projects = solution.Projects.Select(project => project.Name).ToList() };
+            return new SymbolIndexBuildResult
+            {
+                Error = $"No project '{projectName}'.",
+                Projects = solution.Projects.Select(project => project.Name).ToList(),
+            };
 
         var documents = projects
             .SelectMany(project => project.Documents
@@ -144,127 +151,123 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
             : 0;
 
         var status = _index.Status();
-        return new
+        return new SymbolIndexBuildResult
         {
-            scanned,
-            indexed,
-            skipped,
-            unsupported,
-            pruned,
-            failed = failures.Count,
-            failures = failures.Take(5).ToList(),
-            declarations,
-            usages,
-            documents = status.Documents,
-            milliseconds = stopwatch.ElapsedMilliseconds,
-            database = _index.Path,
-            note = skipped > 0
+            Scanned = scanned,
+            Indexed = indexed,
+            Skipped = skipped,
+            Unsupported = unsupported,
+            Pruned = pruned,
+            Failed = failures.Count,
+            Failures = failures.Take(5).ToList(),
+            Declarations = declarations,
+            Usages = usages,
+            Documents = status.Documents,
+            Milliseconds = stopwatch.ElapsedMilliseconds,
+            Database = _index.Path,
+            Note = skipped > 0
                 ? "Unchanged documents were skipped: their stored hash already matches the file."
                 : "Every C# and Visual Basic document was indexed.",
         };
     }
 
-    public object Status()
+    public SymbolIndexResult Status()
     {
         if (!TryOpen(out var error)) return error!;
 
         var status = _index.Status();
-        return new
+        return new SymbolIndexStatusResult
         {
-            database = _index.Path,
-            documents = status.Documents,
-            symbols = status.Symbols,
-            declarations = status.Declarations,
-            usages = status.Usages,
-            declarationKinds = Rows(status.DeclarationKinds),
-            usageKinds = Rows(status.UsageKinds),
-            newest = status.Newest,
-            note = "Content hashes decide what to rebuild: a document whose hash matches its file is not re-indexed. " +
+            Database = _index.Path,
+            Documents = status.Documents,
+            Symbols = status.Symbols,
+            Declarations = status.Declarations,
+            Usages = status.Usages,
+            DeclarationKinds = Rows(status.DeclarationKinds),
+            UsageKinds = Rows(status.UsageKinds),
+            Newest = status.Newest,
+            Note = "Content hashes decide what to rebuild: a document whose hash matches its file is not re-indexed. " +
                    "C# and Visual Basic: a document in another language has no frontend yet.",
         };
     }
 
-    public object Find(string query, string? kind = null, bool partial = false, int limit = 100)
+    public SymbolIndexResult Find(string query, string? kind = null, bool partial = false, int limit = 100)
     {
-        if (string.IsNullOrWhiteSpace(query)) return new { error = "A name to search for is required." };
+        if (string.IsNullOrWhiteSpace(query)) return new SymbolIndexFailure { Error = "A name to search for is required." };
         if (!TryOpen(out var error)) return error!;
 
         var declarations = _index.DeclarationsByName(query.Trim(), partial, kind, limit);
         var totals = _index.UsageTotals(declarations.Select(declaration => declaration.Key).Distinct().ToList());
 
-        return new
+        return new SymbolFindResult
         {
-            query,
-            partial,
-            kind,
-            count = declarations.Count,
-            matches = declarations.Select(declaration => new
-            {
-                key = declaration.Key,
-                name = declaration.Name,
-                display = declaration.Display,
-                kind = declaration.Kind,
-                signature = declaration.Signature,
-                accessibility = declaration.Accessibility,
-                modifiers = declaration.Modifiers,
-                summary = declaration.Summary,
-                container = declaration.ContainerName,
-                project = declaration.Project,
-                file = declaration.Path,
-                line = declaration.Line,
-                column = declaration.Column,
-                uses = totals.GetValueOrDefault(declaration.Key),
-            }).ToList(),
-            note = partial
+            Query = query,
+            Partial = partial,
+            Kind = kind,
+            Count = declarations.Count,
+            Matches = declarations.Select(declaration => new SymbolMatchRow(
+                declaration.Key,
+                declaration.Name,
+                declaration.Display,
+                declaration.Kind,
+                declaration.Signature,
+                declaration.Accessibility,
+                declaration.Modifiers,
+                declaration.Summary,
+                declaration.ContainerName,
+                declaration.Project,
+                declaration.Path,
+                declaration.Line,
+                declaration.Column,
+                totals.GetValueOrDefault(declaration.Key))).ToList(),
+            Note = partial
                 ? "Substring search on the declaration name. Uses count every recorded use except the override and implement relationships."
                 : "Exact declaration-name search. Use partial=true for a substring search, or action=describe for one symbol in full.",
         };
     }
 
-    public object Describe(string symbol, int limit = 100)
+    public SymbolIndexResult Describe(string symbol, int limit = 100)
     {
         if (!TryOpen(out var error)) return error!;
         var declarations = Resolve(symbol, out error);
         if (error is not null) return error;
 
-        var symbols = new List<object>();
+        var symbols = new List<SymbolDetailRow>();
         foreach (var group in declarations.GroupBy(declaration => declaration.Key, StringComparer.Ordinal))
         {
             var first = group.First();
-            symbols.Add(new
-            {
-                key = group.Key,
-                name = first.Name,
-                display = first.Display,
-                kind = first.Kind,
-                signature = first.Signature,
-                accessibility = first.Accessibility,
-                modifiers = first.Modifiers,
-                summary = first.Summary,
-                container = first.ContainerName,
-                @namespace = first.Namespace,
-                project = first.Project,
-                isStatic = first.IsStatic,
-                isAbstract = first.IsAbstract,
-                isVirtual = first.IsVirtual,
-                isOverride = first.IsOverride,
-                isExtension = first.IsExtension,
-                declarations = group.Select(Location).ToList(),
-                uses = Rows(_index.UsageCounts(group.Key)),
-                callers = CallerRows(group.Key, Math.Min(limit, 25)),
-            });
+            symbols.Add(new SymbolDetailRow(
+                group.Key,
+                first.Name,
+                first.Display,
+                first.Kind,
+                first.Signature,
+                first.Accessibility,
+                first.Modifiers,
+                first.Summary,
+                first.ContainerName,
+                first.Namespace,
+                first.Project,
+                first.IsStatic,
+                first.IsAbstract,
+                first.IsVirtual,
+                first.IsOverride,
+                first.IsExtension,
+                group.Select(Location).ToList(),
+                Rows(_index.UsageCounts(group.Key)),
+                CallerRows(group.Key, Math.Min(limit, 25))));
         }
 
-        return new
+        return new SymbolDescribeResult
         {
-            query = symbol,
-            count = symbols.Count,
-            symbols,
-            note = "uses counts every recorded use by kind, including the override and implement relationships.",
+            Query = symbol,
+            Count = symbols.Count,
+            Symbols = symbols,
+            Note = "uses counts every recorded use by kind, including the override and implement relationships.",
         };
     }
 
-    public object References(string symbol, string? kind = null, int limit = 200)
+    public SymbolIndexResult References(string symbol, string? kind = null, int limit = 200)
     {
         if (!TryOpen(out var error)) return error!;
         var declarations = Resolve(symbol, out error);
@@ -282,36 +285,34 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
             .SelectMany(key => _index.UsageCounts(key))
             .Where(count => kind is null || string.Equals(count.Kind, kind, StringComparison.OrdinalIgnoreCase))
             .GroupBy(count => count.Kind, StringComparer.Ordinal)
-            .Select(group => new { kind = group.Key, count = group.Sum(count => count.Count) })
-            .OrderByDescending(row => row.count)
+            .Select(group => new SymbolKindRow(group.Key, group.Sum(count => count.Count)))
+            .OrderByDescending(row => row.Count)
             .ToList();
 
         var lines = new Dictionary<string, string[]?>(StringComparer.OrdinalIgnoreCase);
-        return new
+        return new SymbolReferencesResult
         {
-            query = symbol,
-            keys,
-            count = usages.Count,
-            byKind,
-            references = usages.Select(usage => new
-            {
-                kind = usage.Kind,
-                symbol = SymbolKeys.Display(usage.SymbolKey),
-                key = usage.SymbolKey,
-                container = Lookup(usage.ContainerKey).Name,
-                containerKey = usage.ContainerKey,
-                file = usage.Path,
-                line = usage.Line,
-                column = usage.Column,
-                start = usage.Start,
-                length = usage.Length,
-                snippet = Snippet(lines, usage),
-            }).ToList(),
-            note = "container is the member the use happens inside. snippet is the source line, or null when the file is gone.",
+            Query = symbol,
+            Keys = keys,
+            Count = usages.Count,
+            ByKind = byKind,
+            References = usages.Select(usage => new SymbolReferenceRow(
+                usage.Kind,
+                SymbolKeys.Display(usage.SymbolKey),
+                usage.SymbolKey,
+                Lookup(usage.ContainerKey).Name,
+                usage.ContainerKey,
+                usage.Path,
+                usage.Line,
+                usage.Column,
+                usage.Start,
+                usage.Length,
+                Snippet(lines, usage))).ToList(),
+            Note = "container is the member the use happens inside. snippet is the source line, or null when the file is gone.",
         };
     }
 
-    public object Callers(string symbol, int limit = 100)
+    public SymbolIndexResult Callers(string symbol, int limit = 100)
     {
         if (!TryOpen(out var error)) return error!;
         var declarations = Resolve(symbol, out error);
@@ -339,31 +340,29 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
             .Select(pair =>
             {
                 var location = Lookup(pair.Key);
-                return new
-                {
-                    container = location.Name,
-                    key = pair.Key,
-                    kind = location.Kind,
-                    declared = location.File is not null,
-                    file = location.File,
-                    line = location.Line,
-                    column = location.Column,
-                    uses = pair.Value.Uses,
-                    kinds = pair.Value.Kinds.ToList(),
-                };
+                return new SymbolCallerRow(
+                    location.Name,
+                    pair.Key,
+                    location.Kind,
+                    location.File is not null,
+                    location.File,
+                    location.Line,
+                    location.Column,
+                    pair.Value.Uses,
+                    pair.Value.Kinds.ToList());
             })
             .ToList();
 
-        return new
+        return new SymbolCallersResult
         {
-            query = symbol,
-            count = callers.Count,
-            callers,
-            note = "One row per member that uses the symbol, with how it uses it. Relationships (override, implement) are not calls and are listed by action=hierarchy.",
+            Query = symbol,
+            Count = callers.Count,
+            Callers = callers,
+            Note = "One row per member that uses the symbol, with how it uses it. Relationships (override, implement) are not calls and are listed by action=hierarchy.",
         };
     }
 
-    public object Callees(string symbol, int limit = 100)
+    public SymbolIndexResult Callees(string symbol, int limit = 100)
     {
         if (!TryOpen(out var error)) return error!;
         var declarations = Resolve(symbol, out error);
@@ -391,122 +390,118 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
             .Select(pair =>
             {
                 var location = Lookup(pair.Key);
-                return new
-                {
-                    symbol = location.Name,
-                    name = pair.Value.Name,
-                    key = pair.Key,
-                    kind = location.Kind,
-                    declared = location.File is not null,
-                    file = location.File,
-                    line = location.Line,
-                    uses = pair.Value.Uses,
-                    kinds = pair.Value.Kinds.ToList(),
-                };
+                return new SymbolCalleeRow(
+                    location.Name,
+                    pair.Value.Name,
+                    pair.Key,
+                    location.Kind,
+                    location.File is not null,
+                    location.File,
+                    location.Line,
+                    pair.Value.Uses,
+                    pair.Value.Kinds.ToList());
             })
             .ToList();
 
-        return new
+        return new SymbolCalleesResult
         {
-            query = symbol,
-            count = callees.Count,
-            callees,
-            note = "declared=false means the symbol is outside the solution (a framework type): the index knows the use, not its declaration.",
+            Query = symbol,
+            Count = callees.Count,
+            Callees = callees,
+            Note = "declared=false means the symbol is outside the solution (a framework type): the index knows the use, not its declaration.",
         };
     }
 
-    public object Hierarchy(string symbol, int limit = 100)
+    public SymbolIndexResult Hierarchy(string symbol, int limit = 100)
     {
         if (!TryOpen(out var error)) return error!;
         var declarations = Resolve(symbol, out error);
         if (error is not null) return error;
 
-        var symbols = new List<object>();
+        var symbols = new List<SymbolHierarchyRow>();
         foreach (var group in declarations.GroupBy(declaration => declaration.Key, StringComparer.Ordinal))
         {
             var first = group.First();
-            symbols.Add(new
-            {
-                key = group.Key,
-                name = first.Name,
-                kind = first.Kind,
-                display = first.Display,
-                file = first.Path,
-                line = first.Line,
-                extends = Edges(group.Key, SymbolUsageKind.Inherit, incoming: false, limit),
-                implements = Edges(group.Key, SymbolUsageKind.Implement, incoming: false, limit),
-                extendedBy = Edges(group.Key, SymbolUsageKind.Inherit, incoming: true, limit),
-                implementedBy = Edges(group.Key, SymbolUsageKind.Implement, incoming: true, limit),
-                overrides = Edges(group.Key, SymbolUsageKind.Override, incoming: false, limit),
-                overriddenBy = Edges(group.Key, SymbolUsageKind.Override, incoming: true, limit),
-            });
+            symbols.Add(new SymbolHierarchyRow(
+                group.Key,
+                first.Name,
+                first.Kind,
+                first.Display,
+                first.Path,
+                first.Line,
+                Edges(group.Key, SymbolUsageKind.Inherit, incoming: false, limit),
+                Edges(group.Key, SymbolUsageKind.Implement, incoming: false, limit),
+                Edges(group.Key, SymbolUsageKind.Inherit, incoming: true, limit),
+                Edges(group.Key, SymbolUsageKind.Implement, incoming: true, limit),
+                Edges(group.Key, SymbolUsageKind.Override, incoming: false, limit),
+                Edges(group.Key, SymbolUsageKind.Override, incoming: true, limit)));
         }
 
-        return new
+        return new SymbolHierarchyResult
         {
-            query = symbol,
-            count = symbols.Count,
-            symbols,
-            note = "implementedBy on an interface member lists the members that implement it; extendedBy on a class lists its derived types.",
+            Query = symbol,
+            Count = symbols.Count,
+            Symbols = symbols,
+            Note = "implementedBy on an interface member lists the members that implement it; extendedBy on a class lists its derived types.",
         };
     }
 
-    public object Outline(string? symbol = null, string? path = null, int limit = 500)
+    public SymbolIndexResult Outline(string? symbol = null, string? path = null, int limit = 500)
     {
         if (!TryOpen(out var error)) return error!;
 
         if (!string.IsNullOrWhiteSpace(path))
         {
             var declarations = _index.DeclarationsByPath(path.Trim(), limit);
-            return new
+            return new SymbolOutlineResult
             {
-                path,
-                count = declarations.Count,
-                members = declarations.Select(Member).ToList(),
-                note = "Every declaration the index holds for that file, in source order.",
+                Path = path,
+                Count = declarations.Count,
+                Members = declarations.Select(Member).ToList(),
+                Note = "Every declaration the index holds for that file, in source order.",
             };
         }
 
         if (string.IsNullOrWhiteSpace(symbol))
-            return new { error = "Pass a type or member name, or a file path." };
+            return new SymbolIndexFailure { Error = "Pass a type or member name, or a file path." };
 
         var resolved = Resolve(symbol, out error);
         if (error is not null) return error;
 
-        var members = new List<object>();
+        var members = new List<SymbolMemberRow>();
         foreach (var key in resolved.Select(declaration => declaration.Key).Distinct(StringComparer.Ordinal))
         {
             members.AddRange(_index.DeclarationsByKey(key, limit).Select(Member));
             members.AddRange(_index.DeclarationsInContainer(key, limit).Select(Member));
         }
 
-        return new
+        return new SymbolOutlineResult
         {
-            symbol,
-            count = members.Count,
-            members,
-            note = "The declaration itself (once per partial part) followed by its members, in source order.",
+            Symbol = symbol,
+            Count = members.Count,
+            Members = members,
+            Note = "The declaration itself (once per partial part) followed by its members, in source order.",
         };
     }
 
-    public object Metacode(string? symbol = null, string? path = null, int limit = 50)
+    public SymbolIndexResult Metacode(string? symbol = null, string? path = null, int limit = 50)
     {
         if (!TryOpen(out var error)) return error!;
 
         if (!string.IsNullOrWhiteSpace(path))
         {
             var trees = _index.MetacodeInPath(path.Trim(), limit);
-            return new
+            return new SymbolMetacodeResult
             {
-                path,
-                count = trees.Count,
-                trees = trees.Select(Tree).ToList(),
-                note = "One tree per declaration the index holds for that file, in source order: a type's tree nests its members.",
+                Path = path,
+                Count = trees.Count,
+                Trees = trees.Select(Tree).ToList(),
+                Note = "One tree per declaration the index holds for that file, in source order: a type's tree nests its members.",
             };
         }
 
         if (string.IsNullOrWhiteSpace(symbol))
-            return new { error = "Pass a type or member name, or a file path." };
+            return new SymbolIndexFailure { Error = "Pass a type or member name, or a file path." };
 
         var declarations = Resolve(symbol, out error);
         if (error is not null) return error;
@@ -517,35 +512,33 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
             .SelectMany(key => _index.MetacodeOf(key, 1))
             .ToList();
 
-        return new
+        return new SymbolMetacodeResult
         {
-            query = symbol,
-            count = found.Count,
-            trees = found.Select(Tree).ToList(),
-            note = "The canonical pseudocode of that declaration, generated when the document was indexed: " +
+            Query = symbol,
+            Count = found.Count,
+            Trees = found.Select(Tree).ToList(),
+            Note = "The canonical pseudocode of that declaration, generated when the document was indexed: " +
                    "a type carries its members, a member prints only itself. Rebuild the index after edits.",
         };
     }
 
-    public object Unused(int limit = 200, string? kind = null)
+    public SymbolIndexResult Unused(int limit = 200, string? kind = null)
     {
         if (!TryOpen(out var error)) return error!;
 
         var declarations = _index.Unused(limit, kind);
-        return new
+        return new SymbolUnusedResult
         {
-            count = declarations.Count,
-            declarations = declarations.Select(declaration => new
-            {
-                name = declaration.Name,
-                kind = declaration.Kind,
-                signature = declaration.Signature,
-                accessibility = declaration.Accessibility,
-                container = declaration.ContainerName,
-                file = declaration.Path,
-                line = declaration.Line,
-            }).ToList(),
-            note = "Only non-public declarations are listed, and only uses the index knows about: reflection, " +
+            Count = declarations.Count,
+            Declarations = declarations.Select(declaration => new SymbolUnusedRow(
+                declaration.Name,
+                declaration.Kind,
+                declaration.Signature,
+                declaration.Accessibility,
+                declaration.ContainerName,
+                declaration.Path,
+                declaration.Line)).ToList(),
+            Note = "Only non-public declarations are listed, and only uses the index knows about: reflection, " +
                    "serializers, generated code and anything outside the solution are invisible to it.",
         };
     }
@@ -570,20 +563,27 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
 
     // ── resolution and shaping ──────────────────────────────────────────────
 
-    private bool TryOpen(out object? error)
+    private bool TryOpen(out SymbolIndexFailure? error)
     {
         error = null;
 
         var database = _store.EnsureMetacodeDatabase();
         if (database is null)
         {
-            error = new { error = "No solution is loaded, so there is no index database. Call load_solution first." };
+            error = new SymbolIndexFailure
+            {
+                Error = "No solution is loaded, so there is no index database. Call load_solution first.",
+            };
             return false;
         }
 
         if (_index.Open(database)) return true;
 
-        error = new { error = "The index database could not be opened (is the solution folder writable?).", database };
+        error = new SymbolIndexFailure
+        {
+            Error = "The index database could not be opened (is the solution folder writable?).",
+            Database = database,
+        };
         return false;
     }
 
@@ -592,13 +592,13 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
     /// name, then — for a qualified name like <c>C.Add</c> — the name plus the qualifier, so a symbol
     /// whose name appears in several types can still be named unambiguously.
     /// </summary>
-    private IReadOnlyList<SymbolDeclaration> Resolve(string query, out object? error)
+    private IReadOnlyList<SymbolDeclaration> Resolve(string query, out SymbolIndexFailure? error)
     {
         error = null;
 
         if (string.IsNullOrWhiteSpace(query))
         {
-            error = new { error = "A symbol name is required." };
+            error = new SymbolIndexFailure { Error = "A symbol name is required." };
             return [];
         }
 
@@ -620,10 +620,10 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
 
         if (declarations.Count > 0) return declarations;
 
-        error = new
+        error = new SymbolIndexFailure
         {
-            query,
-            error = "The index has no declaration with that name. Build it (action=build) or search with action=find.",
+            Query = query,
+            Error = "The index has no declaration with that name. Build it (action=build) or search with action=find.",
         };
         return [];
     }
@@ -649,85 +649,77 @@ public sealed class SymbolIndexService : ISymbolIndexService, IDisposable
             : new KeyInfo(key, declaration.Display, declaration.Kind, declaration.Path, declaration.Line, declaration.Column);
     }
 
-    private List<object> CallerRows(string key, int limit)
+    private List<SymbolCallerRow> CallerRows(string key, int limit)
     {
-        var rows = new List<object>();
+        var rows = new List<SymbolCallerRow>();
 
         foreach (var container in _index.ContainersOf(key, limit))
         {
             var location = Lookup(container.ContainerKey);
-            rows.Add(new
-            {
-                container = location.Name,
-                key = container.ContainerKey,
-                kind = location.Kind,
-                file = location.File,
-                line = location.Line,
-                uses = container.Count,
-                kinds = container.Kinds.Split(',', StringSplitOptions.RemoveEmptyEntries),
-            });
+            rows.Add(new SymbolCallerRow(
+                location.Name,
+                container.ContainerKey,
+                location.Kind,
+                null,
+                location.File,
+                location.Line,
+                null,
+                container.Count,
+                container.Kinds.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList()));
         }
 
         return rows;
     }
 
-    private List<object> Edges(string key, string kind, bool incoming, int limit)
+    private List<SymbolEdgeRow> Edges(string key, string kind, bool incoming, int limit)
     {
-        var edges = new List<object>();
+        var edges = new List<SymbolEdgeRow>();
 
         foreach (var (edgeKey, edgeName) in _index.Relationship(key, kind, incoming, limit))
         {
             var location = Lookup(edgeKey);
-            edges.Add(new
-            {
-                key = edgeKey,
-                name = edgeName.Length > 0 ? edgeName : location.Name,
-                kind = location.Kind,
-                declared = location.File is not null,
-                file = location.File,
-                line = location.Line,
-            });
+            edges.Add(new SymbolEdgeRow(
+                edgeKey,
+                edgeName.Length > 0 ? edgeName : location.Name ?? edgeKey,
+                location.Kind,
+                location.File is not null,
+                location.File,
+                location.Line));
         }
 
         return edges;
     }
 
-    private static object Location(SymbolDeclaration declaration) => new
-    {
-        file = declaration.Path,
-        line = declaration.Line,
-        column = declaration.Column,
-        start = declaration.Start,
-        length = declaration.Length,
-        endLine = declaration.EndLine,
-        endColumn = declaration.EndColumn,
-        project = declaration.Project,
-    };
+    private static SymbolLocationRow Location(SymbolDeclaration declaration) => new(
+        declaration.Path,
+        declaration.Line,
+        declaration.Column,
+        declaration.Start,
+        declaration.Length,
+        declaration.EndLine,
+        declaration.EndColumn,
+        declaration.Project);
 
-    private static object Member(SymbolDeclaration declaration) => new
-    {
-        name = declaration.Name,
-        kind = declaration.Kind,
-        signature = declaration.Signature,
-        accessibility = declaration.Accessibility,
-        modifiers = declaration.Modifiers,
-        summary = declaration.Summary,
-        line = declaration.Line,
-        column = declaration.Column,
-    };
+    private static SymbolMemberRow Member(SymbolDeclaration declaration) => new(
+        declaration.Name,
+        declaration.Kind,
+        declaration.Signature,
+        declaration.Accessibility,
+        declaration.Modifiers,
+        declaration.Summary,
+        declaration.Line,
+        declaration.Column);
 
-    private static object Tree(SymbolMetacode tree) => new
-    {
-        key = tree.SymbolKey,
-        name = tree.Name,
-        kind = tree.Kind,
-        file = tree.Path,
-        line = tree.Line,
-        text = tree.Text,
-    };
+    private static SymbolTreeRow Tree(SymbolMetacode tree) => new(
+        tree.SymbolKey,
+        tree.Name,
+        tree.Kind,
+        tree.Path,
+        tree.Line,
+        tree.Text);
 
-    private static List<object> Rows(IReadOnlyList<SymbolKindCount> counts) =>
-        counts.Select(count => (object)new { kind = count.Kind, count = count.Count }).ToList();
+    private static List<SymbolKindRow> Rows(IReadOnlyList<SymbolKindCount> counts) =>
+        counts.Select(count => new SymbolKindRow(count.Kind, count.Count)).ToList();
 
     /// <summary>The source line a use sits on, read once per file and never more than 200 files per call.</summary>
     private static string? Snippet(Dictionary<string, string[]?> cache, SymbolUsage usage)

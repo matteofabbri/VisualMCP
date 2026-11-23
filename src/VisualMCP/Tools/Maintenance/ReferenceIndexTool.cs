@@ -22,7 +22,7 @@ public static class ReferenceIndexTool
         "C# and Visual Basic are both indexed, and the keys are language-neutral, so a C# caller of a VB " +
         "method lands on the same row as the VB declaration. " +
         "The index is a snapshot keyed on file content: build it before querying, and rebuild after edits.")]
-    public static Task<object> ReferenceIndex(
+    public static Task<SymbolIndexResult> ReferenceIndex(
         ISymbolIndexService index,
         [Description("build | status | find | describe | refs | who | callers | callees | hierarchy | outline | metacode | unused (default: status).")]
         string action = "status",
@@ -55,9 +55,9 @@ public static class ReferenceIndexTool
             "outline" => Task.FromResult(index.Outline(symbol, path, limit)),
             "metacode" => Task.FromResult(index.Metacode(symbol, path, limit)),
             "unused" => Task.FromResult(index.Unused(limit, kind)),
-            _ => Task.FromResult<object>(new
+            _ => Task.FromResult<SymbolIndexResult>(new SymbolIndexFailure
             {
-                error = "action must be build, status, find, describe, refs, who, callers, callees, hierarchy, outline, metacode or unused.",
+                Error = "action must be build, status, find, describe, refs, who, callers, callees, hierarchy, outline, metacode or unused.",
             }),
         };
     }

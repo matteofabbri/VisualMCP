@@ -30,7 +30,7 @@ public sealed class SymbolIndexTests
         Assert.Equal(1, build.GetProperty("indexed").GetInt32());
         Assert.True(build.GetProperty("declarations").GetInt32() >= 3);
 
-        var found = ResultAssert.Json(index.Service.Find("Twice"));
+        var found = ResultAssert.Wire(index.Service.Find("Twice"));
         var match = Assert.Single(found.GetProperty("matches").EnumerateArray());
 
         Assert.Equal("public int Twice(int value)", match.GetProperty("signature").GetString());
@@ -63,7 +63,7 @@ public sealed class SymbolIndexTests
             """));
 
         await index.BuildAsync();
-        var refs = ResultAssert.Json(index.Service.References("_value"));
+        var refs = ResultAssert.Wire(index.Service.References("_value"));
 
         Assert.Equal(5, refs.GetProperty("count").GetInt32());
 
@@ -92,13 +92,13 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var callers = ResultAssert.Json(index.Service.Callers("Twice"));
+        var callers = ResultAssert.Wire(index.Service.Callers("Twice"));
         var caller = Assert.Single(callers.GetProperty("callers").EnumerateArray());
         Assert.Contains("Use()", caller.GetProperty("container").GetString());
         Assert.Equal(2, caller.GetProperty("uses").GetInt32());
         Assert.Contains("call", caller.GetProperty("kinds").EnumerateArray().Select(kind => kind.GetString()));
 
-        var callees = ResultAssert.Json(index.Service.Callees("Use"));
+        var callees = ResultAssert.Wire(index.Service.Callees("Use"));
         var callee = callees.GetProperty("callees").EnumerateArray()
             .Single(entry => (entry.GetProperty("name").GetString() ?? "").Contains("Twice"));
         Assert.Equal(2, callee.GetProperty("uses").GetInt32());
@@ -127,7 +127,7 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var shape = ResultAssert.Json(index.Service.Hierarchy("IShape"));
+        var shape = ResultAssert.Wire(index.Service.Hierarchy("IShape"));
         var contract = Assert.Single(shape.GetProperty("symbols").EnumerateArray());
 
         var implementedBy = contract.GetProperty("implementedBy").EnumerateArray()
@@ -136,7 +136,7 @@ public sealed class SymbolIndexTests
         Assert.Contains(implementedBy, key => key.EndsWith("Shape", StringComparison.Ordinal));
         Assert.Contains(implementedBy, key => key.EndsWith("Square", StringComparison.Ordinal));
 
-        var member = ResultAssert.Json(index.Service.Hierarchy("Area"));
+        var member = ResultAssert.Wire(index.Service.Hierarchy("Area"));
         var contractMember = member.GetProperty("symbols").EnumerateArray()
             .Single(entry => (entry.GetProperty("key").GetString() ?? "").Contains("IShape.Area", StringComparison.Ordinal));
 
@@ -146,7 +146,7 @@ public sealed class SymbolIndexTests
         Assert.Contains(implementedMembers, key => key.Contains("Shape.Area()", StringComparison.Ordinal));
         Assert.Contains(implementedMembers, key => key.Contains("Square.Area()", StringComparison.Ordinal));
 
-        var square = ResultAssert.Json(index.Service.Hierarchy("Square.Area"));
+        var square = ResultAssert.Wire(index.Service.Hierarchy("Square.Area"));
         var method = Assert.Single(square.GetProperty("symbols").EnumerateArray());
 
         var overrides = method.GetProperty("overrides").EnumerateArray()
@@ -154,7 +154,7 @@ public sealed class SymbolIndexTests
             .ToList();
         Assert.Contains(overrides, key => key.Contains("Shape.Area()", StringComparison.Ordinal));
 
-        var derived = ResultAssert.Json(index.Service.Hierarchy("Shape"));
+        var derived = ResultAssert.Wire(index.Service.Hierarchy("Shape"));
         var baseType = Assert.Single(derived.GetProperty("symbols").EnumerateArray());
         Assert.Contains(
             baseType.GetProperty("extendedBy").EnumerateArray().Select(entry => entry.GetProperty("key").GetString() ?? ""),
@@ -203,7 +203,7 @@ public sealed class SymbolIndexTests
             """));
 
         await index.BuildAsync();
-        var refs = ResultAssert.Json(index.Service.References("Counter"));
+        var refs = ResultAssert.Wire(index.Service.References("Counter"));
         var byKind = Kinds(refs);
 
         Assert.Contains("field-type", byKind);
@@ -218,7 +218,7 @@ public sealed class SymbolIndexTests
         Assert.Contains("default", byKind);
 
         // An attribute name is a reference to the attribute type, not to the constructor its arguments pick.
-        Assert.Contains("attribute", Kinds(ResultAssert.Json(index.Service.References("MarkerAttribute"))));
+        Assert.Contains("attribute", Kinds(ResultAssert.Wire(index.Service.References("MarkerAttribute"))));
     }
 
     [Fact]
@@ -237,14 +237,14 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var outline = ResultAssert.Json(index.Service.Outline(symbol: "C"));
+        var outline = ResultAssert.Wire(index.Service.Outline(symbol: "C"));
         var names = outline.GetProperty("members").EnumerateArray()
             .Select(member => member.GetProperty("name").GetString())
             .ToList();
 
         Assert.Equal(["C", "_first", "Second", "Third"], names);
 
-        var file = ResultAssert.Json(index.Service.Outline(path: index.Workspace.PathOf("C.cs")));
+        var file = ResultAssert.Wire(index.Service.Outline(path: index.Workspace.PathOf("C.cs")));
         Assert.Equal(4, file.GetProperty("count").GetInt32());
     }
 
@@ -264,7 +264,7 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var unused = ResultAssert.Json(index.Service.Unused());
+        var unused = ResultAssert.Wire(index.Service.Unused());
         var names = unused.GetProperty("declarations").EnumerateArray()
             .Select(declaration => declaration.GetProperty("name").GetString())
             .ToList();
@@ -309,7 +309,7 @@ public sealed class SymbolIndexTests
         Assert.Equal(1, changed.GetProperty("indexed").GetInt32());
         Assert.Equal(0, changed.GetProperty("skipped").GetInt32());
 
-        var found = ResultAssert.Json(index.Service.Find("G"));
+        var found = ResultAssert.Wire(index.Service.Find("G"));
         Assert.Single(found.GetProperty("matches").EnumerateArray());
     }
 
@@ -327,7 +327,7 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var described = ResultAssert.Json(index.Service.Describe("Twice"));
+        var described = ResultAssert.Wire(index.Service.Describe("Twice"));
         var symbol = Assert.Single(described.GetProperty("symbols").EnumerateArray());
 
         Assert.Equal("public int Twice(int value)", symbol.GetProperty("signature").GetString());
@@ -356,10 +356,10 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var exact = ResultAssert.Json(index.Service.Find("Twice"));
+        var exact = ResultAssert.Wire(index.Service.Find("Twice"));
         Assert.Single(exact.GetProperty("matches").EnumerateArray());
 
-        var partial = ResultAssert.Json(index.Service.Find("Twice", partial: true));
+        var partial = ResultAssert.Wire(index.Service.Find("Twice", partial: true));
         Assert.Equal(2, partial.GetProperty("count").GetInt32());
     }
 
@@ -379,12 +379,12 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var constructor = ResultAssert.Json(index.Service.Find("Money"));
+        var constructor = ResultAssert.Wire(index.Service.Find("Money"));
         Assert.Contains(
             constructor.GetProperty("matches").EnumerateArray().Select(match => match.GetProperty("signature").GetString()),
             signature => signature is not null && signature.StartsWith("public Money(int amount", StringComparison.Ordinal));
 
-        var reference = ResultAssert.Json(index.Service.References("_amount"));
+        var reference = ResultAssert.Wire(index.Service.References("_amount"));
         Assert.Contains("read", Kinds(reference));
     }
 
@@ -405,7 +405,7 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var type = ResultAssert.Json(index.Service.Metacode(symbol: "Counter"));
+        var type = ResultAssert.Wire(index.Service.Metacode(symbol: "Counter"));
         var typeTree = Assert.Single(type.GetProperty("trees").EnumerateArray());
         var typeText = typeTree.GetProperty("text").GetString()!;
 
@@ -414,7 +414,7 @@ public sealed class SymbolIndexTests
         Assert.Contains("METHOD Add(delta : int)", typeText);
         Assert.Contains("END CLASS", typeText);
 
-        var member = ResultAssert.Json(index.Service.Metacode(symbol: "Counter.Add"));
+        var member = ResultAssert.Wire(index.Service.Metacode(symbol: "Counter.Add"));
         var memberTree = Assert.Single(member.GetProperty("trees").EnumerateArray());
         var memberText = memberTree.GetProperty("text").GetString()!;
 
@@ -441,7 +441,7 @@ public sealed class SymbolIndexTests
 
         await index.BuildAsync();
 
-        var file = ResultAssert.Json(index.Service.Metacode(path: index.Workspace.PathOf("C.cs")));
+        var file = ResultAssert.Wire(index.Service.Metacode(path: index.Workspace.PathOf("C.cs")));
         var names = file.GetProperty("trees").EnumerateArray()
             .Select(tree => tree.GetProperty("name").GetString())
             .ToList();
@@ -468,7 +468,7 @@ public sealed class SymbolIndexTests
         await index.BuildAsync();
 
         var tree = Assert.Single(
-            ResultAssert.Json(index.Service.Metacode(symbol: "Loops.Sum")).GetProperty("trees").EnumerateArray());
+            ResultAssert.Wire(index.Service.Metacode(symbol: "Loops.Sum")).GetProperty("trees").EnumerateArray());
         var text = tree.GetProperty("text").GetString()!;
 
         Assert.Contains("WHILE i < n DO", text);
@@ -497,7 +497,7 @@ public sealed class SymbolIndexTests
         public SymbolIndexService Service { get; }
 
         public async Task<JsonElement> BuildAsync(string? projectName = null, bool force = false) =>
-            ResultAssert.Json(await Service.BuildAsync(projectName, force));
+            ResultAssert.Wire(await Service.BuildAsync(projectName, force));
 
         public void Dispose()
         {
