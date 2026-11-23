@@ -79,8 +79,9 @@ public sealed class ReadProjectDocsToolTests : IDisposable
 
         var result = await ReadProjectDocsTool.ReadProjectDocs(new FakeDocs(), importer, board);
 
-        Assert.NotNull(result);
-        Assert.IsNotType<JsonObject>(result);
+        Assert.Equal(1, result["fileCount"]!.GetValue<int>());
+        Assert.Null(result["memoryImport"]);
+        Assert.Null(result["board"]);
     }
 
     [Fact]
@@ -106,13 +107,17 @@ public sealed class ReadProjectDocsToolTests : IDisposable
 
     private sealed class FakeDocs : IDocumentationService
     {
-        public Task<object> ReadProjectDocsAsync(bool includeContent, string? nameFilter, int maxChars)
-            => Task.FromResult<object>(new { fileCount = 1, files = new[] { new { path = "README.md" } } });
+        public Task<DocumentationResult> ReadProjectDocsAsync(bool includeContent, string? nameFilter, int maxChars)
+            => Task.FromResult<DocumentationResult>(new ReadProjectDocsResult
+            {
+                FileCount = 1,
+                Files = [new ProjectDocRow("README.md", 0, null, null)],
+            });
 
-        public Task<object> GetXmlDocsAsync(string symbolName, string? containingType)
+        public Task<DocumentationResult> GetXmlDocsAsync(string symbolName, string? containingType)
             => throw new NotSupportedException();
 
-        public Task<object> FindUndocumentedAsync(string? projectName, bool includeProtected)
+        public Task<DocumentationResult> FindUndocumentedAsync(string? projectName, bool includeProtected)
             => throw new NotSupportedException();
     }
 }
