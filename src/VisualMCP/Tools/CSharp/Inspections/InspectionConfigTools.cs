@@ -14,7 +14,7 @@ public static class InspectionConfigTools
         "warning, error, default (back to the analyzer's own). Idempotent: the key is replaced, never " +
         "duplicated, and the previous value is reported. This is the .editorconfig authoring the formatter " +
         "tools never had; an id that is not a diagnostic id is refused with examples.")]
-    public static Task<object> ConfigureInspection(
+    public static Task<InspectionConfigurationResult> ConfigureInspection(
         IInspectionConfigurationService inspections,
         [Description("Diagnostic id, e.g. CA1822, RCS1060, IDE0001, VMC0001.")] string diagnosticId,
         [Description("none | silent | suggestion | warning | error | default")] string severity,
@@ -32,7 +32,7 @@ public static class InspectionConfigTools
         "analyzers that read SuppressMessage honour. Without `line` the whole file is guarded. " +
         "Compiler-gated: an edit that would add errors is refused and nothing is written. Previewed unless " +
         "dryRun=false.")]
-    public static Task<object> SuppressFinding(
+    public static Task<InspectionConfigurationResult> SuppressFinding(
         IInspectionConfigurationService inspections,
         [Description("Diagnostic id to silence, e.g. CA1822.")] string diagnosticId,
         [Description("pragma (default) | attribute")] string? strategy = null,
@@ -49,7 +49,7 @@ public static class InspectionConfigTools
         "insert_final_newline, trim_trailing_whitespace, max_line_length, file_header_template. Same scopes " +
         "as configure_inspection (solution/project/file), same upsert: the key is replaced, never duplicated. " +
         "Diagnostic severities stay with configure_inspection.")]
-    public static Task<object> ConfigureFormatting(
+    public static Task<InspectionConfigurationResult> ConfigureFormatting(
         IInspectionConfigurationService inspections,
         [Description("The option name, e.g. csharp_prefer_braces or indent_size.")] string option,
         [Description("The value, e.g. true, 4, space.")] string value,

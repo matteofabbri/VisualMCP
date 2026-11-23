@@ -30,7 +30,7 @@ public sealed class InspectionConfigTests
         var (workspace, service) = NewInspections();
         using var scope = workspace;
 
-        var first = ResultAssert.Json(await service.ConfigureAsync("CA1822", "none", "solution", null, null));
+        var first = ResultAssert.Wire(await service.ConfigureAsync("CA1822", "none", "solution", null, null));
         Assert.True(first.GetProperty("changed").GetBoolean());
         Assert.Equal("[*.cs]", first.GetProperty("section").GetString());
 
@@ -40,7 +40,7 @@ public sealed class InspectionConfigTests
         Assert.Contains("[*.cs]", text);
         Assert.Contains("dotnet_diagnostic.CA1822.severity = none", text);
 
-        var second = ResultAssert.Json(await service.ConfigureAsync("CA1822", "warning", "solution", null, null));
+        var second = ResultAssert.Wire(await service.ConfigureAsync("CA1822", "warning", "solution", null, null));
         Assert.Equal("none", second.GetProperty("previous").GetString());
 
         var updated = File.ReadAllText(editorConfig);
@@ -55,7 +55,7 @@ public sealed class InspectionConfigTests
         var (workspace, service) = NewInspections();
         using var scope = workspace;
 
-        var file = ResultAssert.Json(await service.ConfigureAsync(
+        var file = ResultAssert.Wire(await service.ConfigureAsync(
             "IDE0001", "suggestion", "file", workspace.PathOf("C.cs"), null));
         Assert.Equal("[C.cs]", file.GetProperty("section").GetString());
         Assert.Contains("[C.cs]", File.ReadAllText(Path.Combine(workspace.RootDirectory, ".editorconfig")));
@@ -71,7 +71,7 @@ public sealed class InspectionConfigTests
         var (workspace, service) = NewInspections();
         using var scope = workspace;
 
-        var raw = ResultAssert.Json(await service.SuppressAsync(
+        var raw = ResultAssert.Wire(await service.SuppressAsync(
             "CA1822", "pragma", workspace.PathOf("C.cs"), 5, "static does not matter here"));
         Assert.True(raw.TryGetProperty("suppressed", out _), raw.GetRawText());
         Assert.Equal("M()", raw.GetProperty("symbol").GetString());
@@ -92,7 +92,7 @@ public sealed class InspectionConfigTests
         var (workspace, service) = NewInspections();
         using var scope = workspace;
 
-        var result = ResultAssert.Json(await service.SuppressAsync(
+        var result = ResultAssert.Wire(await service.SuppressAsync(
             "CA1822", "attribute", workspace.PathOf("C.cs"), 5, "instance API by design"));
         Assert.Equal("attribute", result.GetProperty("strategy").GetString());
 
@@ -109,7 +109,7 @@ public sealed class InspectionConfigTests
         using var scope = workspace;
 
         var before = workspace.Read("C.cs");
-        var preview = ResultAssert.Json(await service.SuppressAsync(
+        var preview = ResultAssert.Wire(await service.SuppressAsync(
             "CA1822", "pragma", workspace.PathOf("C.cs"), 5, null, dryRun: true));
         Assert.False(preview.GetProperty("applied").GetBoolean());
         Assert.Equal(before, workspace.Read("C.cs"));
