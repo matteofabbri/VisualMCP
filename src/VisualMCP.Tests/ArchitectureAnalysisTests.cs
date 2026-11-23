@@ -70,9 +70,8 @@ public sealed class ArchitectureAnalysisTests
         using var workspace = FakeWorkspace.Create(("C.cs", "public class C { }"));
 
         var result = await new ExportDependencyGraphService(workspace).Export("dot", "projects");
-        ResultAssert.Succeeded(result);
 
-        var json = ResultAssert.Json(result);
+        var json = ResultAssert.Wire(result);
         Assert.Equal("dot", json.GetProperty("format").GetString());
         Assert.StartsWith("digraph dependencies {", json.GetProperty("graph").GetString());
     }
