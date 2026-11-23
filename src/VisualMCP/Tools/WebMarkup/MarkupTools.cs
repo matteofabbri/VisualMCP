@@ -13,7 +13,7 @@ public static class MarkupTools
         "uses / the simple selectors a stylesheet declares, and the findings it carries. " +
         "`kind` picks html, css or both. Build output, node_modules, dist, coverage and vendored libraries are " +
         "skipped. Use it to find the page before reading it; analyze_markup lists the findings. Read-only.")]
-    public static Task<object> MarkupFiles(
+    public static Task<MarkupResult> MarkupFiles(
         IMarkupService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("html, css or both (default: both).")] string kind = "both",
@@ -40,7 +40,7 @@ public static class MarkupTools
         "against the page index, with specificity and source order for CSS0010; a dynamic pseudo-class " +
         "(:hover, :checked) and :has() are indexed but never reported, CSS created in JavaScript is outside, " +
         "and it does not render the page. Read-only.")]
-    public static Task<object> AnalyzeMarkup(
+    public static Task<MarkupResult> AnalyzeMarkup(
         IMarkupService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("html, css or both (default: both).")] string kind = "both",

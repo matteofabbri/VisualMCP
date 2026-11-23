@@ -201,10 +201,10 @@ public sealed class MarkupAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "wwwroot", "site.css"), ".a { color: red !important; }");
         await File.WriteAllTextAsync(Path.Combine(root, "dist", "ignored.html"), "<div>");
 
-        var inventory = ResultAssert.Json(await service.InventoryAsync(root, "both", 100));
+        var inventory = ResultAssert.Wire(await service.InventoryAsync(root, "both", 100));
         Assert.Equal(2, inventory.GetProperty("fileCount").GetInt32());
 
-        var html = ResultAssert.Json(await service.AnalyzeAsync(root, "html", "info", "HTML0001", 100, 100));
+        var html = ResultAssert.Wire(await service.AnalyzeAsync(root, "html", "info", "HTML0001", 100, 100));
         Assert.Equal(1, html.GetProperty("findingCount").GetInt32());
         Assert.Equal(1, html.GetProperty("filesAnalyzed").GetInt32());
 
@@ -327,9 +327,9 @@ public sealed class MarkupAnalyzerTests
             .card .missing { color: grey; }
             """);
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "both", "info", "CSS0009", 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "both", "info", "CSS0009", 100, 100));
         var snippets = json.GetProperty("findings").EnumerateArray()
-            .Select(finding => finding.GetProperty("Snippet").GetString())
+            .Select(finding => finding.GetProperty("snippet").GetString())
             .ToList();
 
         Assert.Equal(4, json.GetProperty("findingCount").GetInt32());
@@ -361,9 +361,9 @@ public sealed class MarkupAnalyzerTests
             .menu:hover { color: teal; }
             """);
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "both", "info", "CSS0009", 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "both", "info", "CSS0009", 100, 100));
         var snippets = json.GetProperty("findings").EnumerateArray()
-            .Select(finding => finding.GetProperty("Snippet").GetString())
+            .Select(finding => finding.GetProperty("snippet").GetString())
             .ToList();
 
         Assert.Contains(".menu > a", snippets);      // the link is a grandchild, not a child
@@ -399,9 +399,9 @@ public sealed class MarkupAnalyzerTests
             li:nth-of-type(4) { color: teal; }
             """);
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "both", "info", "CSS0009", 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "both", "info", "CSS0009", 100, 100));
         var snippets = json.GetProperty("findings").EnumerateArray()
-            .Select(finding => finding.GetProperty("Snippet").GetString())
+            .Select(finding => finding.GetProperty("snippet").GetString())
             .ToList();
 
         // The second li is the third child, the second of its tag, and the last of its tag.
@@ -428,11 +428,11 @@ public sealed class MarkupAnalyzerTests
             """<div class="hero card"></div>""");
         await File.WriteAllTextAsync(Path.Combine(root, "site.css"), ".card { color: red; }");
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "both", "info", "HTML0015", 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "both", "info", "HTML0015", 100, 100));
         var finding = Assert.Single(json.GetProperty("findings").EnumerateArray());
 
-        Assert.Contains("hero", finding.GetProperty("Message").GetString());
-        Assert.Equal("index.html", finding.GetProperty("File").GetString());
+        Assert.Contains("hero", finding.GetProperty("message").GetString());
+        Assert.Equal("index.html", finding.GetProperty("file").GetString());
     }
 
     [Fact]
@@ -454,15 +454,15 @@ public sealed class MarkupAnalyzerTests
             </html>
             """);
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "html", "info", null, 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "html", "info", null, 100, 100));
         var findings = json.GetProperty("findings").EnumerateArray().ToList();
 
-        var important = Assert.Single(findings, finding => finding.GetProperty("RuleId").GetString() == "CSS0001");
-        Assert.Equal("index.html", important.GetProperty("File").GetString());
-        Assert.Equal(4, important.GetProperty("Line").GetInt32());
+        var important = Assert.Single(findings, finding => finding.GetProperty("ruleId").GetString() == "CSS0001");
+        Assert.Equal("index.html", important.GetProperty("file").GetString());
+        Assert.Equal(4, important.GetProperty("line").GetInt32());
 
-        Assert.Single(findings, finding => finding.GetProperty("RuleId").GetString() == "CSS0009");
-        Assert.Single(findings, finding => finding.GetProperty("RuleId").GetString() == "HTML0015");
+        Assert.Single(findings, finding => finding.GetProperty("ruleId").GetString() == "CSS0009");
+        Assert.Single(findings, finding => finding.GetProperty("ruleId").GetString() == "HTML0015");
     }
 
     [Fact]
@@ -484,11 +484,11 @@ public sealed class MarkupAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "index.html"), """<div class="hero"></div>""");
         await File.WriteAllTextAsync(Path.Combine(root, "site.css"), ".missing { color: red; }");
 
-        var htmlOnly = ResultAssert.Json(await service.AnalyzeAsync(root, "html", "info", null, 100, 100));
+        var htmlOnly = ResultAssert.Wire(await service.AnalyzeAsync(root, "html", "info", null, 100, 100));
         Assert.Equal(0, htmlOnly.GetProperty("findingCount").GetInt32());
         Assert.Contains("no stylesheet is in scope", htmlOnly.GetProperty("note").GetString());
 
-        var cssOnly = ResultAssert.Json(await service.AnalyzeAsync(root, "css", "info", null, 100, 100));
+        var cssOnly = ResultAssert.Wire(await service.AnalyzeAsync(root, "css", "info", null, 100, 100));
         Assert.Equal(0, cssOnly.GetProperty("findingCount").GetInt32());
         Assert.Contains("no HTML page is in scope", cssOnly.GetProperty("note").GetString());
     }
@@ -524,11 +524,11 @@ public sealed class MarkupAnalyzerTests
             .b { color: blue; }
             """);
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "both", "info", "CSS0010", 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "both", "info", "CSS0010", 100, 100));
         var finding = Assert.Single(json.GetProperty("findings").EnumerateArray());
 
-        Assert.Contains("color: red", finding.GetProperty("Message").GetString());
-        Assert.Contains(".a", finding.GetProperty("Snippet").GetString());
+        Assert.Contains("color: red", finding.GetProperty("message").GetString());
+        Assert.Contains(".a", finding.GetProperty("snippet").GetString());
     }
 
     [Fact]
@@ -544,9 +544,9 @@ public sealed class MarkupAnalyzerTests
             .a { color: blue; }
             """);
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "both", "info", "CSS0010", 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "both", "info", "CSS0010", 100, 100));
         var finding = Assert.Single(json.GetProperty("findings").EnumerateArray());
-        Assert.Contains("color: red", finding.GetProperty("Message").GetString());
+        Assert.Contains("color: red", finding.GetProperty("message").GetString());
     }
 
     [Fact]
@@ -563,7 +563,7 @@ public sealed class MarkupAnalyzerTests
             .b { color: blue; }
             """);
 
-        var json = ResultAssert.Json(await service.AnalyzeAsync(root, "both", "info", "CSS0010", 100, 100));
+        var json = ResultAssert.Wire(await service.AnalyzeAsync(root, "both", "info", "CSS0010", 100, 100));
         Assert.Equal(0, json.GetProperty("findingCount").GetInt32());
     }
 }
