@@ -13,8 +13,8 @@ namespace Snitch.Languages.CSharp.Refactoring;
 /// </summary>
 public interface ISafeDeleteFileService
 {
-    Task<object> DeleteFile(string filePath, bool dryRun, CancellationToken cancellationToken);
-    Task<object> DeleteFolder(string folderPath, bool dryRun, CancellationToken cancellationToken);
+    Task<RefactoringResult> DeleteFile(string filePath, bool dryRun, CancellationToken cancellationToken);
+    Task<RefactoringResult> DeleteFolder(string folderPath, bool dryRun, CancellationToken cancellationToken);
 }
 
 public sealed class SafeDeleteFileService : ISafeDeleteFileService
@@ -22,29 +22,32 @@ public sealed class SafeDeleteFileService : ISafeDeleteFileService
     private readonly IRoslynWorkspace _workspace;
     public SafeDeleteFileService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> DeleteFile(string filePath, bool dryRun = true, CancellationToken cancellationToken = default)
+    public async Task<RefactoringResult> DeleteFile(string filePath, bool dryRun = true, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(filePath)) return new { error = "A file path is required." };
+        if (string.IsNullOrWhiteSpace(filePath))
+            return new SafeDeleteFileResult { Error = "A file path is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new SafeDeleteFileResult { Error = "No C# solution could be auto-located from the working directory." };
 
         string path;
         try { path = Path.GetFullPath(filePath); }
-        catch (Exception ex) { return new { error = $"Invalid path '{filePath}': {ex.Message}" }; }
+        catch (Exception ex) { return new SafeDeleteFileResult { Error = $"Invalid path '{filePath}': {ex.Message}" }; }
 
         var document = solution.Projects.SelectMany(project => project.Documents)
             .FirstOrDefault(candidate => candidate.FilePath is not null &&
                                          string.Equals(Path.GetFullPath(candidate.FilePath), path, StringComparison.OrdinalIgnoreCase));
-        if (document is null) return new { error = $"{path} is not a document of the loaded solution." };
+        if (document is null)
+            return new SafeDeleteFileResult { Error = $"{path} is not a document of the loaded solution." };
 
         var references = await ExternalReferencesAsync(solution, [document], path, cancellationToken);
         if (references.Count > 0)
-            return new
+            return new SafeDeleteFileResult
             {
-                error = $"{Path.GetFileName(path)} is used outside itself: {string.Join(", ", references.Take(10))}.",
-                uses = references.Take(20).ToList(),
-                hint = "Remove or move those uses first; nothing was deleted.",
+                Error = $"{Path.GetFileName(path)} is used outside itself: {string.Join(", ", references.Take(10))}.",
+                Uses = references.Take(20).ToList(),
+                Hint = "Remove or move those uses first; nothing was deleted.",
             };
 
         if (!dryRun)
@@ -55,41 +58,44 @@ public sealed class SafeDeleteFileService : ISafeDeleteFileService
             _workspace.TryRemoveDocument(document.Id);
         }
 
-        return new
+        return new SafeDeleteFileResult
         {
-            deleted = !dryRun,
-            dryRun,
-            file = path,
-            declared = await DeclaredNamesAsync(document, cancellationToken),
-            note = dryRun
+            Deleted = !dryRun,
+            DryRun = dryRun,
+            File = path,
+            Declared = await DeclaredNamesAsync(document, cancellationToken),
+            Note = dryRun
                 ? "Preview only: pass dryRun=false to delete the file."
                 : "File deleted and removed from the Roslyn model.",
         };
     }
 
-    public async Task<object> DeleteFolder(string folderPath, bool dryRun = true, CancellationToken cancellationToken = default)
+    public async Task<RefactoringResult> DeleteFolder(string folderPath, bool dryRun = true, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(folderPath)) return new { error = "A folder path is required." };
+        if (string.IsNullOrWhiteSpace(folderPath))
+            return new SafeDeleteFolderResult { Error = "A folder path is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new SafeDeleteFolderResult { Error = "No C# solution could be auto-located from the working directory." };
 
         string folder;
         try { folder = Path.GetFullPath(folderPath); }
-        catch (Exception ex) { return new { error = $"Invalid path '{folderPath}': {ex.Message}" }; }
+        catch (Exception ex) { return new SafeDeleteFolderResult { Error = $"Invalid path '{folderPath}': {ex.Message}" }; }
 
-        if (!Directory.Exists(folder)) return new { error = $"Folder not found: {folder}" };
+        if (!Directory.Exists(folder))
+            return new SafeDeleteFolderResult { Error = $"Folder not found: {folder}" };
 
         var foreign = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Where(file => !file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (foreign.Count > 0)
-            return new
+            return new SafeDeleteFolderResult
             {
-                error = "The folder holds files that are not C#; a reference check cannot judge them.",
-                files = foreign.Take(20).ToList(),
-                hint = "Delete them explicitly, or move them out of the folder first.",
+                Error = "The folder holds files that are not C#; a reference check cannot judge them.",
+                ForeignFiles = foreign.Take(20).ToList(),
+                Hint = "Delete them explicitly, or move them out of the folder first.",
             };
 
         var documents = solution.Projects.SelectMany(project => project.Documents)
@@ -100,11 +106,11 @@ public sealed class SafeDeleteFileService : ISafeDeleteFileService
 
         var references = await ExternalReferencesAsync(solution, documents, folder, cancellationToken);
         if (references.Count > 0)
-            return new
+            return new SafeDeleteFolderResult
             {
-                error = $"{references.Count} use(s) outside the folder keep its declarations alive.",
-                uses = references.Take(20).ToList(),
-                hint = "Nothing was deleted.",
+                Error = $"{references.Count} use(s) outside the folder keep its declarations alive.",
+                Uses = references.Take(20).ToList(),
+                Hint = "Nothing was deleted.",
             };
 
         if (!dryRun)
@@ -113,13 +119,13 @@ public sealed class SafeDeleteFileService : ISafeDeleteFileService
             foreach (var document in documents) _workspace.TryRemoveDocument(document.Id);
         }
 
-        return new
+        return new SafeDeleteFolderResult
         {
-            deleted = !dryRun,
-            dryRun,
-            folder,
-            files = documents.Count,
-            note = dryRun
+            Deleted = !dryRun,
+            DryRun = dryRun,
+            Folder = folder,
+            Files = documents.Count,
+            Note = dryRun
                 ? "Preview only: pass dryRun=false to delete the folder."
                 : "Folder deleted and its documents removed from the Roslyn model.",
         };

@@ -43,7 +43,7 @@ public static class RefactoringBatchTools
         "Delete a source file only when nothing outside it uses what it declares. It refuses, listing the " +
         "uses with file:line, when a symbol leaks out; nothing is written in that case. The file is removed " +
         "from disk and from the Roslyn model. Preview by default: deletion is destructive.")]
-    public static Task<object> SafeDeleteFile(
+    public static Task<RefactoringResult> SafeDeleteFile(
         ISafeDeleteFileService svc,
         [Description("The .cs file to delete.")] string filePath,
         [Description("Preview only (default: true).")] bool dryRun = true)
@@ -53,7 +53,7 @@ public static class RefactoringBatchTools
         "Delete a folder of C# files only when nothing outside it uses their declarations. It refuses when " +
         "the folder holds anything but .cs files (a reference check cannot judge those), and when a symbol " +
         "leaks out. Preview by default: deletion is destructive.")]
-    public static Task<object> SafeDeleteFolder(
+    public static Task<RefactoringResult> SafeDeleteFolder(
         ISafeDeleteFileService svc,
         [Description("The folder to delete.")] string folderPath,
         [Description("Preview only (default: true).")] bool dryRun = true)

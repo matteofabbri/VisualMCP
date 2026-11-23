@@ -112,15 +112,15 @@ public sealed class RefactoringBatchTests
         using var scope = workspace;
         var service = new SafeDeleteFileService(workspace);
 
-        var result = ResultAssert.Json(await service.DeleteFile(workspace.PathOf("Helper.cs"), dryRun: true));
+        var result = ResultAssert.Wire(await service.DeleteFile(workspace.PathOf("Helper.cs"), dryRun: true));
         Assert.Contains("used outside itself", result.GetProperty("error").GetString());
         Assert.True(File.Exists(workspace.PathOf("Helper.cs")));
 
         // The consumer can go: then the helper is unreferenced and the delete is allowed.
-        var consumer = ResultAssert.Json(await service.DeleteFile(workspace.PathOf("Consumer.cs"), dryRun: false));
+        var consumer = ResultAssert.Wire(await service.DeleteFile(workspace.PathOf("Consumer.cs"), dryRun: false));
         Assert.True(consumer.TryGetProperty("deleted", out _), consumer.GetRawText());
 
-        var helperResult = ResultAssert.Json(await service.DeleteFile(workspace.PathOf("Helper.cs"), dryRun: false));
+        var helperResult = ResultAssert.Wire(await service.DeleteFile(workspace.PathOf("Helper.cs"), dryRun: false));
         Assert.True(helperResult.GetProperty("deleted").GetBoolean());
         Assert.False(File.Exists(workspace.PathOf("Helper.cs")));
     }
