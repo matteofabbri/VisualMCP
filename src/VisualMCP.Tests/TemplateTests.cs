@@ -31,7 +31,7 @@ public sealed class TemplateTests
         ResultAssert.Succeeded(result);
 
         Assert.Contains("public int Count { get; set; }", workspace.Read("C.cs"));
-        Assert.Equal("insert", ResultAssert.Json(result).GetProperty("mode").GetString());
+        Assert.Equal("insert", ResultAssert.Wire(result).GetProperty("mode").GetString());
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public sealed class TemplateTests
         var text = workspace.Read("C.cs");
         Assert.Contains("for (var i = 0; i < 3; i++)", text);
         Assert.DoesNotContain("                    for\n", text);
-        Assert.Equal("replace", ResultAssert.Json(result).GetProperty("mode").GetString());
+        Assert.Equal("replace", ResultAssert.Wire(result).GetProperty("mode").GetString());
     }
 
     [Fact]
@@ -179,7 +179,7 @@ public sealed class TemplateTests
         var store = Path.Combine(workspace.RootDirectory, ".visualMCP", "templates.json");
         Assert.True(File.Exists(store));
 
-        var list = ResultAssert.Json(await templates.ListAsync());
+        var list = ResultAssert.Wire(await templates.ListAsync());
         Assert.Contains(list.GetProperty("live").EnumerateArray(),
             entry => entry.GetProperty("name").GetString() == "dto" &&
                      entry.GetProperty("custom").GetBoolean());
@@ -191,7 +191,7 @@ public sealed class TemplateTests
 
         ResultAssert.Succeeded(await templates.DeleteAsync("dto", dryRun: false));
 
-        var after = ResultAssert.Json(await templates.ListAsync());
+        var after = ResultAssert.Wire(await templates.ListAsync());
         Assert.DoesNotContain(after.GetProperty("live").EnumerateArray(),
             entry => entry.GetProperty("name").GetString() == "dto");
     }
@@ -214,7 +214,7 @@ public sealed class TemplateTests
         using var scope = workspace;
         var templates = new TemplateService(workspace);
 
-        var list = ResultAssert.Json(await templates.ListAsync());
+        var list = ResultAssert.Wire(await templates.ListAsync());
 
         Assert.Contains(list.GetProperty("live").EnumerateArray(), entry => entry.GetProperty("name").GetString() == "foreach");
         Assert.Contains(list.GetProperty("postfix").EnumerateArray(), entry => entry.GetProperty("name").GetString() == "await");

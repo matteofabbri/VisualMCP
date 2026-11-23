@@ -17,7 +17,7 @@ public static class TemplatesTool
         "interface, record, struct, enum, static-class, abstract-class, xunit-test) and adds it to the project. " +
         "action=save / delete maintain the custom templates. Every write is compiler-gated, previewed unless " +
         "dryRun=false, and recorded in the edit history.")]
-    public static Task<object> Templates(
+    public static Task<TemplateResult> Templates(
         ITemplateService svc,
         [Description("list | expand | create | save | delete")] string action,
         [Description("Template name (expand, create, save, delete).")] string? template = null,
@@ -38,23 +38,32 @@ public static class TemplatesTool
         {
             "list" => svc.ListAsync(),
             "expand" => string.IsNullOrWhiteSpace(filePath)
-                ? Task.FromResult<object>(new { error = "action=expand needs filePath and template." })
+                ? Task.FromResult<TemplateResult>(new TemplateFailure
+                {
+                    Error = "action=expand needs filePath and template.",
+                })
                 : string.IsNullOrWhiteSpace(template)
-                    ? Task.FromResult<object>(new { error = "action=expand needs template." })
+                    ? Task.FromResult<TemplateResult>(new TemplateFailure
+                    {
+                        Error = "action=expand needs template.",
+                    })
                     : svc.ExpandAsync(filePath!, line, template!, values, dryRun),
             "create" => string.IsNullOrWhiteSpace(template)
-                ? Task.FromResult<object>(new { error = "action=create needs template and name." })
+                ? Task.FromResult<TemplateResult>(new TemplateFailure
+                {
+                    Error = "action=create needs template and name.",
+                })
                 : svc.CreateFileAsync(template!, name, projectName, namespaceName, directory, values, dryRun),
             "save" => string.IsNullOrWhiteSpace(name)
-                ? Task.FromResult<object>(new { error = "action=save needs a name." })
+                ? Task.FromResult<TemplateResult>(new TemplateFailure { Error = "action=save needs a name." })
                 : svc.SaveAsync(name!, kind ?? "live", body ?? string.Empty, description, dryRun),
             "delete" => string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(template)
-                ? Task.FromResult<object>(new { error = "action=delete needs a name." })
+                ? Task.FromResult<TemplateResult>(new TemplateFailure { Error = "action=delete needs a name." })
                 : svc.DeleteAsync((name ?? template)!, dryRun),
-            _ => Task.FromResult<object>(new
+            _ => Task.FromResult<TemplateResult>(new TemplateFailure
             {
-                error = $"Unknown action '{action}'.",
-                actions = new[] { "list", "expand", "create", "save", "delete" },
+                Error = $"Unknown action '{action}'.",
+                Actions = ["list", "expand", "create", "save", "delete"],
             }),
         };
     }

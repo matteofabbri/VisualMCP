@@ -30,21 +30,21 @@ public sealed record TemplateDefinition(
 /// </summary>
 public interface ITemplateService
 {
-    Task<object> ListAsync(CancellationToken cancellationToken = default);
+    Task<TemplateResult> ListAsync(CancellationToken cancellationToken = default);
 
-    Task<object> ExpandAsync(
+    Task<TemplateResult> ExpandAsync(
         string filePath, int line, string template, string? values, bool dryRun,
         CancellationToken cancellationToken = default);
 
-    Task<object> CreateFileAsync(
+    Task<TemplateResult> CreateFileAsync(
         string template, string? name, string? projectName, string? namespaceName, string? directory,
         string? values, bool dryRun, CancellationToken cancellationToken = default);
 
-    Task<object> SaveAsync(
+    Task<TemplateResult> SaveAsync(
         string name, string kind, string body, string? description, bool dryRun,
         CancellationToken cancellationToken = default);
 
-    Task<object> DeleteAsync(string name, bool dryRun, CancellationToken cancellationToken = default);
+    Task<TemplateResult> DeleteAsync(string name, bool dryRun, CancellationToken cancellationToken = default);
 }
 
 public sealed class TemplateService : ITemplateService
@@ -147,62 +147,64 @@ public sealed class TemplateService : ITemplateService
 
     // ── list ───────────────────────────────────────────────────────────────────
 
-    public async Task<object> ListAsync(CancellationToken cancellationToken = default)
+    public async Task<TemplateResult> ListAsync(CancellationToken cancellationToken = default)
     {
         var (custom, path, errors, loadError) = await LoadCustomAsync(cancellationToken);
         if (loadError is not null) return loadError;
 
-        object Describe(TemplateDefinition definition) => new
-        {
-            name = definition.Name,
-            kind = definition.Kind,
-            description = definition.Description,
-            defaults = definition.Defaults,
-            custom = custom.ContainsKey(definition.Name),
-        };
+        TemplateSummaryRow Describe(TemplateDefinition definition) => new(
+            definition.Name,
+            definition.Kind,
+            definition.Description,
+            definition.Defaults,
+            custom.ContainsKey(definition.Name));
 
         var builtInNames = BuiltInLive.Concat(BuiltInPostfix).Concat(BuiltInFile)
             .Select(definition => definition.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        return new
+        return new TemplateListResult
         {
-            live = BuiltInLive.Select(Describe).Concat(
+            Live = BuiltInLive.Select(Describe).Concat(
                 custom.Values.Where(definition => definition.Kind == "live").Select(Describe)).ToList(),
-            postfix = BuiltInPostfix.Select(Describe).Concat(
+            Postfix = BuiltInPostfix.Select(Describe).Concat(
                 custom.Values.Where(definition => definition.Kind == "postfix").Select(Describe)).ToList(),
-            file = BuiltInFile.Select(Describe).Concat(
+            File = BuiltInFile.Select(Describe).Concat(
                 custom.Values.Where(definition => definition.Kind == "file").Select(Describe)).ToList(),
-            customCount = custom.Count,
-            store = path,
-            storeExists = File.Exists(path),
-            errors,
-            usage =
+            CustomCount = custom.Count,
+            Store = path,
+            StoreExists = File.Exists(path),
+            Errors = errors,
+            Usage =
                 "expand: the line's trimmed text is the live shortcut (replaced) or anything else (the expansion is " +
                 "inserted after it); a postfix template needs the line to end with '.name'. values is 'key=value;key2=value2'. " +
                 "create: a file template makes a new document in the project. save/delete maintain the custom ones.",
-            note = builtInNames.Count > 0 ? "A custom template cannot shadow a built-in name." : null,
+            Note = builtInNames.Count > 0 ? "A custom template cannot shadow a built-in name." : null,
         };
     }
 
     // ── expand (live and postfix) ──────────────────────────────────────────────
 
-    public async Task<object> ExpandAsync(
+    public async Task<TemplateResult> ExpandAsync(
         string filePath, int line, string template, string? values, bool dryRun,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(filePath)) return new { error = "A file path is required." };
-        if (line < 1) return new { error = "Line is 1-based." };
-        if (string.IsNullOrWhiteSpace(template)) return new { error = "A template name is required." };
+        if (string.IsNullOrWhiteSpace(filePath))
+            return new TemplateFailure { Error = "A file path is required." };
+        if (line < 1) return new TemplateFailure { Error = "Line is 1-based." };
+        if (string.IsNullOrWhiteSpace(template))
+            return new TemplateFailure { Error = "A template name is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new TemplateFailure { Error = "No C# solution could be auto-located from the working directory." };
 
         var document = FindDocument(solution, filePath);
-        if (document is null) return new { error = $"{filePath} is not a document of the loaded solution." };
+        if (document is null)
+            return new TemplateFailure { Error = $"{filePath} is not a document of the loaded solution." };
 
         var text = await document.GetTextAsync(cancellationToken);
         if (line > text.Lines.Count)
-            return new { error = $"Line {line} is out of range: the file has {text.Lines.Count} line(s)." };
+            return new TemplateFailure { Error = $"Line {line} is out of range: the file has {text.Lines.Count} line(s)." };
 
         var (custom, _, _, loadError) = await LoadCustomAsync(cancellationToken);
         if (loadError is not null) return loadError;
@@ -221,18 +223,24 @@ public sealed class TemplateService : ITemplateService
                          ?? candidates.FirstOrDefault();
 
         if (definition is null)
-            return new
+            return new TemplateFailure
             {
-                error = $"Unknown template '{template}'.",
-                live = BuiltInLive.Concat(custom.Values.Where(item => item.Kind == "live")).Select(item => item.Name).ToList(),
-                postfix = BuiltInPostfix.Concat(custom.Values.Where(item => item.Kind == "postfix")).Select(item => item.Name).ToList(),
+                Error = $"Unknown template '{template}'.",
+                Live = BuiltInLive.Concat(custom.Values.Where(item => item.Kind == "live"))
+                    .Select(item => item.Name).ToList(),
+                Postfix = BuiltInPostfix.Concat(custom.Values.Where(item => item.Kind == "postfix"))
+                    .Select(item => item.Name).ToList(),
             };
 
         if (definition.Kind == "file")
-            return new { error = $"'{definition.Name}' is a file template: use action=create." };
+            return new TemplateFailure { Error = $"'{definition.Name}' is a file template: use action=create." };
 
         var model = await document.GetSemanticModelAsync(cancellationToken);
-        if (model is null) return new { error = $"Could not read the semantic model of {Path.GetFileName(document.FilePath)}." };
+        if (model is null)
+            return new TemplateFailure
+            {
+                Error = $"Could not read the semantic model of {Path.GetFileName(document.FilePath)}.",
+            };
 
         var source = text.ToString();
         var newLine = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
@@ -249,15 +257,15 @@ public sealed class TemplateService : ITemplateService
         {
             var suffix = "." + definition.Name;
             if (!trimmed.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                return new
+                return new TemplateFailure
                 {
-                    error = $"The postfix template '{definition.Name}' needs the line to end with '{suffix}' " +
+                    Error = $"The postfix template '{definition.Name}' needs the line to end with '{suffix}' " +
                             $"(line {line} is '{trimmed}').",
                 };
 
             var expression = trimmed[..^suffix.Length].Trim();
             if (expression.Length == 0)
-                return new { error = $"There is no expression before '.{definition.Name}' on line {line}." };
+                return new TemplateFailure { Error = $"There is no expression before '.{definition.Name}' on line {line}." };
 
             input["expression"] = expression;
             input.TryAdd("name", NameFor(expression));
@@ -304,7 +312,15 @@ public sealed class TemplateService : ITemplateService
         var gate = await RefactoringCompilerGate.CompareAsync(
             solution, afterSolution, [document.Project.Id], cancellationToken);
         if (!gate.Passed)
-            return RefactoringCompilerGate.Refusal(gate, $"expanding '{definition.Name}' on line {line}");
+            return new TemplateFailure
+            {
+                Error = $"Refused: expanding '{definition.Name}' on line {line} would add {gate.Added} compiler " +
+                        $"error(s) ({gate.Before} -> {gate.After}).",
+                Before = gate.Before,
+                After = gate.After,
+                Added = gate.Added,
+                Errors = (gate.NewErrors.Count > 0 ? gate.NewErrors : gate.Errors).ToList(),
+            };
 
         if (!dryRun)
         {
@@ -312,38 +328,41 @@ public sealed class TemplateService : ITemplateService
             await RefactoringFileWriter.WriteAndUpdateAsync(_workspace, document, newText, cancellationToken);
         }
 
-        return new
+        return new TemplateExpandResult
         {
-            tool = "templates",
-            action = "expand",
-            template = definition.Name,
-            kind = definition.Kind,
-            mode,
-            file = document.FilePath,
-            line,
-            replaced,
-            unresolved,
-            compilerErrors = new { before = gate.Before, after = gate.After },
-            dryRun,
-            applied = !dryRun,
-            preview = RefactoringFileWriter.Diff(source, newText),
-            note = dryRun ? "Preview only: pass dryRun=false to write the file." : "File written.",
+            Tool = "templates",
+            Action = "expand",
+            Template = definition.Name,
+            Kind = definition.Kind,
+            Mode = mode,
+            File = document.FilePath,
+            Line = line,
+            Replaced = replaced,
+            Unresolved = unresolved,
+            CompilerErrors = new TemplateCompilerSummary(gate.Before, gate.After),
+            DryRun = dryRun,
+            Applied = !dryRun,
+            Preview = RefactoringFileWriter.Diff(source, newText),
+            Note = dryRun ? "Preview only: pass dryRun=false to write the file." : "File written.",
         };
     }
 
     // ── create (file templates) ────────────────────────────────────────────────
 
-    public async Task<object> CreateFileAsync(
+    public async Task<TemplateResult> CreateFileAsync(
         string template, string? name, string? projectName, string? namespaceName, string? directory,
         string? values, bool dryRun, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(template)) return new { error = "A template name is required." };
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A type name is required." };
+        if (string.IsNullOrWhiteSpace(template))
+            return new TemplateFailure { Error = "A template name is required." };
+        if (string.IsNullOrWhiteSpace(name))
+            return new TemplateFailure { Error = "A type name is required." };
         if (!SyntaxFacts.IsValidIdentifier(name))
-            return new { error = $"'{name}' is not a valid C# type name." };
+            return new TemplateFailure { Error = $"'{name}' is not a valid C# type name." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new TemplateFailure { Error = "No C# solution could be auto-located from the working directory." };
 
         var (custom, _, _, loadError) = await LoadCustomAsync(cancellationToken);
         if (loadError is not null) return loadError;
@@ -351,14 +370,18 @@ public sealed class TemplateService : ITemplateService
         var definition = BuiltInFile.Concat(custom.Values)
             .FirstOrDefault(candidate => candidate.Name.Equals(template.Trim(), StringComparison.OrdinalIgnoreCase));
         if (definition is null)
-            return new
+            return new TemplateFailure
             {
-                error = $"Unknown file template '{template}'.",
-                file = BuiltInFile.Concat(custom.Values.Where(item => item.Kind == "file")).Select(item => item.Name).ToList(),
+                Error = $"Unknown file template '{template}'.",
+                File = BuiltInFile.Concat(custom.Values.Where(item => item.Kind == "file"))
+                    .Select(item => item.Name).ToList(),
             };
 
         if (definition.Kind != "file")
-            return new { error = $"'{definition.Name}' is a {definition.Kind} template: use action=expand." };
+            return new TemplateFailure
+            {
+                Error = $"'{definition.Name}' is a {definition.Kind} template: use action=expand.",
+            };
 
         var projects = solution.Projects.Where(project => project.FilePath is not null).ToList();
         Project? project;
@@ -366,12 +389,17 @@ public sealed class TemplateService : ITemplateService
         {
             project = projects.FirstOrDefault(candidate =>
                 candidate.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase));
-            if (project is null) return new { error = $"Project '{projectName}' not found." };
+            if (project is null)
+                return new TemplateFailure { Error = $"Project '{projectName}' not found." };
         }
         else
         {
             if (projects.Count != 1)
-                return new { error = "Several projects; pass projectName.", candidates = projects.Select(candidate => candidate.Name).ToList() };
+                return new TemplateFailure
+                {
+                    Error = "Several projects; pass projectName.",
+                    Candidates = projects.Select(candidate => candidate.Name).ToList(),
+                };
             project = projects[0];
         }
 
@@ -395,14 +423,24 @@ public sealed class TemplateService : ITemplateService
 
         var source = Render(definition.Body, input, definition.Defaults, out var unresolved);
         var filePath = Path.Combine(targetDirectory, className + ".cs");
-        if (File.Exists(filePath)) return new { error = $"{filePath} already exists." };
+        if (File.Exists(filePath))
+            return new TemplateFailure { Error = $"{filePath} already exists." };
 
         var documentId = DocumentId.CreateNewId(project.Id);
         var withFile = solution.AddDocument(
             documentId, className + ".cs", SourceText.From(source), filePath: filePath);
 
         var gate = await RefactoringCompilerGate.CompareAsync(solution, withFile, [project.Id], cancellationToken);
-        if (!gate.Passed) return RefactoringCompilerGate.Refusal(gate, $"creating {className}");
+        if (!gate.Passed)
+            return new TemplateFailure
+            {
+                Error = $"Refused: creating {className} would add {gate.Added} compiler error(s) " +
+                        $"({gate.Before} -> {gate.After}).",
+                Before = gate.Before,
+                After = gate.After,
+                Added = gate.Added,
+                Errors = (gate.NewErrors.Count > 0 ? gate.NewErrors : gate.Errors).ToList(),
+            };
 
         if (!dryRun)
         {
@@ -411,42 +449,50 @@ public sealed class TemplateService : ITemplateService
             _workspace.TryAddDocument(project.Id, className + ".cs", filePath, SourceText.From(source));
         }
 
-        return new
+        return new TemplateCreateResult
         {
-            tool = "templates",
-            action = "create",
-            template = definition.Name,
-            type = className,
-            @namespace = namespaceForType,
-            file = filePath,
-            unresolved,
-            compilerErrors = new { before = gate.Before, after = gate.After },
-            dryRun,
-            applied = !dryRun,
-            preview = source,
-            note = dryRun ? "Preview only: pass dryRun=false to write the file." : "File written and added to the Roslyn model.",
+            Tool = "templates",
+            Action = "create",
+            Template = definition.Name,
+            Type = className,
+            Namespace = namespaceForType,
+            File = filePath,
+            Unresolved = unresolved,
+            CompilerErrors = new TemplateCompilerSummary(gate.Before, gate.After),
+            DryRun = dryRun,
+            Applied = !dryRun,
+            Preview = source,
+            Note = dryRun ? "Preview only: pass dryRun=false to write the file." : "File written and added to the Roslyn model.",
         };
     }
 
     // ── save / delete (the custom store) ───────────────────────────────────────
 
-    public async Task<object> SaveAsync(
+    public async Task<TemplateResult> SaveAsync(
         string name, string kind, string body, string? description, bool dryRun,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A template name is required." };
+        if (string.IsNullOrWhiteSpace(name))
+            return new TemplateFailure { Error = "A template name is required." };
         if (name.Length > 64 || !name.All(character => char.IsLetterOrDigit(character) || character is '-' or '_' or '.'))
-            return new { error = $"'{name}' is not a template name (letters, digits, '-', '_' and '.' only, 64 max)." };
+            return new TemplateFailure
+            {
+                Error = $"'{name}' is not a template name (letters, digits, '-', '_' and '.' only, 64 max).",
+            };
 
         var normalizedKind = (kind ?? string.Empty).Trim().ToLowerInvariant();
         if (normalizedKind is not ("live" or "postfix" or "file"))
-            return new { error = "kind must be live, postfix or file." };
+            return new TemplateFailure { Error = "kind must be live, postfix or file." };
 
-        if (string.IsNullOrWhiteSpace(body)) return new { error = "A template body is required." };
+        if (string.IsNullOrWhiteSpace(body))
+            return new TemplateFailure { Error = "A template body is required." };
 
         if (BuiltInLive.Concat(BuiltInPostfix).Concat(BuiltInFile)
             .Any(builtIn => builtIn.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            return new { error = $"'{name}' is a built-in template; save the custom one under another name." };
+            return new TemplateFailure
+            {
+                Error = $"'{name}' is a built-in template; save the custom one under another name.",
+            };
 
         var (custom, path, errors, loadError) = await LoadCustomAsync(cancellationToken);
         if (loadError is not null) return loadError;
@@ -460,37 +506,38 @@ public sealed class TemplateService : ITemplateService
         if (!dryRun)
         {
             var writeError = await WriteStoreAsync(all.Values.ToList(), path, cancellationToken);
-            if (writeError is not null) return new { error = writeError };
+            if (writeError is not null) return new TemplateFailure { Error = writeError };
         }
 
-        return new
+        return new TemplateSaveResult
         {
-            tool = "templates",
-            action = "save",
-            template = name,
-            kind = normalizedKind,
-            store = path,
-            templates = all.Count,
-            errors,
-            dryRun,
-            applied = !dryRun,
-            note = dryRun ? "Preview only: pass dryRun=false to write the store." : "Store written.",
+            Tool = "templates",
+            Action = "save",
+            Template = name,
+            Kind = normalizedKind,
+            Store = path,
+            Templates = all.Count,
+            Errors = errors,
+            DryRun = dryRun,
+            Applied = !dryRun,
+            Note = dryRun ? "Preview only: pass dryRun=false to write the store." : "Store written.",
         };
     }
 
-    public async Task<object> DeleteAsync(string name, bool dryRun, CancellationToken cancellationToken = default)
+    public async Task<TemplateResult> DeleteAsync(string name, bool dryRun, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(name)) return new { error = "A template name is required." };
+        if (string.IsNullOrWhiteSpace(name))
+            return new TemplateFailure { Error = "A template name is required." };
 
         var (custom, path, errors, loadError) = await LoadCustomAsync(cancellationToken);
         if (loadError is not null) return loadError;
 
         if (!custom.TryGetValue(name.Trim(), out var definition))
-            return new
+            return new TemplateFailure
             {
-                error = $"No custom template named '{name}'. Built-in templates cannot be deleted.",
-                custom = custom.Keys.ToList(),
-                errors,
+                Error = $"No custom template named '{name}'. Built-in templates cannot be deleted.",
+                Candidates = custom.Keys.ToList(),
+                Errors = errors,
             };
 
         var remaining = custom.Values
@@ -500,25 +547,25 @@ public sealed class TemplateService : ITemplateService
         if (!dryRun)
         {
             var writeError = await WriteStoreAsync(remaining, path, cancellationToken);
-            if (writeError is not null) return new { error = writeError };
+            if (writeError is not null) return new TemplateFailure { Error = writeError };
         }
 
-        return new
+        return new TemplateDeleteResult
         {
-            tool = "templates",
-            action = "delete",
-            removed = definition.Name,
-            kind = definition.Kind,
-            store = path,
-            templates = remaining.Count,
-            dryRun,
-            applied = !dryRun,
+            Tool = "templates",
+            Action = "delete",
+            Removed = definition.Name,
+            Kind = definition.Kind,
+            Store = path,
+            Templates = remaining.Count,
+            DryRun = dryRun,
+            Applied = !dryRun,
         };
     }
 
     // ── the custom store ───────────────────────────────────────────────────────
 
-    private async Task<(Dictionary<string, TemplateDefinition> Templates, string Path, List<string> Errors, object? Error)>
+    private async Task<(Dictionary<string, TemplateDefinition> Templates, string Path, List<string> Errors, TemplateFailure? Error)>
         LoadCustomAsync(CancellationToken cancellationToken)
     {
         var path = Path.Combine(SolutionPaths.DirectoryOf(_workspace), StoreRelativePath);
@@ -531,7 +578,8 @@ public sealed class TemplateService : ITemplateService
         try { json = await File.ReadAllTextAsync(path, cancellationToken); }
         catch (Exception exception)
         {
-            return (templates, path, errors, new { error = $"Could not read {path}: {exception.Message}" });
+            return (templates, path, errors,
+                new TemplateFailure { Error = $"Could not read {path}: {exception.Message}" });
         }
 
         try
@@ -541,10 +589,10 @@ public sealed class TemplateService : ITemplateService
                 !document.RootElement.TryGetProperty("templates", out var array) ||
                 array.ValueKind != JsonValueKind.Array)
                 return (templates, path, errors,
-                    new
+                    new TemplateFailure
                     {
-                        error = $"{path} must be an object with a \"templates\" array.",
-                        schema = "{\"templates\":[{\"name\":\"dto\",\"kind\":\"live\",\"description\":\"...\"," +
+                        Error = $"{path} must be an object with a \"templates\" array.",
+                        Schema = "{\"templates\":[{\"name\":\"dto\",\"kind\":\"live\",\"description\":\"...\"," +
                                  "\"body\":\"public sealed record $name$($parameters$);\"}]}",
                     });
 
@@ -582,7 +630,7 @@ public sealed class TemplateService : ITemplateService
         catch (JsonException exception)
         {
             return (templates, path, errors,
-                new { error = $"{path} is not valid JSON: {exception.Message}" });
+                new TemplateFailure { Error = $"{path} is not valid JSON: {exception.Message}" });
         }
 
         return (templates, path, errors, null);
