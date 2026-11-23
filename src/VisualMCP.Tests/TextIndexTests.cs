@@ -53,11 +53,11 @@ public sealed class TextIndexTests
                 }
                 """));
 
-        var build = ResultAssert.Json(await harness.Service.BuildAsync());
+        var build = ResultAssert.Wire(await harness.Service.BuildAsync());
         // Two sources plus the Probe.csproj FakeWorkspace writes next to them, which is indexed as source.
         Assert.Equal(3, build.GetProperty("indexed").GetInt32());
 
-        var found = ResultAssert.Json(await harness.Service.SearchAsync("Console.WriteLine"));
+        var found = ResultAssert.Wire(await harness.Service.SearchAsync("Console.WriteLine"));
         var hit = Assert.Single(found.GetProperty("hits").EnumerateArray());
 
         Assert.Equal(harness.Workspace.PathOf("Counter.cs"), hit.GetProperty("file").GetString());
@@ -80,7 +80,7 @@ public sealed class TextIndexTests
         await harness.Service.BuildAsync();
 
         // Both query words sit inside camel-cased identifiers: FTS5 alone would see them as one token.
-        var found = ResultAssert.Json(await harness.Service.SearchAsync("full text index"));
+        var found = ResultAssert.Wire(await harness.Service.SearchAsync("full text index"));
         var hit = Assert.Single(found.GetProperty("hits").EnumerateArray());
         Assert.Equal(3, hit.GetProperty("line").GetInt32());
     }
@@ -91,25 +91,25 @@ public sealed class TextIndexTests
         using var harness = new Harness(("A.cs", "internal class A { }"), ("B.cs", "internal class B { }"));
         await harness.Service.BuildAsync();
 
-        var unchanged = ResultAssert.Json(await harness.Service.BuildAsync());
+        var unchanged = ResultAssert.Wire(await harness.Service.BuildAsync());
         Assert.Equal(0, unchanged.GetProperty("indexed").GetInt32());
         // A.cs, B.cs and the Probe.csproj the workspace writes.
         Assert.Equal(3, unchanged.GetProperty("unchanged").GetInt32());
 
         File.WriteAllText(harness.Workspace.PathOf("B.cs"), "internal class B { int Changed => 1; }");
-        var edited = ResultAssert.Json(await harness.Service.BuildAsync());
+        var edited = ResultAssert.Wire(await harness.Service.BuildAsync());
         Assert.Equal(1, edited.GetProperty("indexed").GetInt32());
         // A.cs and the Probe.csproj; only B.cs changed.
         Assert.Equal(2, edited.GetProperty("unchanged").GetInt32());
 
-        var found = ResultAssert.Json(await harness.Service.SearchAsync("changed"));
+        var found = ResultAssert.Wire(await harness.Service.SearchAsync("changed"));
         Assert.Single(found.GetProperty("hits").EnumerateArray());
 
         File.Delete(harness.Workspace.PathOf("B.cs"));
-        var pruned = ResultAssert.Json(await harness.Service.BuildAsync());
+        var pruned = ResultAssert.Wire(await harness.Service.BuildAsync());
         Assert.Equal(1, pruned.GetProperty("removed").GetInt32());
 
-        var gone = ResultAssert.Json(await harness.Service.SearchAsync("changed"));
+        var gone = ResultAssert.Wire(await harness.Service.SearchAsync("changed"));
         Assert.Empty(gone.GetProperty("hits").EnumerateArray());
     }
 
@@ -124,11 +124,11 @@ public sealed class TextIndexTests
         File.WriteAllText(file, source);
         harness.Service.IndexText(file, "decompiled", source);
 
-        var found = ResultAssert.Json(await harness.Service.SearchAsync("answer"));
+        var found = ResultAssert.Wire(await harness.Service.SearchAsync("answer"));
         var hit = Assert.Single(found.GetProperty("hits").EnumerateArray());
         Assert.Equal(file, hit.GetProperty("file").GetString());
 
-        var files = ResultAssert.Json(harness.Service.Documents("decompiled", 10));
+        var files = ResultAssert.Wire(harness.Service.Documents("decompiled", 10));
         Assert.Equal(file, Assert.Single(files.GetProperty("documents").EnumerateArray()).GetProperty("file").GetString());
     }
 
@@ -146,13 +146,13 @@ public sealed class TextIndexTests
 
         await harness.Service.BuildAsync();
 
-        var withContext = ResultAssert.Json(await harness.Service.SearchAsync("Alpha", contextLines: 1));
+        var withContext = ResultAssert.Wire(await harness.Service.SearchAsync("Alpha", contextLines: 1));
         var hit = Assert.Single(withContext.GetProperty("hits").EnumerateArray());
         var context = hit.GetProperty("context").EnumerateArray().ToList();
         Assert.Equal(3, context.Count);
         Assert.Contains("first", context[0].GetProperty("text").GetString());
 
-        var excluded = ResultAssert.Json(await harness.Service.SearchAsync("public -Beta"));
+        var excluded = ResultAssert.Wire(await harness.Service.SearchAsync("public -Beta"));
         Assert.All(excluded.GetProperty("hits").EnumerateArray(),
             match => Assert.DoesNotContain("Beta", match.GetProperty("text").GetString()));
     }
@@ -162,7 +162,7 @@ public sealed class TextIndexTests
     {
         using var harness = new Harness(("C.cs", "internal class C { int Alpha => 1; }"));
 
-        var found = ResultAssert.Json(await harness.Service.SearchAsync("alpha"));
+        var found = ResultAssert.Wire(await harness.Service.SearchAsync("alpha"));
 
         Assert.NotNull(found.GetProperty("built"));
         // C.cs and the Probe.csproj the workspace writes.
@@ -176,7 +176,7 @@ public sealed class TextIndexTests
         using var harness = new Harness(("C.cs", "internal class C { }"), ("README.md", "# Title"));
         harness.Service.BuildAsync().GetAwaiter().GetResult();
 
-        var status = ResultAssert.Json(harness.Service.Status());
+        var status = ResultAssert.Wire(harness.Service.Status());
 
         Assert.True(status.GetProperty("available").GetBoolean());
         // C.cs, README.md and the Probe.csproj the workspace writes (counted as source).

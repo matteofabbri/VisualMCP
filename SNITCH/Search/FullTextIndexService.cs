@@ -57,14 +57,20 @@ public sealed class FullTextIndexService : IFullTextIndexService, IDisposable
 
     // ── build ───────────────────────────────────────────────────────────────
 
-    public async Task<object> BuildAsync(string? path = null, bool force = false, CancellationToken cancellationToken = default)
+    public async Task<SearchResult> BuildAsync(string? path = null, bool force = false,
+        CancellationToken cancellationToken = default)
     {
         var root = Root(path);
-        if (root is null) return new { error = "No solution is loaded and none could be discovered." };
-        if (!Directory.Exists(root)) return new { error = $"Path not found: {root}" };
+        if (root is null)
+            return new SearchFailure { Error = "No solution is loaded and none could be discovered." };
+        if (!Directory.Exists(root))
+            return new SearchFailure { Error = $"Path not found: {root}" };
 
         if (!_index.Open(Database(root)))
-            return new { error = $"Full-text index unavailable: {_index.UnavailableReason ?? "SQLite could not be opened."}" };
+            return new SearchFailure
+            {
+                Error = $"Full-text index unavailable: {_index.UnavailableReason ?? "SQLite could not be opened."}",
+            };
 
         await _buildGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var started = Stopwatch.StartNew();
@@ -160,20 +166,20 @@ public sealed class FullTextIndexService : IFullTextIndexService, IDisposable
             var status = _index.Status();
             started.Stop();
 
-            return new
+            return new TextIndexBuildResult
             {
-                root,
-                database = _index.DatabasePath,
-                indexed,
-                refreshed,
-                unchanged,
-                removed,
-                skipped,
-                skippedBytes,
-                documents = status.Documents,
-                lines = status.Lines,
-                elapsedMs = started.ElapsedMilliseconds,
-                note = status.Documents == 0
+                Root = root,
+                Database = _index.DatabasePath,
+                Indexed = indexed,
+                Refreshed = refreshed,
+                Unchanged = unchanged,
+                Removed = removed,
+                Skipped = skipped,
+                SkippedBytes = skippedBytes,
+                Documents = status.Documents,
+                Lines = status.Lines,
+                ElapsedMs = started.ElapsedMilliseconds,
+                Note = status.Documents == 0
                     ? "Nothing was indexed: no source or documentation file was found under this root."
                     : null,
             };
@@ -186,15 +192,21 @@ public sealed class FullTextIndexService : IFullTextIndexService, IDisposable
 
     // ── search ──────────────────────────────────────────────────────────────
 
-    public async Task<object> SearchAsync(
-        string query, string? glob = null, int limit = 40, int contextLines = 0, CancellationToken cancellationToken = default)
+    public async Task<SearchResult> SearchAsync(
+        string query, string? glob = null, int limit = 40, int contextLines = 0,
+        CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(query)) return new { error = "A query is required." };
+        if (string.IsNullOrWhiteSpace(query))
+            return new SearchFailure { Error = "A query is required." };
 
         var root = Root(null);
-        if (root is null) return new { error = "No solution is loaded and none could be discovered." };
+        if (root is null)
+            return new SearchFailure { Error = "No solution is loaded and none could be discovered." };
         if (!_index.Open(Database(root)))
-            return new { error = $"Full-text index unavailable: {_index.UnavailableReason ?? "SQLite could not be opened."}" };
+            return new SearchFailure
+            {
+                Error = $"Full-text index unavailable: {_index.UnavailableReason ?? "SQLite could not be opened."}",
+            };
 
         if (limit < 1) limit = 1;
         if (limit > 500) limit = 500;
@@ -203,17 +215,27 @@ public sealed class FullTextIndexService : IFullTextIndexService, IDisposable
 
         // A search on an empty index would always answer nothing: index once, then answer.
         var status = _index.Status();
-        object? build = null;
-        if (status.Documents == 0) build = await BuildAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        TextIndexBuildResult? built = null;
+        if (status.Documents == 0)
+        {
+            var outcome = await BuildAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            built = outcome as TextIndexBuildResult
+                    ?? new TextIndexBuildResult { Error = outcome.Error };
+        }
 
         var (rows, expression, error) = Run(query, glob, limit * 8);
         if (error is not null)
-            return new { error = $"The query could not be run: {error}", query, expression };
+            return new SearchFailure
+            {
+                Error = $"The query could not be run: {error}",
+                Query = query,
+                Expression = expression,
+            };
 
-        if (build is not null) status = _index.Status();
+        if (built is not null) status = _index.Status();
         var files = _index.Files(expression, glob, 15);
 
-        var hits = new List<object>();
+        var hits = new List<SearchHitRow>();
         var perFile = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
         {
@@ -224,82 +246,77 @@ public sealed class FullTextIndexService : IFullTextIndexService, IDisposable
             if (hits.Count >= limit) break;
             perFile[row.Path] = seen + 1;
 
-            object? context = null;
+            List<TextContextLine>? context = null;
             if (contextLines > 0)
             {
                 context = _index
                     .Lines(row.Path, Math.Max(1, row.Line - contextLines), row.Line + contextLines)
-                    .Select(line => new { line = line.Line, text = Trim(line.Text, 400) })
+                    .Select(line => new TextContextLine(line.Line, Trim(line.Text, 400)))
                     .ToList();
             }
 
-            hits.Add(new
-            {
-                file = row.Path,
-                line = row.Line,
-                text = Trim(row.Text, 400),
-                context,
-                score = Math.Round(-row.Score, 3),
-            });
+            hits.Add(new SearchHitRow(row.Path, row.Line, Trim(row.Text, 400), context, Math.Round(-row.Score, 3)));
         }
 
-        return new
+        return new TextSearchResult
         {
-            query,
-            expression,
-            matchCount = rows.Count,
-            hits,
-            files = files.Select(file => new { file = file.Path, matches = file.Matches }).ToList(),
-            index = new { documents = status.Documents, lines = status.Lines, newest = status.Newest },
-            built = build is not null ? build : null,
-            truncated = rows.Count >= limit * 8 || files.Count >= 15,
-            note = hits.Count == 0
+            Query = query,
+            Expression = expression,
+            MatchCount = rows.Count,
+            Hits = hits,
+            Files = files.Select(file => new SearchFileRow(file.Path, file.Matches)).ToList(),
+            Index = new SearchIndexSummary(status.Documents, status.Lines, status.Newest),
+            Built = built,
+            Truncated = rows.Count >= limit * 8 || files.Count >= 15,
+            Note = hits.Count == 0
                 ? "No line matched. The index covers the solution's source, documentation and decompiled files; build it again after large changes."
                 : null,
         };
     }
 
-    public object Status()
+    public SearchResult Status()
     {
         var root = Root(null);
-        if (root is null) return new { error = "No solution is loaded and none could be discovered." };
+        if (root is null)
+            return new SearchFailure { Error = "No solution is loaded and none could be discovered." };
 
         var opened = _index.Open(Database(root));
         var status = _index.Status();
-        return new
+        return new TextIndexStatusResult
         {
-            available = opened,
-            reason = opened ? null : _index.UnavailableReason,
-            database = _index.DatabasePath,
-            documents = status.Documents,
-            lines = status.Lines,
-            source = status.Source,
-            documentation = status.Documentation,
-            decompiled = status.Decompiled,
-            newest = status.Newest,
-            note = status.Documents == 0 ? "The index is empty: run action=build (a search does it automatically)." : null,
+            Available = opened,
+            Reason = opened ? null : _index.UnavailableReason,
+            Database = _index.DatabasePath,
+            Documents = status.Documents,
+            Lines = status.Lines,
+            Source = status.Source,
+            Documentation = status.Documentation,
+            Decompiled = status.Decompiled,
+            Newest = status.Newest,
+            Note = status.Documents == 0
+                ? "The index is empty: run action=build (a search does it automatically)."
+                : null,
         };
     }
 
-    public object Documents(string? kind = null, int limit = 200)
+    public SearchResult Documents(string? kind = null, int limit = 200)
     {
         var root = Root(null);
-        if (root is null) return new { error = "No solution is loaded and none could be discovered." };
+        if (root is null)
+            return new SearchFailure { Error = "No solution is loaded and none could be discovered." };
         if (!_index.Open(Database(root)))
-            return new { error = $"Full-text index unavailable: {_index.UnavailableReason}" };
+            return new SearchFailure { Error = $"Full-text index unavailable: {_index.UnavailableReason}" };
 
         var documents = _index.Documents(kind, limit);
-        return new
+        return new TextIndexDocumentsResult
         {
-            kind = kind ?? "all",
-            count = documents.Count,
-            documents = documents.Select(document => new
-            {
-                file = document.Path,
-                kind = document.Kind,
-                lines = document.Lines,
-                indexedAt = document.IndexedAt,
-            }).ToList(),
+            Kind = kind ?? "all",
+            Count = documents.Count,
+            Documents = documents.Select(document => new TextIndexDocumentSummary(
+                document.Path,
+                document.Kind,
+                document.Lines,
+                document.IndexedAt)).ToList(),
         };
     }
 

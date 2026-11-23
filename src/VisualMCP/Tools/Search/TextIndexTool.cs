@@ -15,7 +15,7 @@ public static class TextIndexTool
         "when you are looking for where something is used, named or documented and you do not need a regex. " +
         "action=build indexes what changed since the last build (a search on an empty index builds it first), " +
         "action=status says what is stored, action=files lists the indexed documents.")]
-    public static Task<object> TextIndex(
+    public static Task<SearchResult> TextIndex(
         IFullTextIndexService index,
         [Description("search | build | status | files (default: search).")] string action = "search",
         [Description("search: the words to look for. Words are ANDed and prefix-matched, so 'get required' finds " +
@@ -35,7 +35,10 @@ public static class TextIndexTool
             "build" => index.BuildAsync(path, force, cancellationToken),
             "status" => Task.FromResult(index.Status()),
             "files" => Task.FromResult(index.Documents(kind, limit)),
-            _ => Task.FromResult<object>(new { error = "action must be search, build, status or files." }),
+            _ => Task.FromResult<SearchResult>(new SearchFailure
+            {
+                Error = "action must be search, build, status or files.",
+            }),
         };
     }
 }
