@@ -17,7 +17,7 @@ public static class FindSecurityIssuesTool
         "disabled TLS certificate validation (CWE-295), and path traversal (CWE-22). " +
         "Use this INSTEAD OF grepping for risky APIs — Roslyn resolves types precisely (e.g. System.Random " +
         "vs a custom Random) and follows the data flow text search cannot. The solution auto-loads on first use.")]
-    public static Task<object> FindSecurityIssues(
+    public static Task<AnalysisReportResult> FindSecurityIssues(
         IFindSecurityIssuesService svc,
         [Description("Optional: restrict to a single project by name")] string? projectName = null)
         => svc.FindSecurityIssues(projectName);

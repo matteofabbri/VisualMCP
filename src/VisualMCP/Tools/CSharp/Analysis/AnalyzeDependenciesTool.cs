@@ -14,6 +14,6 @@ public static class AnalyzeDependenciesTool
         "Roslyn's project reference model which is authoritative. " +
         "For namespace-level cycles within a project, use analyze_circular_namespace_dependencies instead. " +
         "Requires load_solution first.")]
-    public static Task<object> AnalyzeDependencies(IAnalyzeDependenciesService svc)
+    public static Task<AnalysisReportResult> AnalyzeDependencies(IAnalyzeDependenciesService svc)
         => svc.AnalyzeDependencies();
 }

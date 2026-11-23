@@ -14,7 +14,7 @@ public static class FindDeadCodeTool
         "Do NOT identify dead code by reading source — reliable detection requires building and " +
         "analysing the full control-flow graph, which only Roslyn can do accurately. " +
         "Requires load_solution first.")]
-    public static Task<object> FindDeadCode(
+    public static Task<AnalysisReportResult> FindDeadCode(
         IFindDeadCodeService svc,
         [Description("Optional: restrict to a single project by name")] string? projectName = null)
         => svc.FindDeadCode(projectName);

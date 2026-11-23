@@ -14,7 +14,7 @@ namespace Snitch.Languages.CSharp.Analysis;
 public sealed partial class FindDeadCodeService
 {
     private static void CollectVisualBasic(
-        Document document, Project project, SyntaxNode root, SemanticModel model, List<object> findings)
+        Document document, Project project, SyntaxNode root, SemanticModel model, List<DeadCodeFindingRow> findings)
     {
         FindStatementsAfterJumpVisualBasic(document, project, root, findings);
         FindConstantConditionsVisualBasic(document, project, root, model, findings);
@@ -22,7 +22,7 @@ public sealed partial class FindDeadCodeService
     }
 
     private static void FindStatementsAfterJumpVisualBasic(
-        Document document, Project project, SyntaxNode root, List<object> findings)
+        Document document, Project project, SyntaxNode root, List<DeadCodeFindingRow> findings)
     {
         foreach (var node in root.DescendantNodesAndSelf())
         {
@@ -37,14 +37,12 @@ public sealed partial class FindDeadCodeService
                 for (var later = index + 1; later < statements.Count; later++)
                 {
                     var dead = statements[later];
-                    findings.Add(new
-                    {
-                        Kind = $"statement after {jump}",
-                        Detail = $"This statement is unreachable; it follows an unconditional {jump}.",
-                        Project = project.Name,
-                        document.FilePath,
-                        Line = dead.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                    });
+                    findings.Add(new DeadCodeFindingRow(
+                        $"statement after {jump}",
+                        $"This statement is unreachable; it follows an unconditional {jump}.",
+                        project.Name,
+                        document.FilePath!,
+                        dead.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
                 }
 
                 // One jump per statement list: everything after the first is already dead.
@@ -54,7 +52,7 @@ public sealed partial class FindDeadCodeService
     }
 
     private static void FindConstantConditionsVisualBasic(
-        Document document, Project project, SyntaxNode root, SemanticModel model, List<object> findings)
+        Document document, Project project, SyntaxNode root, SemanticModel model, List<DeadCodeFindingRow> findings)
     {
         foreach (var node in root.DescendantNodes())
         {
@@ -97,7 +95,7 @@ public sealed partial class FindDeadCodeService
     }
 
     private static void FindDeadSelectArmsVisualBasic(
-        Document document, Project project, SyntaxNode root, SemanticModel model, List<object> findings)
+        Document document, Project project, SyntaxNode root, SemanticModel model, List<DeadCodeFindingRow> findings)
     {
         foreach (var select in root.DescendantNodes().OfType<SelectBlockSyntax>())
         {
@@ -142,15 +140,13 @@ public sealed partial class FindDeadCodeService
     }
 
     private static void Report(
-        string kind, string detail, SyntaxNode node, Document document, Project project, List<object> findings) =>
-        findings.Add(new
-        {
-            Kind = kind,
-            Detail = detail,
-            Project = project.Name,
-            document.FilePath,
-            Line = node.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-        });
+        string kind, string detail, SyntaxNode node, Document document, Project project, List<DeadCodeFindingRow> findings) =>
+        findings.Add(new DeadCodeFindingRow(
+            kind,
+            detail,
+            project.Name,
+            document.FilePath!,
+            node.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
 
     private static bool IsJump(SyntaxNode node) => node
         is ReturnStatementSyntax or ThrowStatementSyntax or ExitStatementSyntax

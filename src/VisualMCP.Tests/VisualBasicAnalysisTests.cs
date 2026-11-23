@@ -35,7 +35,7 @@ public sealed class VisualBasicAnalysisTests
             End Class
             """);
 
-        var result = ResultAssert.Json(await new FindDeadCodeService(workspace).FindDeadCode());
+        var result = ResultAssert.Wire(await new FindDeadCodeService(workspace).FindDeadCode());
 
         var kinds = result.GetProperty("byKind").EnumerateObject().Select(property => property.Name).ToList();
         Assert.Contains("statement after return", kinds);
@@ -58,11 +58,11 @@ public sealed class VisualBasicAnalysisTests
             End Class
             """);
 
-        var result = ResultAssert.Json(await new FindDeadCodeService(workspace).FindDeadCode());
+        var result = ResultAssert.Wire(await new FindDeadCodeService(workspace).FindDeadCode());
 
         var finding = Assert.Single(result.GetProperty("findings").EnumerateArray());
-        Assert.Equal("dead switch arm", finding.GetProperty("Kind").GetString());
-        Assert.Equal(4, finding.GetProperty("Line").GetInt32());
+        Assert.Equal("dead switch arm", finding.GetProperty("kind").GetString());
+        Assert.Equal(4, finding.GetProperty("line").GetInt32());
     }
 
     // ── code smells ──────────────────────────────────────────────────────────

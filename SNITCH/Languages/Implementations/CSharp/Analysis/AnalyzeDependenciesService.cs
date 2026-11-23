@@ -5,7 +5,7 @@ namespace Snitch.Languages.CSharp.Analysis;
 
 public interface IAnalyzeDependenciesService
 {
-    Task<object> AnalyzeDependencies();
+    Task<AnalysisReportResult> AnalyzeDependencies();
 }
 
 public sealed class AnalyzeDependenciesService : IAnalyzeDependenciesService
@@ -13,11 +13,14 @@ public sealed class AnalyzeDependenciesService : IAnalyzeDependenciesService
     private readonly IRoslynWorkspace _workspace;
     public AnalyzeDependenciesService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> AnalyzeDependencies()
+    public async Task<AnalysisReportResult> AnalyzeDependencies()
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory. Provide an explicit path to the .sln/.slnx." };
+            return new DependenciesReportResult
+            {
+                Error = "No C# solution could be auto-located from the working directory. Provide an explicit path to the .sln/.slnx.",
+            };
 
         var idToName = solution.Projects.ToDictionary(p => p.Id, p => p.Name);
 
@@ -26,12 +29,10 @@ public sealed class AnalyzeDependenciesService : IAnalyzeDependenciesService
             .SelectMany(p => p.ProjectReferences.Select(r => (From: p.Name, To: idToName.GetValueOrDefault(r.ProjectId, r.ProjectId.ToString()))))
             .ToList();
 
-        var projectNodes = solution.Projects.Select(p => new
-        {
+        var projectNodes = solution.Projects.Select(p => new DependencyProjectRow(
             p.Name,
-            DependsOn    = p.ProjectReferences.Select(r => idToName.GetValueOrDefault(r.ProjectId, r.ProjectId.ToString())).ToList(),
-            DependedOnBy = edges.Where(e => e.To == p.Name).Select(e => e.From).ToList(),
-        }).ToList();
+            p.ProjectReferences.Select(r => idToName.GetValueOrDefault(r.ProjectId, r.ProjectId.ToString())).ToList(),
+            edges.Where(e => e.To == p.Name).Select(e => e.From).ToList())).ToList();
 
         // Detect cycles via DFS
         var cycles = FindCycles(solution.Projects.Select(p => p.Name).ToList(), edges);
@@ -46,14 +47,14 @@ public sealed class AnalyzeDependenciesService : IAnalyzeDependenciesService
             .Select(p => p.Name)
             .ToList();
 
-        return new
+        return new DependenciesReportResult
         {
-            projectCount   = solution.ProjectIds.Count,
-            edgeCount      = edges.Count,
-            rootProjects,   // projects nothing depends on
-            cycles          = cycles.Count == 0 ? null : cycles,
-            hasCycles       = cycles.Count > 0,
-            projects        = projectNodes,
+            ProjectCount = solution.ProjectIds.Count,
+            EdgeCount = edges.Count,
+            RootProjects = rootProjects,   // projects nothing depends on
+            Cycles = cycles.Count == 0 ? null : cycles,
+            HasCycles = cycles.Count > 0,
+            Projects = projectNodes,
         };
     }
 

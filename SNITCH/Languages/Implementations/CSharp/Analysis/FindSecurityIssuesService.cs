@@ -7,7 +7,7 @@ namespace Snitch.Languages.CSharp.Analysis;
 
 public interface IFindSecurityIssuesService
 {
-    Task<object> FindSecurityIssues(string? projectName);
+    Task<AnalysisReportResult> FindSecurityIssues(string? projectName);
 }
 
 public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
@@ -15,21 +15,24 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     private readonly IRoslynWorkspace _workspace;
     public FindSecurityIssuesService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> FindSecurityIssues(
+    public async Task<AnalysisReportResult> FindSecurityIssues(
         string? projectName = null)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx." };
+            return new SecurityReportResult
+            {
+                Error = "No C# solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx.",
+            };
 
         var projects = solution.Projects
             .Where(p => projectName is null || p.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (projectName is not null && projects.Count == 0)
-            return new { error = $"Project '{projectName}' not found." };
+            return new SecurityReportResult { Error = $"Project '{projectName}' not found." };
 
-        var findings = new List<object>();
+        var findings = new List<SecurityFindingRow>();
 
         foreach (var project in projects)
         {
@@ -55,27 +58,27 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
         }
 
         var byKind = findings
-            .GroupBy(f => ((dynamic)f).IssueKind.ToString())
+            .GroupBy(f => f.IssueKind)
             .ToDictionary(g => g.Key, g => g.Count());
 
         var bySeverity = findings
-            .GroupBy(f => ((dynamic)f).Severity.ToString())
+            .GroupBy(f => f.Severity)
             .ToDictionary(g => g.Key, g => g.Count());
 
-        return new
+        return new SecurityReportResult
         {
-            projectFilter  = projectName ?? "all",
-            totalFindings  = findings.Count,
-            bySeverity,
-            byKind,
-            findings,
+            ProjectFilter = projectName ?? "all",
+            TotalFindings = findings.Count,
+            BySeverity = bySeverity,
+            ByKind = byKind,
+            Findings = findings,
         };
     }
 
     // ── SQL Injection ────────────────────────────────────────────────────────────
 
     private static Task CheckSqlInjection(
-        SyntaxNode root, SemanticModel model, Document doc, Project project, List<object> findings)
+        SyntaxNode root, SemanticModel model, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         // Look for string interpolations or concatenations passed to SQL-executing methods
         var sqlMethods = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -113,7 +116,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Weak Cryptography ────────────────────────────────────────────────────────
 
     private static void CheckWeakCrypto(
-        SyntaxNode root, SemanticModel model, Document doc, Project project, List<object> findings)
+        SyntaxNode root, SemanticModel model, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         var weakAlgorithms = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -164,7 +167,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Insecure Random ──────────────────────────────────────────────────────────
 
     private static void CheckInsecureRandom(
-        SyntaxNode root, SemanticModel model, Document doc, Project project, List<object> findings)
+        SyntaxNode root, SemanticModel model, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         foreach (var creation in root.DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
         {
@@ -182,7 +185,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Hardcoded Secrets ────────────────────────────────────────────────────────
 
     private static void CheckHardcodedSecrets(
-        SyntaxNode root, Document doc, Project project, List<object> findings)
+        SyntaxNode root, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         var secretPatterns = new[]
         {
@@ -238,7 +241,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Unsafe Deserialization ───────────────────────────────────────────────────
 
     private static void CheckUnsafeDeserialization(
-        SyntaxNode root, SemanticModel model, Document doc, Project project, List<object> findings)
+        SyntaxNode root, SemanticModel model, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         var dangerousTypes = new HashSet<string>
         {
@@ -284,7 +287,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Path Traversal ───────────────────────────────────────────────────────────
 
     private static void CheckPathTraversal(
-        SyntaxNode root, SemanticModel model, Document doc, Project project, List<object> findings)
+        SyntaxNode root, SemanticModel model, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         var fileIoMethods = new HashSet<string>
         {
@@ -358,26 +361,24 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     };
 
     private static void Report(string issueKind, SyntaxNode node, Document doc, Project project,
-        List<object> list, string detail)
+        List<SecurityFindingRow> list, string detail)
     {
         var loc = node.GetLocation().GetLineSpan();
         var (severity, cwe) = RiskMeta.TryGetValue(issueKind, out var meta) ? meta : ("Warning", "");
-        list.Add(new
-        {
-            IssueKind = issueKind,
-            Severity  = severity,
-            Cwe       = string.IsNullOrEmpty(cwe) ? null : cwe,
-            Detail    = detail,
-            Project   = project.Name,
-            doc.FilePath,
-            Line      = loc.StartLinePosition.Line + 1,
-        });
+        list.Add(new SecurityFindingRow(
+            issueKind,
+            severity,
+            string.IsNullOrEmpty(cwe) ? null : cwe,
+            detail,
+            project.Name,
+            doc.FilePath!,
+            loc.StartLinePosition.Line + 1));
     }
 
     // ── Command Injection (CWE-78) ───────────────────────────────────────────────
 
     private static void CheckCommandInjection(
-        SyntaxNode root, SemanticModel model, Document doc, Project project, List<object> findings)
+        SyntaxNode root, SemanticModel model, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         // Process.Start(...) with a dynamic / parameter-derived argument.
         foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -423,7 +424,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── SSRF (CWE-918) ───────────────────────────────────────────────────────────
 
     private static void CheckSsrf(
-        SyntaxNode root, SemanticModel model, Document doc, Project project, List<object> findings)
+        SyntaxNode root, SemanticModel model, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         var httpMethods = new HashSet<string>
         {
@@ -459,7 +460,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── XXE (CWE-611) ────────────────────────────────────────────────────────────
 
     private static void CheckXxe(
-        SyntaxNode root, Document doc, Project project, List<object> findings)
+        SyntaxNode root, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         foreach (var assignment in root.DescendantNodes().OfType<AssignmentExpressionSyntax>())
         {
@@ -497,7 +498,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Unsafe Newtonsoft TypeNameHandling (CWE-502) ─────────────────────────────
 
     private static void CheckUnsafeTypeNameHandling(
-        SyntaxNode root, Document doc, Project project, List<object> findings)
+        SyntaxNode root, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         foreach (var assignment in root.DescendantNodes().OfType<AssignmentExpressionSyntax>())
         {
@@ -520,7 +521,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Weak cipher mode: ECB (CWE-327) ──────────────────────────────────────────
 
     private static void CheckWeakCipherMode(
-        SyntaxNode root, Document doc, Project project, List<object> findings)
+        SyntaxNode root, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         foreach (var assignment in root.DescendantNodes().OfType<AssignmentExpressionSyntax>())
         {
@@ -537,7 +538,7 @@ public sealed class FindSecurityIssuesService : IFindSecurityIssuesService
     // ── Disabled TLS certificate validation (CWE-295) ────────────────────────────
 
     private static void CheckDisabledCertValidation(
-        SyntaxNode root, Document doc, Project project, List<object> findings)
+        SyntaxNode root, Document doc, Project project, List<SecurityFindingRow> findings)
     {
         foreach (var assignment in root.DescendantNodes().OfType<AssignmentExpressionSyntax>())
         {

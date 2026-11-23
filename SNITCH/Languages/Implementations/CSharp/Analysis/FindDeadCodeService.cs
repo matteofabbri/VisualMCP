@@ -7,7 +7,7 @@ namespace Snitch.Languages.CSharp.Analysis;
 
 public interface IFindDeadCodeService
 {
-    Task<object> FindDeadCode(string? projectName);
+    Task<AnalysisReportResult> FindDeadCode(string? projectName);
 }
 
 public sealed partial class FindDeadCodeService : IFindDeadCodeService
@@ -15,21 +15,24 @@ public sealed partial class FindDeadCodeService : IFindDeadCodeService
     private readonly IRoslynWorkspace _workspace;
     public FindDeadCodeService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> FindDeadCode(
+    public async Task<AnalysisReportResult> FindDeadCode(
         string? projectName = null)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new { error = "No solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx." };
+            return new DeadCodeReportResult
+            {
+                Error = "No solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx.",
+            };
 
         var projects = solution.Projects
             .Where(p => projectName is null || p.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (projectName is not null && projects.Count == 0)
-            return new { error = $"Project '{projectName}' not found." };
+            return new DeadCodeReportResult { Error = $"Project '{projectName}' not found." };
 
-        var findings = new List<object>();
+        var findings = new List<DeadCodeFindingRow>();
 
         foreach (var project in projects)
         {
@@ -50,14 +53,12 @@ public sealed partial class FindDeadCodeService : IFindDeadCodeService
                 foreach (var diag in diags.Where(d => d.Id == "CS0162"))
                 {
                     var loc = diag.Location.GetLineSpan();
-                    findings.Add(new
-                    {
-                        Kind     = "unreachable statement (CS0162)",
-                        Detail   = diag.GetMessage(),
-                        Project  = project.Name,
-                        document.FilePath,
-                        Line     = loc.StartLinePosition.Line + 1,
-                    });
+                    findings.Add(new DeadCodeFindingRow(
+                        "unreachable statement (CS0162)",
+                        diag.GetMessage(),
+                        project.Name,
+                        document.FilePath!,
+                        loc.StartLinePosition.Line + 1));
                 }
 
                 // ── statements after unconditional jump ────────────────────────────
@@ -77,23 +78,19 @@ public sealed partial class FindDeadCodeService : IFindDeadCodeService
 
                     var loc = ifStmt.GetLocation().GetLineSpan();
                     if (!b)
-                        findings.Add(new
-                        {
-                            Kind     = "always-false if condition",
-                            Detail   = "Condition is always false; the if-body is dead code.",
-                            Project  = project.Name,
-                            document.FilePath,
-                            Line     = loc.StartLinePosition.Line + 1,
-                        });
+                        findings.Add(new DeadCodeFindingRow(
+                            "always-false if condition",
+                            "Condition is always false; the if-body is dead code.",
+                            project.Name,
+                            document.FilePath!,
+                            loc.StartLinePosition.Line + 1));
                     else if (ifStmt.Else is not null)
-                        findings.Add(new
-                        {
-                            Kind     = "always-true if condition",
-                            Detail   = "Condition is always true; the else-branch is dead code.",
-                            Project  = project.Name,
-                            document.FilePath,
-                            Line     = ifStmt.Else.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                        });
+                        findings.Add(new DeadCodeFindingRow(
+                            "always-true if condition",
+                            "Condition is always true; the else-branch is dead code.",
+                            project.Name,
+                            document.FilePath!,
+                            ifStmt.Else.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
                 }
 
                 // ── switch with constant expression (dead arms) ─────────────────────
@@ -117,14 +114,12 @@ public sealed partial class FindDeadCodeService : IFindDeadCodeService
                         if (hasMatch) continue;
 
                         var loc = section.GetLocation().GetLineSpan();
-                        findings.Add(new
-                        {
-                            Kind     = "dead switch arm",
-                            Detail   = $"Switch expression is constant ({val.Value}); this arm can never match.",
-                            Project  = project.Name,
-                            document.FilePath,
-                            Line     = loc.StartLinePosition.Line + 1,
-                        });
+                        findings.Add(new DeadCodeFindingRow(
+                            "dead switch arm",
+                            $"Switch expression is constant ({val.Value}); this arm can never match.",
+                            project.Name,
+                            document.FilePath!,
+                            loc.StartLinePosition.Line + 1));
                     }
                 }
             }
@@ -132,26 +127,26 @@ public sealed partial class FindDeadCodeService : IFindDeadCodeService
 
         // Deduplicate by (FilePath, Line, Kind) — CS0162 may overlap with our own checks
         var deduped = findings
-            .GroupBy(f => $"{((dynamic)f).FilePath}:{((dynamic)f).Line}:{((dynamic)f).Kind}")
+            .GroupBy(f => $"{f.FilePath}:{f.Line}:{f.Kind}")
             .Select(g => g.First())
-            .OrderBy(f => ((dynamic)f).FilePath)
-            .ThenBy(f => ((dynamic)f).Line)
+            .OrderBy(f => f.FilePath)
+            .ThenBy(f => f.Line)
             .ToList();
 
         var byKind = deduped
-            .GroupBy(f => ((dynamic)f).Kind.ToString())
+            .GroupBy(f => f.Kind)
             .ToDictionary(g => g.Key, g => g.Count());
 
-        return new
+        return new DeadCodeReportResult
         {
-            projectFilter = projectName ?? "all",
-            totalFindings = deduped.Count,
-            byKind,
-            findings      = deduped,
+            ProjectFilter = projectName ?? "all",
+            TotalFindings = deduped.Count,
+            ByKind = byKind,
+            Findings = deduped,
         };
     }
 
-    private static void FindStatementsAfterJump(BlockSyntax block, Document doc, Project project, List<object> findings)
+    private static void FindStatementsAfterJump(BlockSyntax block, Document doc, Project project, List<DeadCodeFindingRow> findings)
     {
         var stmts = block.Statements;
         for (int i = 0; i < stmts.Count - 1; i++)
@@ -168,14 +163,12 @@ public sealed partial class FindDeadCodeService : IFindDeadCodeService
                 if (dead is BlockSyntax) continue;
 
                 var loc = dead.GetLocation().GetLineSpan();
-                findings.Add(new
-                {
-                    Kind     = $"statement after {stmt.Kind().ToString().Replace("Statement", "").ToLowerInvariant()}",
-                    Detail   = $"This statement is unreachable; it follows an unconditional {stmt.Kind().ToString().Replace("Statement", "").ToLowerInvariant()}.",
-                    Project  = project.Name,
-                    doc.FilePath,
-                    Line     = loc.StartLinePosition.Line + 1,
-                });
+                findings.Add(new DeadCodeFindingRow(
+                    $"statement after {stmt.Kind().ToString().Replace("Statement", "").ToLowerInvariant()}",
+                    $"This statement is unreachable; it follows an unconditional {stmt.Kind().ToString().Replace("Statement", "").ToLowerInvariant()}.",
+                    project.Name,
+                    doc.FilePath!,
+                    loc.StartLinePosition.Line + 1));
             }
             break; // no need to scan further in this block
         }

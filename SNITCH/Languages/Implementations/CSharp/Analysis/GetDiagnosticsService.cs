@@ -5,7 +5,7 @@ namespace Snitch.Languages.CSharp.Analysis;
 
 public interface IGetDiagnosticsService
 {
-    Task<object> GetDiagnostics(string? projectName, string minSeverity);
+    Task<AnalysisReportResult> GetDiagnostics(string? projectName, string minSeverity);
 }
 
 public sealed class GetDiagnosticsService : IGetDiagnosticsService
@@ -13,13 +13,16 @@ public sealed class GetDiagnosticsService : IGetDiagnosticsService
     private readonly IRoslynWorkspace _workspace;
     public GetDiagnosticsService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> GetDiagnostics(
+    public async Task<AnalysisReportResult> GetDiagnostics(
         string? projectName = null,
         string minSeverity = "Warning")
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory. Provide an explicit path to the .sln/.slnx." };
+            return new DiagnosticsReportResult
+            {
+                Error = "No C# solution could be auto-located from the working directory. Provide an explicit path to the .sln/.slnx.",
+            };
 
         var threshold = minSeverity.ToLowerInvariant() switch
         {
@@ -35,9 +38,9 @@ public sealed class GetDiagnosticsService : IGetDiagnosticsService
             .ToList();
 
         if (projectName is not null && projects.Count == 0)
-            return new { error = $"Project '{projectName}' not found." };
+            return new DiagnosticsReportResult { Error = $"Project '{projectName}' not found." };
 
-        var allDiagnostics = new List<object>();
+        var allDiagnostics = new List<DiagnosticRow>();
 
         foreach (var project in projects)
         {
@@ -49,34 +52,32 @@ public sealed class GetDiagnosticsService : IGetDiagnosticsService
                 .Select(d =>
                 {
                     var loc = d.Location.IsInSource ? d.Location.GetLineSpan() : default;
-                    return new
-                    {
-                        Project    = project.Name,
-                        Severity   = d.Severity.ToString(),
+                    return new DiagnosticRow(
+                        project.Name,
+                        d.Severity.ToString(),
                         d.Id,
-                        Message    = d.GetMessage(),
-                        FilePath   = d.Location.IsInSource ? loc.Path : null,
-                        Line       = d.Location.IsInSource ? loc.StartLinePosition.Line + 1 : (int?)null,
-                        Column     = d.Location.IsInSource ? loc.StartLinePosition.Character + 1 : (int?)null,
-                    };
+                        d.GetMessage(),
+                        d.Location.IsInSource ? loc.Path : null,
+                        d.Location.IsInSource ? loc.StartLinePosition.Line + 1 : null,
+                        d.Location.IsInSource ? loc.StartLinePosition.Character + 1 : null);
                 })
                 .OrderBy(d => d.Severity == "Error" ? 0 : d.Severity == "Warning" ? 1 : 2)
                 .ThenBy(d => d.FilePath)
                 .ThenBy(d => d.Line)
                 .ToList();
 
-            allDiagnostics.AddRange(diags.Cast<object>());
+            allDiagnostics.AddRange(diags);
         }
 
-        var errors   = allDiagnostics.Count(d => ((dynamic)d).Severity == "Error");
-        var warnings = allDiagnostics.Count(d => ((dynamic)d).Severity == "Warning");
+        var errors = allDiagnostics.Count(d => d.Severity == "Error");
+        var warnings = allDiagnostics.Count(d => d.Severity == "Warning");
 
-        return new
+        return new DiagnosticsReportResult
         {
-            projectFilter = projectName ?? "all",
-            minSeverity,
-            summary = new { errors, warnings, total = allDiagnostics.Count },
-            diagnostics = allDiagnostics,
+            ProjectFilter = projectName ?? "all",
+            MinSeverity = minSeverity,
+            Summary = new DiagnosticsSummary(errors, warnings, allDiagnostics.Count),
+            Diagnostics = allDiagnostics,
         };
     }
 }
