@@ -14,10 +14,10 @@ namespace Snitch.Languages.CSharp.Navigation;
 /// </summary>
 public interface IWorkspaceExplorationService
 {
-    Task<object> FindEndpointsAsync(string? projectName, int maxResults);
-    Task<object> FindTodosAsync(string? projectName, int maxResults);
-    Task<object> FindFileAsync(string query, int maxResults);
-    Task<object> AnalyzeStackTraceAsync(string stackTrace, int maxResults);
+    Task<FindEndpointsResult> FindEndpointsAsync(string? projectName, int maxResults);
+    Task<FindTodosResult> FindTodosAsync(string? projectName, int maxResults);
+    Task<FindFileResult> FindFileAsync(string query, int maxResults);
+    Task<AnalyzeStackTraceResult> AnalyzeStackTraceAsync(string stackTrace, int maxResults);
 }
 
 public sealed class WorkspaceExplorationService : IWorkspaceExplorationService
@@ -31,13 +31,17 @@ public sealed class WorkspaceExplorationService : IWorkspaceExplorationService
     public WorkspaceExplorationService(IRoslynWorkspace workspace) => _workspace = workspace;
 
     // ── endpoints ───────────────────────────────────────────────────────────
-    public async Task<object> FindEndpointsAsync(string? projectName = null, int maxResults = 500)
+    public async Task<FindEndpointsResult> FindEndpointsAsync(string? projectName = null, int maxResults = 500)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new FindEndpointsResult
+            {
+                Error = "No C# solution could be auto-located from the working directory.",
+            };
 
         maxResults = Math.Clamp(maxResults, 1, 5000);
-        var endpoints = new List<object>();
+        var endpoints = new List<EndpointRow>();
         var truncated = false;
 
         foreach (var project in Projects(solution, projectName))
@@ -55,16 +59,14 @@ public sealed class WorkspaceExplorationService : IWorkspaceExplorationService
                     if (verb is null) continue;
 
                     var route = RouteOf(method) ?? string.Empty;
-                    endpoints.Add(new
-                    {
-                        kind = "controller",
+                    endpoints.Add(new EndpointRow(
+                        "controller",
                         verb,
                         route,
-                        method = method.Identifier.ValueText,
-                        containingType = method.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText,
-                        file = document.FilePath,
-                        line = method.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                    });
+                        method.Identifier.ValueText,
+                        method.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText,
+                        document.FilePath,
+                        method.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
                 }
 
                 foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -80,43 +82,45 @@ public sealed class WorkspaceExplorationService : IWorkspaceExplorationService
 
                     if (endpoints.Count >= maxResults) { truncated = true; break; }
 
-                    endpoints.Add(new
-                    {
-                        kind = "minimalApi",
-                        verb = name[3..].ToUpperInvariant(),
-                        route = pattern.Token.ValueText,
-                        method = access.Expression.ToString(),
-                        containingType = (string?)null,
-                        file = document.FilePath,
-                        line = invocation.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                    });
+                    endpoints.Add(new EndpointRow(
+                        "minimalApi",
+                        name[3..].ToUpperInvariant(),
+                        pattern.Token.ValueText,
+                        access.Expression.ToString(),
+                        null,
+                        document.FilePath,
+                        invocation.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
                 }
             }
         }
 
-        return new
+        return new FindEndpointsResult
         {
-            projectFilter = projectName ?? "all",
-            count = endpoints.Count,
-            truncated,
-            byVerb = endpoints
-                .GroupBy(endpoint => ((dynamic)endpoint).verb?.ToString() ?? "?")
+            ProjectFilter = projectName ?? "all",
+            Count = endpoints.Count,
+            Truncated = truncated,
+            ByVerb = endpoints
+                .GroupBy(endpoint => endpoint.Verb)
                 .OrderByDescending(group => group.Count())
                 .ToDictionary(group => group.Key, group => group.Count()),
-            endpoints,
-            note = "Attribute routing and minimal APIs from the syntax. A route composed from a constant, a " +
+            Endpoints = endpoints,
+            Note = "Attribute routing and minimal APIs from the syntax. A route composed from a constant, a " +
                    "convention or a MapGroup prefix is reported as far as its literal shows.",
         };
     }
 
     // ── TODO / FIXME ────────────────────────────────────────────────────────
-    public async Task<object> FindTodosAsync(string? projectName = null, int maxResults = 500)
+    public async Task<FindTodosResult> FindTodosAsync(string? projectName = null, int maxResults = 500)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new FindTodosResult
+            {
+                Error = "No C# solution could be auto-located from the working directory.",
+            };
 
         maxResults = Math.Clamp(maxResults, 1, 5000);
-        var todos = new List<object>();
+        var todos = new List<TodoRow>();
 
         foreach (var project in Projects(solution, projectName))
         {
@@ -139,35 +143,38 @@ public sealed class WorkspaceExplorationService : IWorkspaceExplorationService
 
                     if (todos.Count >= maxResults) break;
 
-                    todos.Add(new
-                    {
+                    todos.Add(new TodoRow(
                         marker,
-                        text = text.TrimStart('/', '*', ' ').Trim(),
-                        file = document.FilePath,
-                        line = trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1,
-                    });
+                        text.TrimStart('/', '*', ' ').Trim(),
+                        document.FilePath,
+                        trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
                 }
             }
         }
 
-        return new
+        return new FindTodosResult
         {
-            projectFilter = projectName ?? "all",
-            count = todos.Count,
-            byMarker = todos
-                .GroupBy(todo => ((dynamic)todo).marker?.ToString() ?? "?")
+            ProjectFilter = projectName ?? "all",
+            Count = todos.Count,
+            ByMarker = todos
+                .GroupBy(todo => todo.Marker)
                 .ToDictionary(group => group.Key, group => group.Count()),
-            todos,
+            Todos = todos,
         };
     }
 
     // ── files by name ───────────────────────────────────────────────────────
-    public async Task<object> FindFileAsync(string query, int maxResults = 50)
+    public async Task<FindFileResult> FindFileAsync(string query, int maxResults = 50)
     {
-        if (string.IsNullOrWhiteSpace(query)) return new { error = "A name or a fragment is required." };
+        if (string.IsNullOrWhiteSpace(query))
+            return new FindFileResult { Error = "A name or a fragment is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new FindFileResult
+            {
+                Error = "No C# solution could be auto-located from the working directory.",
+            };
 
         maxResults = Math.Clamp(maxResults, 1, 500);
 
@@ -187,34 +194,37 @@ public sealed class WorkspaceExplorationService : IWorkspaceExplorationService
             .OrderByDescending(match => match.Rank)
             .ThenBy(match => match.Path, StringComparer.OrdinalIgnoreCase)
             .Take(maxResults)
-            .Select(match => new
-            {
-                file = match.Path,
-                name = Path.GetFileName(match.Path),
-                matchKind = match.Rank switch { 4 => "exact", 3 => "prefix", 2 => "camelHumps", _ => "contains" },
-            })
+            .Select(match => new FileMatchRow(
+                match.Path,
+                Path.GetFileName(match.Path),
+                match.Rank switch { 4 => "exact", 3 => "prefix", 2 => "camelHumps", _ => "contains" }))
             .ToList();
 
-        return new
+        return new FindFileResult
         {
-            query,
-            count = ordered.Count,
-            files = ordered,
-            note = "Files of the loaded solution. Ranking: exact name, then prefix, then CamelHumps " +
+            Query = query,
+            Count = ordered.Count,
+            Files = ordered,
+            Note = "Files of the loaded solution. Ranking: exact name, then prefix, then CamelHumps " +
                    "(e.g. 'IOM' finds InlineFieldService), then contains.",
         };
     }
 
     // ── stack trace → source ────────────────────────────────────────────────
-    public async Task<object> AnalyzeStackTraceAsync(string stackTrace, int maxResults = 100)
+    public async Task<AnalyzeStackTraceResult> AnalyzeStackTraceAsync(string stackTrace, int maxResults = 100)
     {
-        if (string.IsNullOrWhiteSpace(stackTrace)) return new { error = "A stack trace is required." };
+        if (string.IsNullOrWhiteSpace(stackTrace))
+            return new AnalyzeStackTraceResult { Error = "A stack trace is required." };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new AnalyzeStackTraceResult
+            {
+                Error = "No C# solution could be auto-located from the working directory.",
+            };
 
         maxResults = Math.Clamp(maxResults, 1, 500);
-        var frames = new List<object>();
+        var frames = new List<StackFrameRow>();
         var unresolved = 0;
 
         foreach (var line in stackTrace.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
@@ -234,20 +244,20 @@ public sealed class WorkspaceExplorationService : IWorkspaceExplorationService
                 (file, lineNumber) = resolved.Value;
             }
 
-            frames.Add(new { method = methodName, file, line = lineNumber, raw = line.Trim() });
+            frames.Add(new StackFrameRow(methodName, file, lineNumber, line.Trim()));
         }
 
-        return new
+        return new AnalyzeStackTraceResult
         {
-            frames = frames.Count,
-            resolved = frames.Count - unresolved,
-            unresolved,
-            byFile = frames
-                .GroupBy(frame => ((dynamic)frame).file?.ToString() ?? "?")
+            Frames = frames.Count,
+            Resolved = frames.Count - unresolved,
+            Unresolved = unresolved,
+            ByFile = frames
+                .GroupBy(frame => frame.File ?? "?")
                 .OrderByDescending(group => group.Count())
                 .ToDictionary(group => group.Key, group => group.Count()),
-            stack = frames,
-            note = "A frame with an explicit file:line is taken as given; a frame without one is looked up " +
+            Stack = frames,
+            Note = "A frame with an explicit file:line is taken as given; a frame without one is looked up " +
                    "by method name in the solution, so the first declaration wins. Framework frames stay unresolved.",
         };
     }

@@ -80,7 +80,7 @@ public sealed class NavigationExtrasTests
         using var scope = workspace;
         var hierarchy = new CallHierarchyService(workspace);
 
-        var result = ResultAssert.Json(await hierarchy.BuildAsync("Middle", "LevelTwo", "both", 2));
+        var result = ResultAssert.Wire(await hierarchy.BuildAsync("Middle", "LevelTwo", "both", 2));
 
         var incoming = result.GetProperty("incoming");
         Assert.Contains(incoming.GetProperty("children").EnumerateArray(),

@@ -13,7 +13,7 @@ public static class CallHierarchyTool
         "resolved semantically). depth counts levels from the symbol (default 2, max 5); a shared node budget " +
         "stops a wide hierarchy from walking the whole solution. find_callers answers one level; this answers " +
         "the chain. Read-only.")]
-    public static Task<object> CallHierarchy(
+    public static Task<CallHierarchyResult> CallHierarchy(
         ICallHierarchyService hierarchy,
         [Description("Method, property or type name.")] string symbolName,
         [Description("Containing type, when the name is ambiguous.")] string? containingType = null,

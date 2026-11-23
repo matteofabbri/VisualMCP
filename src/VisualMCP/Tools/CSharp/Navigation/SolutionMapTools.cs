@@ -15,7 +15,7 @@ public static class SolutionMapTool
         "and the repository's own Markdown with the first heading of each page. Syntax-level on purpose: " +
         "one call, no compilation. For a symbol-level view use reference_index or find_symbol; for what the " +
         "SERVER can do (not this codebase) use capability_report. Read-only.")]
-    public static Task<object> SolutionMap(
+    public static Task<SolutionMapResult> SolutionMap(
         ISolutionMapService map,
         [Description("Only this project (exact name).")] string? projectName = null,
         [Description("How many namespaces to return, by member count (default 20).")] int maxAreas = 20,

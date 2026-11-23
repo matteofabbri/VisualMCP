@@ -29,7 +29,7 @@ public sealed class ProductSurfaceTests
         using var scope = workspace;
         var map = new SolutionMapService(workspace);
 
-        var result = ResultAssert.Json(await map.MapAsync(null, 20, 10));
+        var result = ResultAssert.Wire(await map.MapAsync(null, 20, 10));
         Assert.Equal(1, result.GetProperty("projectCount").GetInt32());
 
         var project = result.GetProperty("projects")[0];
@@ -49,7 +49,7 @@ public sealed class ProductSurfaceTests
         using var scope = workspace;
         var map = new SolutionMapService(workspace);
 
-        var result = ResultAssert.Json(await map.MapAsync(null, 20, 10));
+        var result = ResultAssert.Wire(await map.MapAsync(null, 20, 10));
         Assert.Contains(result.GetProperty("entryPoints").EnumerateArray(),
             entry => entry.GetProperty("kind").GetString() == "topLevelStatements");
     }

@@ -39,7 +39,7 @@ public sealed class ExplorationTests
         using var scope = workspace;
         var service = new WorkspaceExplorationService(workspace);
 
-        var result = ResultAssert.Json(await service.FindEndpointsAsync(null, 100));
+        var result = ResultAssert.Wire(await service.FindEndpointsAsync(null, 100));
 
         Assert.Equal(3, result.GetProperty("count").GetInt32());
         var endpoints = result.GetProperty("endpoints").EnumerateArray().ToList();
@@ -61,7 +61,7 @@ public sealed class ExplorationTests
         using var scope = workspace;
         var service = new WorkspaceExplorationService(workspace);
 
-        var result = ResultAssert.Json(await service.FindTodosAsync(null, 100));
+        var result = ResultAssert.Wire(await service.FindTodosAsync(null, 100));
         Assert.Equal(1, result.GetProperty("count").GetInt32());
 
         var todo = result.GetProperty("todos")[0];
@@ -79,11 +79,11 @@ public sealed class ExplorationTests
         using var scope = workspace;
         var service = new WorkspaceExplorationService(workspace);
 
-        var humps = ResultAssert.Json(await service.FindFileAsync("IFS", 10));
+        var humps = ResultAssert.Wire(await service.FindFileAsync("IFS", 10));
         Assert.Contains(humps.GetProperty("files").EnumerateArray(),
             file => file.GetProperty("name").GetString() == "InlineFieldService.cs");
 
-        var exact = ResultAssert.Json(await service.FindFileAsync("Orders.cs", 10));
+        var exact = ResultAssert.Wire(await service.FindFileAsync("Orders.cs", 10));
         Assert.Equal("exact", exact.GetProperty("files")[0].GetProperty("matchKind").GetString());
     }
 
@@ -109,7 +109,7 @@ public sealed class ExplorationTests
                at System.Runtime.CompilerServices.TaskAwaiter.GetResult()
             """;
 
-        var result = ResultAssert.Json(await service.AnalyzeStackTraceAsync(trace, 10));
+        var result = ResultAssert.Wire(await service.AnalyzeStackTraceAsync(trace, 10));
 
         Assert.Equal(2, result.GetProperty("frames").GetInt32());
         Assert.Equal(1, result.GetProperty("unresolved").GetInt32());

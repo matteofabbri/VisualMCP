@@ -12,7 +12,7 @@ namespace Snitch.Languages.CSharp.Navigation;
 /// </summary>
 public interface ICallHierarchyService
 {
-    Task<object> BuildAsync(string symbolName, string? containingType, string direction, int depth);
+    Task<CallHierarchyResult> BuildAsync(string symbolName, string? containingType, string direction, int depth);
 }
 
 public sealed class CallHierarchyService : ICallHierarchyService
@@ -22,19 +22,27 @@ public sealed class CallHierarchyService : ICallHierarchyService
     private readonly IRoslynWorkspace _workspace;
     public CallHierarchyService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> BuildAsync(string symbolName, string? containingType = null, string direction = "both",
+    public async Task<CallHierarchyResult> BuildAsync(string symbolName, string? containingType = null, string direction = "both",
         int depth = 2)
     {
-        if (string.IsNullOrWhiteSpace(symbolName)) return new { error = "A symbol name is required." };
+        if (string.IsNullOrWhiteSpace(symbolName))
+            return new CallHierarchyResult { Error = "A symbol name is required." };
 
         var mode = (direction ?? "both").Trim().ToLowerInvariant();
         if (mode is not ("incoming" or "outgoing" or "both"))
-            return new { error = $"Unknown direction '{direction}'. Use incoming, outgoing or both." };
+            return new CallHierarchyResult
+            {
+                Error = $"Unknown direction '{direction}'. Use incoming, outgoing or both.",
+            };
 
         depth = Math.Clamp(depth, 1, 5);
 
         var solution = await _workspace.EnsureSolutionLoadedAsync();
-        if (solution is null) return new { error = "No C# solution could be auto-located from the working directory." };
+        if (solution is null)
+            return new CallHierarchyResult
+            {
+                Error = "No C# solution could be auto-located from the working directory.",
+            };
 
         var candidates = await SymbolFinder.FindSourceDeclarationsAsync(
             solution, name => name.Equals(symbolName, StringComparison.OrdinalIgnoreCase), SymbolFilter.Member);
@@ -51,12 +59,12 @@ public sealed class CallHierarchyService : ICallHierarchyService
             symbols = types.ToList();
         }
 
-        if (symbols.Count == 0) return new { error = $"Symbol '{symbolName}' not found." };
+        if (symbols.Count == 0) return new CallHierarchyResult { Error = $"Symbol '{symbolName}' not found." };
         if (symbols.Count > 1 && containingType is null)
-            return new
+            return new CallHierarchyResult
             {
-                error = $"Ambiguous: {symbols.Count} members named '{symbolName}'. Pass containingType.",
-                candidates = symbols.Select(symbol => symbol.ToDisplayString()).Take(10).ToList(),
+                Error = $"Ambiguous: {symbols.Count} members named '{symbolName}'. Pass containingType.",
+                Candidates = symbols.Select(symbol => symbol.ToDisplayString()).Take(10).ToList(),
             };
 
         var target = symbols[0];
@@ -65,22 +73,22 @@ public sealed class CallHierarchyService : ICallHierarchyService
         var incoming = mode is "incoming" or "both" ? await WhoCallsAsync(target, solution, depth, budget) : null;
         var outgoing = mode is "outgoing" or "both" ? await WhatItCallsAsync(target, solution, depth, budget) : null;
 
-        return new
+        return new CallHierarchyResult
         {
-            symbol = target.ToDisplayString(),
-            kind = target.Kind.ToString(),
-            direction = mode,
-            depth,
-            incoming,
-            outgoing,
-            truncated = budget.Exhausted,
-            note = "incoming = callers (a use that is not inside a callable member is reported as a field or " +
+            Symbol = target.ToDisplayString(),
+            Kind = target.Kind.ToString(),
+            Direction = mode,
+            Depth = depth,
+            Incoming = incoming,
+            Outgoing = outgoing,
+            Truncated = budget.Exhausted,
+            Note = "incoming = callers (a use that is not inside a callable member is reported as a field or " +
                    "property initializer); outgoing = the members this one calls directly. Depth counts levels " +
                    "from the symbol.",
         };
     }
 
-    private static async Task<object?> WhoCallsAsync(ISymbol symbol, Solution solution, int depth, Budget budget)
+    private static async Task<CallHierarchyNode?> WhoCallsAsync(ISymbol symbol, Solution solution, int depth, Budget budget)
     {
         if (depth <= 0 || !budget.Take()) return null;
 
@@ -118,28 +126,26 @@ public sealed class CallHierarchyService : ICallHierarchyService
             }
         }
 
-        var children = new List<object>();
+        var children = new List<CallHierarchyNode>();
         foreach (var caller in callers.Values.Take(50))
         {
             var nested = await WhoCallsAsync(caller.Symbol, solution, depth - 1, budget);
-            children.Add(new
+            children.Add(new CallHierarchyNode(caller.Name, caller.Kind, caller.File, caller.Line, null, null)
             {
-                name = caller.Name,
-                kind = caller.Kind,
-                file = caller.File,
-                line = caller.Line,
-                callers = nested,
+                Callers = nested,
             });
         }
 
-        return new { name = symbol.Name, count = children.Count, children };
+        return new CallHierarchyNode(symbol.Name, null, null, null, children, null) { Count = children.Count };
     }
 
-    private static async Task<object?> WhatItCallsAsync(ISymbol symbol, Solution solution, int depth, Budget budget)
+    private static async Task<CallHierarchyNode?> WhatItCallsAsync(ISymbol symbol, Solution solution, int depth, Budget budget)
     {
         if (depth <= 0 || !budget.Take()) return null;
         if (symbol is not IMethodSymbol method)
-            return symbol is INamedTypeSymbol ? null : new { name = symbol.Name, note = "not a method: no outgoing calls" };
+            return symbol is INamedTypeSymbol
+                ? null
+                : new CallHierarchyNode(symbol.Name, null, null, null, null, "not a method: no outgoing calls");
 
         var callees = new Dictionary<string, (string Name, string? File, int? Line, ISymbol Symbol)>(StringComparer.Ordinal);
 
@@ -164,20 +170,17 @@ public sealed class CallHierarchyService : ICallHierarchyService
             }
         }
 
-        var children = new List<object>();
+        var children = new List<CallHierarchyNode>();
         foreach (var callee in callees.Values.Take(50))
         {
             var nested = await WhatItCallsAsync(callee.Symbol, solution, depth - 1, budget);
-            children.Add(new
+            children.Add(new CallHierarchyNode(callee.Name, null, callee.File, callee.Line, null, null)
             {
-                name = callee.Name,
-                file = callee.File,
-                line = callee.Line,
-                calls = nested,
+                Calls = nested,
             });
         }
 
-        return new { name = symbol.Name, count = children.Count, children };
+        return new CallHierarchyNode(symbol.Name, null, null, null, children, null) { Count = children.Count };
     }
 
     /// <summary>A shared node budget, so a wide hierarchy cannot walk the whole solution.</summary>
