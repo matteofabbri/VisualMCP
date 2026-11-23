@@ -288,10 +288,10 @@ public sealed class YamlAnalyzerTests
         await File.WriteAllTextAsync(Path.Combine(root, "deploy", "bad.yaml"), "a: 1\na: 2");
         await File.WriteAllTextAsync(Path.Combine(root, "node_modules", "ignored.yaml"), "a: 1\na: 2");
 
-        var inventory = ResultAssert.Json(await service.InventoryAsync(root, 100));
+        var inventory = ResultAssert.Wire(await service.InventoryAsync(root, 100));
         Assert.Equal(2, inventory.GetProperty("fileCount").GetInt32());
 
-        var analysis = ResultAssert.Json(await service.AnalyzeAsync(root, "info", "YAML0002", 100, 100));
+        var analysis = ResultAssert.Wire(await service.AnalyzeAsync(root, "info", "YAML0002", 100, 100));
         Assert.Equal(1, analysis.GetProperty("findingCount").GetInt32());
         Assert.Equal(2, analysis.GetProperty("filesAnalyzed").GetInt32());
 

@@ -6,10 +6,10 @@ namespace Snitch.Languages.Yaml;
 public interface IYamlService
 {
     /// <summary>What the YAML files are: documents, top-level keys and the manifest identity.</summary>
-    Task<object> InventoryAsync(string? path, int maxFiles);
+    Task<YamlResult> InventoryAsync(string? path, int maxFiles);
 
     /// <summary>The findings of the rule set, filtered by severity and rule id.</summary>
-    Task<object> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings);
+    Task<YamlResult> AnalyzeAsync(string? path, string minSeverity, string? rule, int maxFiles, int maxFindings);
 }
 
 public sealed class YamlService : IYamlService
@@ -24,12 +24,12 @@ public sealed class YamlService : IYamlService
 
     public YamlService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> InventoryAsync(string? path, int maxFiles)
+    public async Task<YamlResult> InventoryAsync(string? path, int maxFiles)
     {
         maxFiles = Math.Clamp(maxFiles, 1, 20_000);
         var (root, files, truncated) = Discover(path, maxFiles);
 
-        var entries = new List<object>();
+        var entries = new List<YamlFileRow>();
         var totalFindings = 0;
 
         foreach (var file in files)
@@ -38,45 +38,45 @@ public sealed class YamlService : IYamlService
             if (analysis is null) continue;
 
             totalFindings += analysis.Findings.Count;
-            entries.Add(new
-            {
-                file = Relative(root, file),
-                lines = analysis.Lines,
-                documents = analysis.Documents,
-                keys = analysis.TopLevelKeys.Take(50).ToList(),
-                kind = analysis.Kind,
-                apiVersion = analysis.ApiVersion,
-                name = analysis.Name,
-                findings = analysis.Findings.Count,
-            });
+            entries.Add(new YamlFileRow(
+                Relative(root, file),
+                analysis.Lines,
+                analysis.Documents,
+                analysis.TopLevelKeys.Take(50).ToList(),
+                analysis.Kind,
+                analysis.ApiVersion,
+                analysis.Name,
+                analysis.Findings.Count));
         }
 
-        return new
+        return new YamlInventoryResult
         {
-            root,
-            fileCount = entries.Count,
-            truncated,
-            maxFiles,
-            totalFindings,
-            files = entries,
-            hint = "analyze_yaml lists the findings themselves; yaml_files says what is there, " +
+            Root = root,
+            FileCount = entries.Count,
+            Truncated = truncated,
+            MaxFiles = maxFiles,
+            TotalFindings = totalFindings,
+            Files = entries,
+            Hint = "analyze_yaml lists the findings themselves; yaml_files says what is there, " +
                    "including the kind/apiVersion/name of a Kubernetes manifest.",
         };
     }
 
-    public async Task<object> AnalyzeAsync(
+    public async Task<YamlResult> AnalyzeAsync(
         string? path, string minSeverity, string? rule, int maxFiles, int maxFindings)
     {
         var severity = (minSeverity ?? "info").Trim().ToLowerInvariant();
         if (severity is not ("info" or "warning" or "error"))
-            return new { error = "minSeverity must be info, warning or error." };
+            return new YamlFailure { Error = "minSeverity must be info, warning or error." };
 
         var ruleId = string.IsNullOrWhiteSpace(rule) ? null : rule.Trim().ToUpperInvariant();
         if (ruleId is not null && !YamlAnalyzer.Rules.ContainsKey(ruleId))
-            return new
+            return new YamlFailure
             {
-                error = $"Unknown rule '{rule}'.",
-                rules = YamlAnalyzer.Rules.Select(pair => new { id = pair.Key, proves = pair.Value }).ToList(),
+                Error = $"Unknown rule '{rule}'.",
+                Rules = YamlAnalyzer.Rules
+                    .Select(pair => new YamlRuleRow(pair.Key, pair.Value))
+                    .ToList(),
             };
 
         maxFiles = Math.Clamp(maxFiles, 1, 20_000);
@@ -101,26 +101,24 @@ public sealed class YamlService : IYamlService
         }
 
         var shown = findings.Take(maxFindings).ToList();
-        return new
+        return new YamlAnalyzeResult
         {
-            root,
-            filesAnalyzed = analyzed,
-            filesTruncated = truncated,
-            minSeverity = severity,
-            rule = ruleId,
-            findingCount = findings.Count,
-            counts = new
-            {
-                error = findings.Count(finding => finding.Severity == "error"),
-                warning = findings.Count(finding => finding.Severity == "warning"),
-                info = findings.Count(finding => finding.Severity == "info"),
-            },
-            byRule = findings.GroupBy(finding => finding.RuleId)
+            Root = root,
+            FilesAnalyzed = analyzed,
+            FilesTruncated = truncated,
+            MinSeverity = severity,
+            Rule = ruleId,
+            FindingCount = findings.Count,
+            Counts = new YamlSeverityCounts(
+                findings.Count(finding => finding.Severity == "error"),
+                findings.Count(finding => finding.Severity == "warning"),
+                findings.Count(finding => finding.Severity == "info")),
+            ByRule = findings.GroupBy(finding => finding.RuleId)
                 .OrderByDescending(group => group.Count())
                 .ToDictionary(group => group.Key, group => group.Count()),
-            findings = shown,
-            truncated = findings.Count > shown.Count,
-            note = "An indentation-aware line scan, not a YAML parser: it models block mappings, sequence items " +
+            Findings = shown,
+            Truncated = findings.Count > shown.Count,
+            Note = "An indentation-aware line scan, not a YAML parser: it models block mappings, sequence items " +
                    "and block scalars, and it does not validate a schema, a Kubernetes manifest or a chart.",
         };
     }

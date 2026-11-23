@@ -13,7 +13,7 @@ public static class YamlTools
         "apiVersion and metadata name. node_modules, dist, build, coverage, vendor and the generated chart folders " +
         "are skipped. Use it to find the manifests and the CI configuration; analyze_yaml lists the findings. " +
         "Read-only.")]
-    public static Task<object> YamlFiles(
+    public static Task<YamlResult> YamlFiles(
         IYamlService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("Maximum files to read (default 500).")] int maxFiles = 500)
@@ -32,7 +32,7 @@ public static class YamlTools
         "masks comments, block scalars and quoted text first, so a 'key: value' inside them does not fire. An " +
         "indentation-aware line scan, not a YAML parser: the manifest rules are structural and it does not " +
         "validate a schema or a chart. Read-only.")]
-    public static Task<object> AnalyzeYaml(
+    public static Task<YamlResult> AnalyzeYaml(
         IYamlService svc,
         [Description("A file or a directory (default: the solution directory).")] string? path = null,
         [Description("Minimum severity: info (default), warning or error.")] string minSeverity = "info",
