@@ -16,6 +16,26 @@ public abstract record RefactoringResult
     public string? Preview { get; init; }
 }
 
+/// <summary>The compiler gate's refusal: the errors the projected edit would add.</summary>
+public sealed record RefactoringRefusal : RefactoringResult
+{
+    public IReadOnlyList<string>? Errors { get; init; }
+}
+
+/// <summary>The compiler error count before and after the projected edit.</summary>
+public sealed record RefactoringCompilerCounts(int Before, int After);
+
+/// <summary>What a function ↔ indexer conversion changed, per direction.</summary>
+public sealed record IndexerConversionDetails(
+    string? Method = null, int? CallSites = null, string? Getter = null, string? Setter = null);
+
+/// <summary>A function ↔ indexer conversion: the gate's counts and the operation's own numbers.</summary>
+public sealed record IndexerConversionResult : RefactoringResult
+{
+    public IndexerConversionDetails? Details { get; init; }
+    public RefactoringCompilerCounts? CompilerErrors { get; init; }
+}
+
 /// <summary>What a safe delete of one file reports: what it declared, or the uses that keep it alive.</summary>
 public sealed record SafeDeleteFileResult : RefactoringResult
 {

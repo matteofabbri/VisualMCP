@@ -92,9 +92,9 @@ public static class RefactoringCompilerGate
     }
 
     /// <summary>The refusal body a service returns when the projected edit does not compile.</summary>
-    public static object Refusal(CompilerGate gate, string what) => new
+    public static RefactoringRefusal Refusal(CompilerGate gate, string what) => new()
     {
-        error = $"Refused: {what} would add {gate.Added} compiler error(s) ({gate.Before} -> {gate.After}).",
-        errors = gate.NewErrors.Count > 0 ? gate.NewErrors : gate.Errors,
+        Error = $"Refused: {what} would add {gate.Added} compiler error(s) ({gate.Before} -> {gate.After}).",
+        Errors = gate.NewErrors.Count > 0 ? gate.NewErrors : gate.Errors,
     };
 }
