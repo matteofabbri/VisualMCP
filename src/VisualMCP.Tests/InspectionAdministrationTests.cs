@@ -66,7 +66,7 @@ public sealed class InspectionAdministrationTests
             ] }
             """);
 
-        var result = ResultAssert.Json(await new CustomInspectionService(workspace).RunAsync(null, null, ruleFile, "info", 100));
+        var result = ResultAssert.Wire(await new CustomInspectionService(workspace).RunAsync(null, null, ruleFile, "info", 100));
 
         Assert.Equal(4, result.GetProperty("ruleCount").GetInt32());
         var rules = result.GetProperty("findings").EnumerateArray()

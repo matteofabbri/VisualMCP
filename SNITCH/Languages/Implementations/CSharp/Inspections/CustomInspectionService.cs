@@ -25,10 +25,10 @@ public sealed record CustomInspectionRule(
 public interface ICustomInspectionService
 {
     /// <summary>Validates the rule file without analysing the solution.</summary>
-    Task<object> ValidateAsync(string? path);
+    Task<CustomInspectionResult> ValidateAsync(string? path);
 
     /// <summary>Evaluates the rules over the solution (or one project / file).</summary>
-    Task<object> RunAsync(string? projectName, string? filePath, string? path, string? minSeverity, int maxResults);
+    Task<CustomInspectionResult> RunAsync(string? projectName, string? filePath, string? path, string? minSeverity, int maxResults);
 }
 
 public sealed class CustomInspectionService : ICustomInspectionService
@@ -41,17 +41,17 @@ public sealed class CustomInspectionService : ICustomInspectionService
     private readonly IRoslynWorkspace _workspace;
     public CustomInspectionService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> ValidateAsync(string? path)
+    public async Task<CustomInspectionResult> ValidateAsync(string? path)
     {
         var (file, rules, errors) = await LoadAsync(path);
-        return new
+        return new CustomInspectionValidationResult
         {
-            path = file,
-            found = file is not null,
-            rules = rules.Count,
-            errors,
-            byKind = rules.GroupBy(rule => rule.Kind).ToDictionary(group => group.Key, group => group.Count()),
-            note = file is null
+            Path = file,
+            Found = file is not null,
+            Rules = rules.Count,
+            Errors = errors,
+            ByKind = rules.GroupBy(rule => rule.Kind).ToDictionary(group => group.Key, group => group.Count()),
+            Note = file is null
                 ? "No rule file: create .visualMCP/inspections.json at the solution root (or pass path). " +
                   "Schema: { \"rules\": [ { \"id\": \"VMC1001\", \"kind\": \"bannedSymbol\", \"value\": \"System.Console\", " +
                   "\"severity\": \"warning\", \"message\": \"Use ILogger\" } ] }."
@@ -59,29 +59,37 @@ public sealed class CustomInspectionService : ICustomInspectionService
         };
     }
 
-    public async Task<object> RunAsync(string? projectName, string? filePath, string? path, string? minSeverity, int maxResults)
+    public async Task<CustomInspectionResult> RunAsync(string? projectName, string? filePath, string? path, string? minSeverity, int maxResults)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync();
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx." };
+            return new CustomInspectionRunResult
+            {
+                Error = "No C# solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx.",
+            };
 
         var (file, rules, errors) = await LoadAsync(path);
         if (file is null)
-            return new
+            return new CustomInspectionRunResult
             {
-                error = "No custom inspection rule file found.",
-                next = "Create .visualMCP/inspections.json at the solution root (or pass path), then retry. " +
+                Error = "No custom inspection rule file found.",
+                Next = "Create .visualMCP/inspections.json at the solution root (or pass path), then retry. " +
                        "Call this tool with action=validate to see the expected schema.",
             };
 
         if (rules.Count == 0)
-            return new { path = file, error = "The rule file contains no valid rule.", errors };
+            return new CustomInspectionRunResult
+            {
+                Path = file,
+                Error = "The rule file contains no valid rule.",
+                Errors = errors,
+            };
 
         var projects = solution.Projects
             .Where(project => projectName is null || project.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase))
             .ToList();
         if (projectName is not null && projects.Count == 0)
-            return new { error = $"Project '{projectName}' not found." };
+            return new CustomInspectionRunResult { Error = $"Project '{projectName}' not found." };
 
         var minimum = Rank(minSeverity ?? "info");
         var limit = Math.Clamp(maxResults < 1 ? 200 : maxResults, 1, 5000);
@@ -116,28 +124,28 @@ public sealed class CustomInspectionService : ICustomInspectionService
             .GroupBy(finding => finding.Rule, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
 
-        return new
+        return new CustomInspectionRunResult
         {
-            path = file,
-            projectFilter = projectName ?? "all",
-            ruleCount = rules.Count,
-            errors,
-            total = findings.Count,
-            byRule,
-            findings = findings.Take(limit).Select(finding => new
-            {
-                rule = finding.Rule,
-                severity = finding.Severity,
-                kind = finding.Kind,
-                message = finding.Message,
-                project = finding.Project,
-                file = finding.File,
-                finding.Line,
-                finding.Column,
-                snippet = finding.Snippet,
-            }).ToList(),
-            truncated = findings.Count > limit,
-            note = "Rules are declared in the file; they have no code fix, so a finding is fixed by hand. " +
+            Path = file,
+            ProjectFilter = projectName ?? "all",
+            RuleCount = rules.Count,
+            Errors = errors,
+            Total = findings.Count,
+            ByRule = byRule,
+            Findings = findings.Take(limit)
+                .Select(finding => new CustomInspectionFindingRow(
+                    finding.Rule,
+                    finding.Severity,
+                    finding.Kind,
+                    finding.Message,
+                    finding.Project,
+                    finding.File,
+                    finding.Line,
+                    finding.Column,
+                    finding.Snippet))
+                .ToList(),
+            Truncated = findings.Count > limit,
+            Note = "Rules are declared in the file; they have no code fix, so a finding is fixed by hand. " +
                    "inspection_baseline can gate a change against them when inspect_code reports the same ids.",
         };
     }

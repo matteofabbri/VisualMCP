@@ -14,7 +14,7 @@ public static class InspectionAdministrationTools
         "{ id (VMC…), kind, value, severity, message }; value is a substring or /regex/. " +
         "action=validate checks the file without analysing; action=run (default) evaluates it over the " +
         "solution and returns findings with rule id, severity, file:line and snippet.")]
-    public static Task<object> CustomInspections(
+    public static Task<CustomInspectionResult> CustomInspections(
         ICustomInspectionService service,
         [Description("'run' (default) or 'validate'.")] string action = "run",
         [Description("Optional: restrict to one project by name.")] string? projectName = null,
