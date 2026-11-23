@@ -236,19 +236,19 @@ public sealed class InspectionAdministrationTests
         var inspections = new StubInspections();
         var service = new BackgroundAnalysisService(workspace, inspections);
 
-        var refresh = ResultAssert.Json(await service.RefreshAsync());
+        var refresh = ResultAssert.Wire(await service.RefreshAsync());
         Assert.True(refresh.GetProperty("ran").GetBoolean());
         Assert.Equal(2, refresh.GetProperty("findings").GetInt32());
 
-        var status = ResultAssert.Json(service.Status());
+        var status = ResultAssert.Wire(service.Status());
         Assert.False(status.GetProperty("running").GetBoolean());
         Assert.Equal(2, status.GetProperty("findings").GetInt32());
         Assert.NotNull(status.GetProperty("lastRunUtc").GetString());
 
-        var all = ResultAssert.Json(service.Findings(null, null, "info", 10));
+        var all = ResultAssert.Wire(service.Findings(null, null, "info", 10));
         Assert.Equal(2, all.GetProperty("total").GetInt32());
 
-        var errorsOnly = ResultAssert.Json(service.Findings(null, null, "error", 10));
+        var errorsOnly = ResultAssert.Wire(service.Findings(null, null, "error", 10));
         Assert.Equal(1, errorsOnly.GetProperty("total").GetInt32());
     }
 

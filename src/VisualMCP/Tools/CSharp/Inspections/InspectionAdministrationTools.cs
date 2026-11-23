@@ -70,7 +70,7 @@ public static class InspectionAdministrationTools
         "status reports the loop and the last run. While it runs, analysis_findings answers from the cache " +
         "instead of paying for a full inspection, which is what a client polls between calls. inspect_code " +
         "stays the one-shot, filterable inspection.")]
-    public static Task<object> BackgroundAnalysis(
+    public static Task<BackgroundAnalysisResult> BackgroundAnalysis(
         IBackgroundAnalysisService service,
         [Description("'start' (default), 'stop', 'status' or 'refresh'.")] string action = "start",
         [Description("Seconds between change checks while running (default 60, min 5).")] int intervalSeconds = 60)
@@ -89,7 +89,7 @@ public static class InspectionAdministrationTools
         "The findings of the last background analysis run, from the warm cache: by severity, top inspection " +
         "ids and the findings themselves, optionally narrowed by file, project, severity or id. Read-only, " +
         "cheap enough to poll between edits; call background_analysis action=refresh when you need it fresh.")]
-    public static object AnalysisFindings(
+    public static BackgroundAnalysisResult AnalysisFindings(
         IBackgroundAnalysisService service,
         [Description("Optional: only this file (absolute or relative).")] string? filePath = null,
         [Description("Optional: only this project.")] string? projectName = null,

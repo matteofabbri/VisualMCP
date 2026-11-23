@@ -23,13 +23,13 @@ public sealed record BackgroundAnalysisStatus(
 /// </summary>
 public interface IBackgroundAnalysisService
 {
-    Task<object> StartAsync(int intervalSeconds, CancellationToken cancellationToken = default);
-    Task<object> StopAsync(CancellationToken cancellationToken = default);
-    Task<object> RefreshAsync(CancellationToken cancellationToken = default);
-    object Status();
+    Task<BackgroundAnalysisResult> StartAsync(int intervalSeconds, CancellationToken cancellationToken = default);
+    Task<BackgroundAnalysisResult> StopAsync(CancellationToken cancellationToken = default);
+    Task<BackgroundAnalysisResult> RefreshAsync(CancellationToken cancellationToken = default);
+    BackgroundAnalysisResult Status();
 
     /// <summary>The findings of the last run, optionally narrowed by file, project, severity or id.</summary>
-    object Findings(string? filePath, string? projectName, string? minSeverity, int maxResults);
+    BackgroundAnalysisResult Findings(string? filePath, string? projectName, string? minSeverity, int maxResults);
 }
 
 public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
@@ -60,12 +60,17 @@ public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
         _inspections = inspections;
     }
 
-    public Task<object> StartAsync(int intervalSeconds, CancellationToken cancellationToken = default)
+    public Task<BackgroundAnalysisResult> StartAsync(int intervalSeconds, CancellationToken cancellationToken = default)
     {
         var interval = Math.Clamp(intervalSeconds < 5 ? 60 : intervalSeconds, 5, 3600);
 
         if (_running)
-            return Task.FromResult<object>(new { running = true, intervalSeconds = _intervalSeconds, note = "Already running." });
+            return Task.FromResult<BackgroundAnalysisResult>(new BackgroundAnalysisLoopResult
+            {
+                Running = true,
+                IntervalSeconds = _intervalSeconds,
+                Note = "Already running.",
+            });
 
         _intervalSeconds = interval;
         _loop = new CancellationTokenSource();
@@ -73,20 +78,20 @@ public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
 
         _loopTask = Task.Run(() => LoopAsync(interval, _loop.Token), CancellationToken.None);
 
-        return Task.FromResult<object>(new
+        return Task.FromResult<BackgroundAnalysisResult>(new BackgroundAnalysisLoopResult
         {
-            running = true,
-            intervalSeconds = interval,
-            note = "Background analysis started: the inspection packs run when the solution changes (and immediately " +
+            Running = true,
+            IntervalSeconds = interval,
+            Note = "Background analysis started: the inspection packs run when the solution changes (and immediately " +
                    "for the solution that is loaded now). Poll analysis_findings for the cached result; stop it with " +
                    "action=stop when a long batch of edits would otherwise re-inspect between them.",
         });
     }
 
-    public async Task<object> StopAsync(CancellationToken cancellationToken = default)
+    public async Task<BackgroundAnalysisResult> StopAsync(CancellationToken cancellationToken = default)
     {
         if (_loop is null)
-            return new { running = false, note = "Not running." };
+            return new BackgroundAnalysisLoopResult { Running = false, Note = "Not running." };
 
         try { _loop.Cancel(); } catch { /* already disposed */ }
 
@@ -101,19 +106,26 @@ public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
         _loopTask = null;
         _running = false;
 
-        return new { running = false, note = "Background analysis stopped; the last findings are still available." };
+        return new BackgroundAnalysisLoopResult
+        {
+            Running = false,
+            Note = "Background analysis stopped; the last findings are still available.",
+        };
     }
 
-    public async Task<object> RefreshAsync(CancellationToken cancellationToken = default)
+    public async Task<BackgroundAnalysisResult> RefreshAsync(CancellationToken cancellationToken = default)
     {
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory." };
+            return new BackgroundAnalysisRunResult
+            {
+                Error = "No C# solution could be auto-located from the working directory.",
+            };
 
         return await AnalyzeAsync(solution, cancellationToken);
     }
 
-    public object Status()
+    public BackgroundAnalysisResult Status()
     {
         var status = new BackgroundAnalysisStatus(
             _running,
@@ -124,22 +136,22 @@ public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
             _lastError,
             _inspectedSolution);
 
-        return new
+        return new BackgroundAnalysisStatusResult
         {
-            running = status.Running,
-            intervalSeconds = status.IntervalSeconds,
-            lastRunUtc = status.LastRunUtc,
-            lastRunMs = status.LastRunMs,
-            findings = status.Findings,
-            lastError = status.LastError,
-            inspectedSolution = status.InspectedSolution,
-            note = status.Running
+            Running = status.Running,
+            IntervalSeconds = status.IntervalSeconds,
+            LastRunUtc = status.LastRunUtc,
+            LastRunMs = status.LastRunMs,
+            Findings = status.Findings,
+            LastError = status.LastError,
+            InspectedSolution = status.InspectedSolution,
+            Note = status.Running
                 ? "The loop re-runs the packs when the loaded Solution instance changes. analysis_findings answers from the cache."
                 : "Not running: call background_analysis with action=start (or refresh for a single warm run).",
         };
     }
 
-    public object Findings(string? filePath, string? projectName, string? minSeverity, int maxResults)
+    public BackgroundAnalysisResult Findings(string? filePath, string? projectName, string? minSeverity, int maxResults)
     {
         var minimum = (minSeverity ?? "info").Trim().ToLowerInvariant() switch
         {
@@ -159,25 +171,23 @@ public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
             .ToList();
 
         var limit = Math.Clamp(maxResults < 1 ? 100 : maxResults, 1, 5000);
-        return new
+        return new BackgroundAnalysisFindingsResult
         {
-            cached = _lastRunTicks != 0,
-            lastRunUtc = _lastRunTicks == 0 ? null : new DateTimeOffset(_lastRunTicks, TimeSpan.Zero).ToString("u"),
-            total = query.Count,
-            bySeverity = _bySeverity.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
-            byInspection = _byInspection.OrderByDescending(pair => pair.Value).Take(15).ToDictionary(pair => pair.Key, pair => pair.Value),
-            findings = query.Take(limit).Select(finding => new
-            {
-                inspection = finding.InspectionId,
-                severity = finding.Severity,
-                message = finding.Message,
-                project = finding.Project,
-                file = finding.File,
+            Cached = _lastRunTicks != 0,
+            LastRunUtc = _lastRunTicks == 0 ? null : new DateTimeOffset(_lastRunTicks, TimeSpan.Zero).ToString("u"),
+            Total = query.Count,
+            BySeverity = _bySeverity.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
+            ByInspection = _byInspection.OrderByDescending(pair => pair.Value).Take(15).ToDictionary(pair => pair.Key, pair => pair.Value),
+            Findings = query.Take(limit).Select(finding => new BackgroundAnalysisFindingRow(
+                finding.InspectionId,
+                finding.Severity,
+                finding.Message,
+                finding.Project,
+                finding.File,
                 finding.Line,
-                finding.Column,
-            }).ToList(),
-            truncated = query.Count > limit,
-            note = _running
+                finding.Column)).ToList(),
+            Truncated = query.Count > limit,
+            Note = _running
                 ? "Served from the warm cache; it refreshes on its own when the solution changes."
                 : "Served from the last run; call background_analysis with action=refresh for a fresh one.",
         };
@@ -206,7 +216,7 @@ public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
         }
     }
 
-    private async Task<object> AnalyzeAsync(Solution solution, CancellationToken cancellationToken)
+    private async Task<BackgroundAnalysisRunResult> AnalyzeAsync(Solution solution, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
         try
@@ -233,22 +243,27 @@ public sealed class BackgroundAnalysisService : IBackgroundAnalysisService
             _lastRunMs = stopwatch.ElapsedMilliseconds;
             Interlocked.Exchange(ref _lastRunTicks, DateTimeOffset.UtcNow.UtcTicks);
 
-            return new
+            return new BackgroundAnalysisRunResult
             {
-                ran = true,
-                solution = report.Solution,
-                findings = report.Total,
-                bySeverity = _bySeverity.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
-                elapsedMs = _lastRunMs,
-                running = _running,
-                note = "Cached: analysis_findings answers from this run. inspect_code still runs a fresh, filtered inspection.",
+                Ran = true,
+                Solution = report.Solution,
+                Findings = report.Total,
+                BySeverity = _bySeverity.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
+                ElapsedMs = _lastRunMs,
+                Running = _running,
+                Note = "Cached: analysis_findings answers from this run. inspect_code still runs a fresh, filtered inspection.",
             };
         }
         catch (Exception exception)
         {
             _lastError = exception.Message;
             _lastRunMs = stopwatch.ElapsedMilliseconds;
-            return new { ran = false, error = exception.Message, elapsedMs = _lastRunMs };
+            return new BackgroundAnalysisRunResult
+            {
+                Ran = false,
+                Error = exception.Message,
+                ElapsedMs = _lastRunMs,
+            };
         }
     }
 
