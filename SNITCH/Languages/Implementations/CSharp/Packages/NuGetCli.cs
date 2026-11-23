@@ -10,9 +10,9 @@ public static class NuGetCli
     public sealed record Package(
         string Project, string Framework, string Id,
         string? Requested, string? Resolved, string? Latest,
-        bool Transitive, List<object> Vulnerabilities, List<string> DeprecationReasons);
+        bool Transitive, List<NuGetVulnerability> Vulnerabilities, List<string> DeprecationReasons);
 
-    public static async Task<(string? target, object? error)> ResolveTargetAsync(
+    public static async Task<(string? target, NuGetFailure? error)> ResolveTargetAsync(
         IRoslynWorkspace workspace, string? projectName)
     {
         var solution = await workspace.EnsureSolutionLoadedAsync();
@@ -22,8 +22,10 @@ public static class NuGetCli
             if (solution is null) return (null, NoSolution());
             var proj = solution.Projects.FirstOrDefault(p =>
                 string.Equals(p.Name, projectName, StringComparison.OrdinalIgnoreCase));
-            if (proj is null) return (null, new { error = $"Project '{projectName}' not found in the solution." });
-            if (proj.FilePath is null) return (null, new { error = $"Project '{projectName}' has no file path on disk." });
+            if (proj is null)
+                return (null, new NuGetFailure { Error = $"Project '{projectName}' not found in the solution." });
+            if (proj.FilePath is null)
+                return (null, new NuGetFailure { Error = $"Project '{projectName}' has no file path on disk." });
             return (proj.FilePath, null);
         }
 
@@ -32,12 +34,12 @@ public static class NuGetCli
         return (sln, null);
     }
 
-    public static object NoSolution() => new
+    public static NuGetFailure NoSolution() => new()
     {
-        error = "No C# solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx."
+        Error = "No C# solution could be auto-located from the working directory. Call load_solution with an explicit path to the .sln/.slnx.",
     };
 
-    public static async Task<(List<Package>? packages, object? error)> ListAsync(
+    public static async Task<(List<Package>? packages, NuGetFailure? error)> ListAsync(
         string target, string extraFlags, int timeoutSeconds)
     {
         var args = $"list \"{target}\" package {extraFlags} --format json".Replace("  ", " ").Trim();
@@ -46,19 +48,32 @@ public static class NuGetCli
         var (exitCode, timedOut, stdout, stderr, _) = await ProcessRunner.RunAsync("dotnet", args, dir, timeoutSeconds);
 
         if (timedOut)
-            return (null, new { error = $"'dotnet list package' timed out after {timeoutSeconds}s (slow NuGet feed?). Command: dotnet {args}" });
+            return (null, new NuGetFailure
+            {
+                Error = $"'dotnet list package' timed out after {timeoutSeconds}s (slow NuGet feed?). Command: dotnet {args}",
+                Command = $"dotnet {args}",
+            });
 
         var jsonStart = stdout.IndexOf('{');
         if (jsonStart < 0)
-            return (null, new
+            return (null, new NuGetFailure
             {
-                error = "dotnet returned no JSON. The project may need restoring first — run build_project (or 'dotnet restore').",
-                exitCode,
-                output = ProcessRunner.Truncate(string.IsNullOrWhiteSpace(stderr) ? stdout : stdout + "\n" + stderr, 2000),
+                Error = "dotnet returned no JSON. The project may need restoring first — run build_project (or 'dotnet restore').",
+                ExitCode = exitCode,
+                Output = ProcessRunner.Truncate(string.IsNullOrWhiteSpace(stderr) ? stdout : stdout + "\n" + stderr, 2000),
+                Command = $"dotnet {args}",
             });
 
         try { return (Parse(stdout[jsonStart..]), null); }
-        catch (Exception ex) { return (null, new { error = $"Failed to parse dotnet output: {ex.Message}", output = ProcessRunner.Truncate(stdout, 2000) }); }
+        catch (Exception ex)
+        {
+            return (null, new NuGetFailure
+            {
+                Error = $"Failed to parse dotnet output: {ex.Message}",
+                Output = ProcessRunner.Truncate(stdout, 2000),
+                Command = $"dotnet {args}",
+            });
+        }
     }
 
     private static List<Package> Parse(string json)
@@ -88,14 +103,12 @@ public static class NuGetCli
                     {
                         string? S(string n) => p.TryGetProperty(n, out var v) ? v.GetString() : null;
 
-                        var vulns = new List<object>();
+                        var vulns = new List<NuGetVulnerability>();
                         if (p.TryGetProperty("vulnerabilities", out var va) && va.ValueKind == JsonValueKind.Array)
                             foreach (var v in va.EnumerateArray())
-                                vulns.Add(new
-                                {
-                                    severity    = v.TryGetProperty("severity", out var sv) ? sv.GetString() : null,
-                                    advisoryUrl = v.TryGetProperty("advisoryurl", out var au) ? au.GetString() : null,
-                                });
+                                vulns.Add(new NuGetVulnerability(
+                                    v.TryGetProperty("severity", out var sv) ? sv.GetString() : null,
+                                    v.TryGetProperty("advisoryurl", out var au) ? au.GetString() : null));
 
                         var deps = new List<string>();
                         if (p.TryGetProperty("deprecationReasons", out var da) && da.ValueKind == JsonValueKind.Array)

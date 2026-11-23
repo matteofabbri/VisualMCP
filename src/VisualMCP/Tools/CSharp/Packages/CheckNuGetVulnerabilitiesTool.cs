@@ -13,7 +13,7 @@ public static class CheckNuGetVulnerabilitiesTool
         "per project. Includes transitive dependencies by default, since most advisories hit indirect " +
         "packages. Use this to triage supply-chain risk. Queries the NuGet/GitHub advisory feed, so it " +
         "needs network access and a restored project. The solution auto-loads on first use.")]
-    public static Task<object> CheckNuGetVulnerabilities(
+    public static Task<NuGetResult> CheckNuGetVulnerabilities(
         INuGetPackagesService nuget,
         [Description("Optional: restrict to a single project by name. Omit for the whole solution.")] string? projectName = null,
         [Description("Also scan transitive (indirect) dependencies (default: true).")] bool includeTransitive = true,

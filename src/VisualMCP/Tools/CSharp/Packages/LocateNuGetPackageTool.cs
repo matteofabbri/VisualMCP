@@ -12,7 +12,7 @@ public static class LocateNuGetPackageTool
         "assemblies: the install path, the available cached versions, and — for a given version — the DLLs " +
         "grouped by target framework (lib/<tfm>). Use this INSTEAD OF a shell 'find/ls' over the NuGet cache " +
         "to find where a package's .dll lives. Read-only.")]
-    public static object LocateNuGetPackage(
+    public static NuGetResult LocateNuGetPackage(
         INuGetPackagesService nuget,
         [Description("The package id, e.g. 'Microsoft.FASTER.Core'.")] string packageId,
         [Description("Optional: a specific version (e.g. '2.6.5'). Omit to list the cached versions.")] string? version = null)

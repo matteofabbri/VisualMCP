@@ -12,7 +12,7 @@ public static class CheckNuGetUpdatesTool
         "reports each outdated package with its resolved version and the latest available version, per " +
         "project. Use this to plan dependency upgrades. Queries the NuGet feed, so it needs network access " +
         "and a restored project. The solution auto-loads on first use.")]
-    public static Task<object> CheckNuGetUpdates(
+    public static Task<NuGetResult> CheckNuGetUpdates(
         INuGetPackagesService nuget,
         [Description("Optional: restrict to a single project by name. Omit for the whole solution.")] string? projectName = null,
         [Description("Include pre-release versions as upgrade candidates (default: false).")] bool includePrerelease = false,

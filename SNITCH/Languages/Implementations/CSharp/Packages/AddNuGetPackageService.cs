@@ -5,7 +5,7 @@ namespace Snitch.Languages.CSharp.Packages;
 
 public interface IAddNuGetPackageService
 {
-    Task<object> RunAsync(string project, string packageId, string? version, bool prerelease, int timeoutSeconds);
+    Task<NuGetResult> RunAsync(string project, string packageId, string? version, bool prerelease, int timeoutSeconds);
 }
 
 public sealed class AddNuGetPackageService : IAddNuGetPackageService
@@ -13,10 +13,13 @@ public sealed class AddNuGetPackageService : IAddNuGetPackageService
     private readonly IRoslynWorkspace _workspace;
     public AddNuGetPackageService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    public async Task<object> RunAsync(string project, string packageId, string? version, bool prerelease, int timeoutSeconds)
+    public async Task<NuGetResult> RunAsync(string project, string packageId, string? version, bool prerelease,
+        int timeoutSeconds)
     {
-        if (string.IsNullOrWhiteSpace(project)) return new { error = "A project name or .csproj path is required." };
-        if (string.IsNullOrWhiteSpace(packageId)) return new { error = "A package id is required." };
+        if (string.IsNullOrWhiteSpace(project))
+            return new NuGetFailure { Error = "A project name or .csproj path is required." };
+        if (string.IsNullOrWhiteSpace(packageId))
+            return new NuGetFailure { Error = "A package id is required." };
 
         // Resolve the project to a .csproj path: by solution project name, or a direct path.
         string? csproj = null;
@@ -29,7 +32,10 @@ public sealed class AddNuGetPackageService : IAddNuGetPackageService
         }
         if (csproj is null && File.Exists(project)) csproj = Path.GetFullPath(project);
         if (csproj is null)
-            return new { error = $"Project '{project}' not found (not a solution project name nor an existing .csproj path)." };
+            return new NuGetFailure
+            {
+                Error = $"Project '{project}' not found (not a solution project name nor an existing .csproj path).",
+            };
 
         var dir = Path.GetDirectoryName(csproj)!;
         var args = $"add \"{csproj}\" package {packageId}"
@@ -37,26 +43,36 @@ public sealed class AddNuGetPackageService : IAddNuGetPackageService
             + (prerelease ? " --prerelease" : "");
 
         var (exitCode, timedOut, stdout, stderr, _) = await ProcessRunner.RunAsync("dotnet", args, dir, timeoutSeconds);
-        if (timedOut) return new { error = $"dotnet add package timed out after {timeoutSeconds}s.", command = $"dotnet {args}" };
+        if (timedOut)
+            return new NuGetFailure
+            {
+                Error = $"dotnet add package timed out after {timeoutSeconds}s.",
+                Command = $"dotnet {args}",
+            };
 
         var combined = (stdout + "\n" + stderr).Trim();
         if (exitCode != 0)
-            return new { error = $"dotnet add package failed (exit {exitCode}).", command = $"dotnet {args}", output = ProcessRunner.Truncate(combined, 3000) };
+            return new NuGetFailure
+            {
+                Error = $"dotnet add package failed (exit {exitCode}).",
+                Command = $"dotnet {args}",
+                Output = ProcessRunner.Truncate(combined, 3000),
+            };
 
         // Refresh the workspace so later tools see the new reference.
         if (solution is not null && svc.LoadedSolutionPath is { } sln)
             try { await svc.LoadSolutionAsync(sln); } catch { }
 
-        return new
+        return new NuGetAddResult
         {
-            project = Path.GetFileNameWithoutExtension(csproj),
-            csproj,
-            packageId,
-            version = string.IsNullOrWhiteSpace(version) ? "(latest)" : version,
-            prerelease,
-            succeeded = true,
-            command = $"dotnet {args}",
-            output = ProcessRunner.Truncate(combined, 3000),
+            Project = Path.GetFileNameWithoutExtension(csproj),
+            Csproj = csproj,
+            PackageId = packageId,
+            Version = string.IsNullOrWhiteSpace(version) ? "(latest)" : version,
+            Prerelease = prerelease,
+            Succeeded = true,
+            Command = $"dotnet {args}",
+            Output = ProcessRunner.Truncate(combined, 3000),
         };
     }
 }

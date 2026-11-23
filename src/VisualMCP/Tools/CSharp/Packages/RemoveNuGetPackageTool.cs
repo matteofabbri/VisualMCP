@@ -11,7 +11,7 @@ public static class RemoveNuGetPackageTool
         "Remove a NuGet package reference from a project via 'dotnet remove package', then reload the " +
         "workspace. Use this INSTEAD OF a shell 'dotnet remove package'. Identify the project by its " +
         "solution name or a .csproj path.")]
-    public static Task<object> RemoveNuGetPackage(
+    public static Task<NuGetResult> RemoveNuGetPackage(
         INuGetManageService nuget,
         [Description("Project to remove the package from: a solution project name or a path to the .csproj.")] string project,
         [Description("The NuGet package id to remove.")] string packageId,

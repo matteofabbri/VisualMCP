@@ -11,7 +11,7 @@ public static class UpdateNuGetPackageTool
         "Update a NuGet package in a project to a newer version (or the latest stable) via 'dotnet add " +
         "package', then reload the workspace. Omit version to go to the latest. Use this INSTEAD OF a shell " +
         "command. Pair with check_nuget_updates to see what's outdated.")]
-    public static Task<object> UpdateNuGetPackage(
+    public static Task<NuGetResult> UpdateNuGetPackage(
         INuGetManageService nuget,
         [Description("Project: a solution project name or a path to the .csproj.")] string project,
         [Description("The NuGet package id to update.")] string packageId,

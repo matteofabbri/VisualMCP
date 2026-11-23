@@ -14,7 +14,7 @@ public static class ListNuGetPackagesTool
         "it reflects the real restored graph from 'dotnet list package'. Set includeTransitive=true to " +
         "also list indirect dependencies. The solution auto-loads on first use; the project must be restored " +
         "(run build_project once if it reports it needs restoring).")]
-    public static Task<object> ListNuGetPackages(
+    public static Task<NuGetResult> ListNuGetPackages(
         INuGetPackagesService nuget,
         [Description("Optional: restrict to a single project by name. Omit for the whole solution.")] string? projectName = null,
         [Description("Also include transitive (indirect) packages (default: false).")] bool includeTransitive = false,

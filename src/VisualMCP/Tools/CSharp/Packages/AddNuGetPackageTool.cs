@@ -11,7 +11,7 @@ public static class AddNuGetPackageTool
         "Add a NuGet package to a project via 'dotnet add package' and restore, then reload the workspace " +
         "so later tools see the new reference. Use this INSTEAD OF a shell 'dotnet add package'. Identify " +
         "the project by its solution name or a .csproj path.")]
-    public static Task<object> AddNuGetPackage(
+    public static Task<NuGetResult> AddNuGetPackage(
         IAddNuGetPackageService add,
         [Description("Project to add the package to: a solution project name or a path to the .csproj.")] string project,
         [Description("The NuGet package id, e.g. 'OpenCvSharp4'.")] string packageId,

@@ -12,7 +12,7 @@ public static class UnifyNuGetVersionTool
         "references it (top-level), via 'dotnet add package --version', then reload the workspace. Use " +
         "list_nuget_packages first to see the conflict and pick the target version. Review with git_diff " +
         "and rebuild afterwards.")]
-    public static Task<object> UnifyNuGetVersion(
+    public static Task<NuGetResult> UnifyNuGetVersion(
         INuGetManageService nuget,
         [Description("The NuGet package id whose version to unify.")] string packageId,
         [Description("The single version to set everywhere, e.g. '13.0.3'.")] string version,
