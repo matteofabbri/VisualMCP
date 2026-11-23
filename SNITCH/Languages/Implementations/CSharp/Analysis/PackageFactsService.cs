@@ -13,12 +13,12 @@ namespace Snitch.Languages.CSharp.Analysis;
 public interface IPackageFactsService
 {
     /// <summary>Re-reads every project's resolved packages into the store.</summary>
-    Task<object> RefreshAsync(string? projectName = null, CancellationToken cancellationToken = default);
+    Task<PackageFactsResult> RefreshAsync(string? projectName = null, CancellationToken cancellationToken = default);
 
-    object List(string? project = null, string? id = null, bool directOnly = false, int limit = 500);
+    PackageFactsResult List(string? project = null, string? id = null, bool directOnly = false, int limit = 500);
 
     /// <summary>The edges that pull a package in, or that a package pulls.</summary>
-    object Dependencies(string? project = null, string? packageId = null, int limit = 500);
+    PackageFactsResult Dependencies(string? project = null, string? packageId = null, int limit = 500);
 }
 
 public sealed class PackageFactsService : IPackageFactsService
@@ -32,23 +32,34 @@ public sealed class PackageFactsService : IPackageFactsService
         _store = store;
     }
 
-    public async Task<object> RefreshAsync(string? projectName = null, CancellationToken cancellationToken = default)
+    public async Task<PackageFactsResult> RefreshAsync(string? projectName = null,
+        CancellationToken cancellationToken = default)
     {
         if (_store.EnsureDatabase() is null)
-            return new { error = "No solution is loaded, so there is no store for the package facts. Call load_solution first." };
+            return new PackageFactsFailure
+            {
+                Error = "No solution is loaded, so there is no store for the package facts. Call load_solution first.",
+            };
 
         var solution = await _workspace.EnsureSolutionLoadedAsync(cancellationToken);
         if (solution is null)
-            return new { error = "No C# solution could be auto-located from the working directory. Call load_solution first." };
+            return new PackageFactsFailure
+            {
+                Error = "No C# solution could be auto-located from the working directory. Call load_solution first.",
+            };
 
         var projects = solution.Projects
             .Where(project => projectName is null || project.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (projectName is not null && projects.Count == 0)
-            return new { error = $"No project '{projectName}'.", projects = solution.Projects.Select(p => p.Name).ToList() };
+            return new PackageFactsFailure
+            {
+                Error = $"No project '{projectName}'.",
+                Projects = solution.Projects.Select(p => p.Name).ToList(),
+            };
 
-        var read = new List<object>();
+        var read = new List<PackageFactsProjectRow>();
         var missing = new List<string>();
 
         foreach (var project in projects)
@@ -65,14 +76,12 @@ public sealed class PackageFactsService : IPackageFactsService
                 var (facts, edges) = await ReadAsync(project.Name, assetsPath, cancellationToken);
                 _store.ReplacePackages(project.Name, facts);
                 _store.ReplacePackageDependencies(project.Name, edges);
-                read.Add(new
-                {
-                    project = project.Name,
-                    frameworks = facts.Select(fact => fact.Tfm).Distinct().Count(),
-                    packages = facts.Select(fact => fact.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                    direct = facts.Where(fact => fact.Direct).Select(fact => fact.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                    edges = edges.Count,
-                });
+                read.Add(new PackageFactsProjectRow(
+                    project.Name,
+                    facts.Select(fact => fact.Tfm).Distinct().Count(),
+                    facts.Select(fact => fact.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    facts.Where(fact => fact.Direct).Select(fact => fact.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    edges.Count));
             }
             catch (Exception ex)
             {
@@ -80,21 +89,24 @@ public sealed class PackageFactsService : IPackageFactsService
             }
         }
 
-        return new
+        return new PackageFactsRefreshResult
         {
-            projects = read,
-            skipped = missing,
-            stored = _store.PackageCount(),
-            note = missing.Count > 0
+            Projects = read,
+            Skipped = missing,
+            Stored = _store.PackageCount(),
+            Note = missing.Count > 0
                 ? "A project without obj/project.assets.json has not been restored: build it once and refresh again."
                 : null,
         };
     }
 
-    public object List(string? project = null, string? id = null, bool directOnly = false, int limit = 500)
+    public PackageFactsResult List(string? project = null, string? id = null, bool directOnly = false, int limit = 500)
     {
         if (_store.DatabasePath is null && _store.EnsureDatabase() is null)
-            return new { error = "No solution is loaded, so there are no package facts. Call load_solution first." };
+            return new PackageFactsFailure
+            {
+                Error = "No solution is loaded, so there are no package facts. Call load_solution first.",
+            };
 
         var facts = _store.Packages(project, 20_000);
         if (!string.IsNullOrWhiteSpace(id))
@@ -102,43 +114,42 @@ public sealed class PackageFactsService : IPackageFactsService
         if (directOnly)
             facts = facts.Where(fact => fact.Direct).ToList();
 
-        return new
+        return new PackageFactsListResult
         {
-            count = facts.Count,
-            returned = Math.Min(limit, facts.Count),
-            packages = facts
+            Count = facts.Count,
+            Returned = Math.Min(limit, facts.Count),
+            Packages = facts
                 .GroupBy(fact => new { fact.Project, fact.Id, fact.Version })
-                .Select(group => new
-                {
-                    project = group.Key.Project,
-                    id = group.Key.Id,
-                    version = group.Key.Version,
-                    direct = group.Any(fact => fact.Direct),
-                    frameworks = group.Select(fact => fact.Tfm).Distinct().ToList(),
-                })
+                .Select(group => new PackageFactRow(
+                    group.Key.Project,
+                    group.Key.Id,
+                    group.Key.Version,
+                    group.Any(fact => fact.Direct),
+                    group.Select(fact => fact.Tfm).Distinct().ToList()))
                 .Take(limit)
                 .ToList(),
-            note = "Resolved versions, per target framework: this is what the build restores, not what the csproj asks for.",
+            Note = "Resolved versions, per target framework: this is what the build restores, not what the csproj asks for.",
         };
     }
 
-    public object Dependencies(string? project = null, string? packageId = null, int limit = 500)
+    public PackageFactsResult Dependencies(string? project = null, string? packageId = null, int limit = 500)
     {
         if (_store.DatabasePath is null && _store.EnsureDatabase() is null)
-            return new { error = "No solution is loaded, so there are no package facts. Call load_solution first." };
+            return new PackageFactsFailure
+            {
+                Error = "No solution is loaded, so there are no package facts. Call load_solution first.",
+            };
 
         var edges = _store.PackageDependencies(project, packageId, limit);
-        return new
+        return new PackageDependenciesResult
         {
-            count = edges.Count,
-            dependencies = edges.Select(edge => new
-            {
-                project = edge.Project,
-                parent = $"{edge.ParentId} {edge.ParentVersion}",
-                framework = edge.Tfm,
-                child = $"{edge.ChildId} {edge.ChildVersion}".TrimEnd(),
-            }).ToList(),
-            note = "With packageId, these are the packages that pull it in; without, the whole resolved graph (paged).",
+            Count = edges.Count,
+            Dependencies = edges.Select(edge => new PackageDependencyRow(
+                edge.Project,
+                $"{edge.ParentId} {edge.ParentVersion}",
+                edge.Tfm,
+                $"{edge.ChildId} {edge.ChildVersion}".TrimEnd())).ToList(),
+            Note = "With packageId, these are the packages that pull it in; without, the whole resolved graph (paged).",
         };
     }
 

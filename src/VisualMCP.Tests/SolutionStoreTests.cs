@@ -40,11 +40,11 @@ public sealed class SolutionStoreTests
         using var store = new VisualMcpStore(workspace);
         var packages = new PackageFactsService(workspace, store);
 
-        var refresh = ResultAssert.Json(await packages.RefreshAsync());
+        var refresh = ResultAssert.Wire(await packages.RefreshAsync());
         Assert.Equal(2, store.PackageCount());
         Assert.Empty(refresh.GetProperty("skipped").EnumerateArray());
 
-        var list = ResultAssert.Json(packages.List());
+        var list = ResultAssert.Wire(packages.List());
         var newtonsoft = list.GetProperty("packages").EnumerateArray()
             .Single(entry => entry.GetProperty("id").GetString() == "Newtonsoft.Json");
         Assert.True(newtonsoft.GetProperty("direct").GetBoolean());
@@ -53,7 +53,7 @@ public sealed class SolutionStoreTests
             .Single(entry => entry.GetProperty("id").GetString() == "System.Text.Json");
         Assert.False(transitive.GetProperty("direct").GetBoolean());
 
-        var edges = ResultAssert.Json(packages.Dependencies(packageId: "System.Text.Json"));
+        var edges = ResultAssert.Wire(packages.Dependencies(packageId: "System.Text.Json"));
         var edge = edges.GetProperty("dependencies")[0];
         Assert.StartsWith("Newtonsoft.Json", edge.GetProperty("parent").GetString());
         Assert.StartsWith("System.Text.Json", edge.GetProperty("child").GetString());
@@ -66,7 +66,7 @@ public sealed class SolutionStoreTests
         using var store = new VisualMcpStore(workspace);
         var packages = new PackageFactsService(workspace, store);
 
-        var refresh = ResultAssert.Json(await packages.RefreshAsync());
+        var refresh = ResultAssert.Wire(await packages.RefreshAsync());
 
         Assert.Single(refresh.GetProperty("skipped").EnumerateArray());
         Assert.Contains("obj/project.assets.json", refresh.GetProperty("note").GetString());

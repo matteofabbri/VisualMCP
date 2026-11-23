@@ -14,7 +14,7 @@ public static class PackageFactsTool
         "version and frameworks (filter by project, id substring, direct only); action=dependencies shows the edges, or " +
         "with packageId the packages that pull it in. These are the resolved versions, i.e. what the compiler sees, not " +
         "what the csproj asks for.")]
-    public static Task<object> PackageFacts(
+    public static Task<PackageFactsResult> PackageFacts(
         IPackageFactsService packages,
         [Description("refresh | list | dependencies (default: list).")] string action = "list",
         [Description("Only this project.")] string? project = null,
@@ -28,7 +28,10 @@ public static class PackageFactsTool
             "refresh" => packages.RefreshAsync(project, cancellationToken),
             "list" => Task.FromResult(packages.List(project, packageId, directOnly, limit)),
             "dependencies" => Task.FromResult(packages.Dependencies(project, packageId, limit)),
-            _ => Task.FromResult<object>(new { error = "action must be refresh, list or dependencies." }),
+            _ => Task.FromResult<PackageFactsResult>(new PackageFactsFailure
+            {
+                Error = "action must be refresh, list or dependencies.",
+            }),
         };
     }
 }
