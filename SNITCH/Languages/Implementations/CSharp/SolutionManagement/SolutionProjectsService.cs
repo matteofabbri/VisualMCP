@@ -6,8 +6,8 @@ namespace Snitch.Languages.CSharp.SolutionManagement;
 /// <summary>Adds/removes projects to/from a solution via the dotnet CLI.</summary>
 public interface ISolutionProjectsService
 {
-    Task<object> AddAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds);
-    Task<object> RemoveAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds);
+    Task<SolutionProjectsResult> AddAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds);
+    Task<SolutionProjectsResult> RemoveAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds);
 }
 
 public sealed class SolutionProjectsService : ISolutionProjectsService
@@ -15,11 +15,12 @@ public sealed class SolutionProjectsService : ISolutionProjectsService
     private readonly IRoslynWorkspace _workspace;
     public SolutionProjectsService(IRoslynWorkspace workspace) => _workspace = workspace;
 
-    private async Task<(string? sln, object? error)> ResolveSlnAsync(string? solutionPath)
+    private async Task<(string? sln, SolutionProjectsResult? error)> ResolveSlnAsync(string? solutionPath)
     {
         if (!string.IsNullOrWhiteSpace(solutionPath))
         {
-            if (!File.Exists(solutionPath)) return (null, new { error = $"Solution file not found: {solutionPath}" });
+            if (!File.Exists(solutionPath))
+                return (null, new SolutionProjectsResult { Error = $"Solution file not found: {solutionPath}" });
             return (Path.GetFullPath(solutionPath), null);
         }
 
@@ -27,7 +28,10 @@ public sealed class SolutionProjectsService : ISolutionProjectsService
         await svc.EnsureSolutionLoadedAsync();
         var sln = svc.LoadedSolutionPath;
         if (sln is null)
-            return (null, new { error = "No solution loaded or auto-located. Pass solutionPath, or open a .sln/.slnx first." });
+            return (null, new SolutionProjectsResult
+            {
+                Error = "No solution loaded or auto-located. Pass solutionPath, or open a .sln/.slnx first.",
+            });
         return (sln, null);
     }
 
@@ -48,43 +52,48 @@ public sealed class SolutionProjectsService : ISolutionProjectsService
         try { await _workspace.LoadSolutionAsync(sln); } catch { /* best-effort */ }
     }
 
-    public async Task<object> AddAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds)
+    public async Task<SolutionProjectsResult> AddAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds)
     {
         if (projectPaths is null || projectPaths.Length == 0)
-            return new { error = "Provide at least one .csproj path to add." };
+            return new SolutionProjectsResult { Error = "Provide at least one .csproj path to add." };
 
         var (sln, error) = await ResolveSlnAsync(solutionPath);
         if (error is not null) return error;
 
         var missing = projectPaths.Where(p => !File.Exists(p)).ToList();
         if (missing.Count > 0)
-            return new { error = $"Project file(s) not found: {string.Join(", ", missing)}" };
+            return new SolutionProjectsResult { Error = $"Project file(s) not found: {string.Join(", ", missing)}" };
 
         var dir = Path.GetDirectoryName(sln!)!;
         var args = $"sln \"{sln}\" add " + string.Join(" ", projectPaths.Select(p => $"\"{p}\""));
 
         var (exitCode, timedOut, stdout, stderr, _) = await ProcessRunner.RunAsync("dotnet", args, dir, timeoutSeconds);
-        if (timedOut) return new { error = "dotnet sln add timed out." };
+        if (timedOut) return new SolutionProjectsResult { Error = "dotnet sln add timed out." };
         if (exitCode != 0)
-            return new { error = $"dotnet sln add failed: {stderr.Trim()}", output = ProcessRunner.Truncate(stdout, 2000), command = $"dotnet {args}" };
+            return new SolutionProjectsResult
+            {
+                Error = $"dotnet sln add failed: {stderr.Trim()}",
+                Output = ProcessRunner.Truncate(stdout, 2000),
+                Command = $"dotnet {args}",
+            };
 
         await ReloadAsync(sln!);
         var projects = await ListProjectsAsync(sln!);
 
-        return new
+        return new SolutionProjectsResult
         {
-            solution = Path.GetFileName(sln),
-            added = projectPaths,
-            projectCount = projects.Count,
-            projects,
-            output = ProcessRunner.Truncate(stdout.Trim(), 2000),
+            Solution = Path.GetFileName(sln),
+            Added = projectPaths.ToList(),
+            ProjectCount = projects.Count,
+            Projects = projects,
+            Output = ProcessRunner.Truncate(stdout.Trim(), 2000),
         };
     }
 
-    public async Task<object> RemoveAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds)
+    public async Task<SolutionProjectsResult> RemoveAsync(string[] projectPaths, string? solutionPath, int timeoutSeconds)
     {
         if (projectPaths is null || projectPaths.Length == 0)
-            return new { error = "Provide at least one .csproj path to remove." };
+            return new SolutionProjectsResult { Error = "Provide at least one .csproj path to remove." };
 
         var (sln, error) = await ResolveSlnAsync(solutionPath);
         if (error is not null) return error;
@@ -93,20 +102,25 @@ public sealed class SolutionProjectsService : ISolutionProjectsService
         var args = $"sln \"{sln}\" remove " + string.Join(" ", projectPaths.Select(p => $"\"{p}\""));
 
         var (exitCode, timedOut, stdout, stderr, _) = await ProcessRunner.RunAsync("dotnet", args, dir, timeoutSeconds);
-        if (timedOut) return new { error = "dotnet sln remove timed out." };
+        if (timedOut) return new SolutionProjectsResult { Error = "dotnet sln remove timed out." };
         if (exitCode != 0)
-            return new { error = $"dotnet sln remove failed: {stderr.Trim()}", output = ProcessRunner.Truncate(stdout, 2000), command = $"dotnet {args}" };
+            return new SolutionProjectsResult
+            {
+                Error = $"dotnet sln remove failed: {stderr.Trim()}",
+                Output = ProcessRunner.Truncate(stdout, 2000),
+                Command = $"dotnet {args}",
+            };
 
         await ReloadAsync(sln!);
         var projects = await ListProjectsAsync(sln!);
 
-        return new
+        return new SolutionProjectsResult
         {
-            solution = Path.GetFileName(sln),
-            removed = projectPaths,
-            projectCount = projects.Count,
-            projects,
-            output = ProcessRunner.Truncate(stdout.Trim(), 2000),
+            Solution = Path.GetFileName(sln),
+            Removed = projectPaths.ToList(),
+            ProjectCount = projects.Count,
+            Projects = projects,
+            Output = ProcessRunner.Truncate(stdout.Trim(), 2000),
         };
     }
 }

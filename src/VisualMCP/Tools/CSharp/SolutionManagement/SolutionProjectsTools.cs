@@ -11,7 +11,7 @@ public static class AddProjectsToSolutionTool
         "Add one or more .csproj projects to a solution (.sln/.slnx) via 'dotnet sln add', then reload the " +
         "workspace so later tools see them. Use this INSTEAD OF a shell 'dotnet sln add'. Targets the loaded " +
         "solution unless solutionPath is given.")]
-    public static Task<object> AddProjectsToSolution(
+    public static Task<SolutionProjectsResult> AddProjectsToSolution(
         ISolutionProjectsService sln,
         [Description("Paths to the .csproj files to add.")] string[] projectPaths,
         [Description("Optional: the .sln/.slnx to modify. Defaults to the loaded solution.")] string? solutionPath = null,
@@ -26,7 +26,7 @@ public static class RemoveProjectsFromSolutionTool
         "Remove one or more projects from a solution (.sln/.slnx) via 'dotnet sln remove' (this only " +
         "detaches them from the solution; it does NOT delete the project files), then reload the workspace. " +
         "Targets the loaded solution unless solutionPath is given.")]
-    public static Task<object> RemoveProjectsFromSolution(
+    public static Task<SolutionProjectsResult> RemoveProjectsFromSolution(
         ISolutionProjectsService sln,
         [Description("Paths to the .csproj files to remove from the solution.")] string[] projectPaths,
         [Description("Optional: the .sln/.slnx to modify. Defaults to the loaded solution.")] string? solutionPath = null,
