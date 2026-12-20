@@ -29,8 +29,19 @@ public interface IGitService
     /// <paramref name="paths"/> wins when both are given. With neither, what is staged is what commits.
     /// </summary>
     Task<GitCommitResult> CommitAsync(string message, bool stageAll, bool allowEmpty, string? repoPath, string[]? paths = null);
-    Task<GitSquashResult> SquashAsync(int count, string message, string? repoPath);
-    Task<GitCommitResult> AmendAsync(string message, string? repoPath);
+    /// <summary>
+    /// Fold the last <paramref name="count"/> commits into one. With a staging option the working changes
+    /// it names are staged and folded in too; without one a dirty tree is refused.
+    /// </summary>
+    Task<GitSquashResult> SquashAsync(int count, string message, string? repoPath,
+        string[]? paths = null, bool stageAll = false, bool stageTracked = false);
+
+    /// <summary>
+    /// Amend the last commit. A null or empty <paramref name="message"/> keeps the current one (--no-edit);
+    /// the staging options add working changes to the commit in the same call.
+    /// </summary>
+    Task<GitCommitResult> AmendAsync(string? message, string? repoPath,
+        string[]? paths = null, bool stageAll = false, bool stageTracked = false);
 
     // branches
     Task<GitBranchWriteResult> CreateBranchAsync(string name, bool checkout, string? startPoint, string? repoPath);
@@ -361,19 +372,8 @@ public sealed class GitService : IGitService
         var (repoDir, error) = await ResolveAsync(repoPath);
         if (error is not null) return GitCommitResult.FromError(error.Message);
 
-        var selected = paths?.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray() ?? [];
-        if (selected.Length > 0)
-        {
-            var addArgs = "add -- " + string.Join(" ", selected.Select(Q));
-            var (addExit, addTimedOut, _, addErr, _) = await GitCli.RunAsync(repoDir!, addArgs, 30);
-            if (addTimedOut) return new GitCommitResult { Error = "git add timed out." };
-            if (addExit != 0) return new GitCommitResult { Error = $"git add failed: {addErr.Trim()}", Command = $"git {addArgs}" };
-        }
-        else if (stageAll)
-        {
-            var (addExit, _, _, addErr, _) = await GitCli.RunAsync(repoDir!, "add -A", 30);
-            if (addExit != 0) return new GitCommitResult { Error = $"git add -A failed: {addErr.Trim()}" };
-        }
+        var (stageError, stageCommand) = await StageAsync(repoDir!, paths, stageAll, stageTracked: false);
+        if (stageError is not null) return new GitCommitResult { Error = stageError, Command = stageCommand };
 
         var (stagedCheck, _, _, _, _) = await GitCli.RunAsync(repoDir!, "diff --cached --quiet", 30);
         if (stagedCheck == 0 && !allowEmpty)
@@ -385,25 +385,44 @@ public sealed class GitService : IGitService
         return await CommitWithMessageAsync(repoDir!, message, allowEmpty, amend: false);
     }
 
-    /// <summary>Reword the last commit: the message changes, the tree does not.</summary>
-    public async Task<GitCommitResult> AmendAsync(string message, string? repoPath)
+    /// <summary>
+    /// Amend the last commit: a new message, the working changes named by the staging options, or both.
+    /// With neither there is nothing to do and the call is refused rather than rewriting HEAD for nothing.
+    /// </summary>
+    public async Task<GitCommitResult> AmendAsync(string? message, string? repoPath,
+        string[]? paths = null, bool stageAll = false, bool stageTracked = false)
     {
-        if (string.IsNullOrWhiteSpace(message)) return new GitCommitResult { Error = "A commit message is required." };
-
         var (repoDir, error) = await ResolveAsync(repoPath);
         if (error is not null) return GitCommitResult.FromError(error.Message);
 
         if (await CountAsync(repoDir!, "HEAD") == 0)
             return new GitCommitResult { Error = "The repository has no commits yet: nothing to amend." };
 
-        return await CommitWithMessageAsync(repoDir!, message, allowEmpty: false, amend: true);
+        var (stageError, stageCommand) = await StageAsync(repoDir!, paths, stageAll, stageTracked);
+        if (stageError is not null) return new GitCommitResult { Error = stageError, Command = stageCommand };
+
+        var keepMessage = string.IsNullOrWhiteSpace(message);
+        if (keepMessage)
+        {
+            var (stagedCheck, _, _, _, _) = await GitCli.RunAsync(repoDir!, "diff --cached --quiet", 30);
+            if (stagedCheck == 0)
+                return new GitCommitResult
+                {
+                    Error = "Nothing to amend: no message was given and nothing is staged. Pass a message to reword, " +
+                            "or paths=[...] / stageTracked=true / stageAll=true to add changes.",
+                };
+            return await CommitWithMessageAsync(repoDir!, null, allowEmpty: false, amend: true);
+        }
+
+        return await CommitWithMessageAsync(repoDir!, message!, allowEmpty: false, amend: true);
     }
 
     /// <summary>
     /// Fold the last <paramref name="count"/> commits into one with a new message. Refused on a dirty
     /// tree: with staged changes present they would be swallowed by the new commit.
     /// </summary>
-    public async Task<GitSquashResult> SquashAsync(int count, string message, string? repoPath)
+    public async Task<GitSquashResult> SquashAsync(int count, string message, string? repoPath,
+        string[]? paths = null, bool stageAll = false, bool stageTracked = false)
     {
         if (count < 2) return new GitSquashResult { Error = "count must be at least 2: squashing one commit would only reword it (use git_amend)." };
         if (string.IsNullOrWhiteSpace(message)) return new GitSquashResult { Error = "A commit message is required." };
@@ -411,14 +430,22 @@ public sealed class GitService : IGitService
         var (repoDir, error) = await ResolveAsync(repoPath);
         if (error is not null) return GitSquashResult.FromError(error.Message);
 
+        // Asked to include working changes: stage them, and build the commit from the index below.
+        var includeChanges = (paths?.Any(p => !string.IsNullOrWhiteSpace(p)) ?? false) || stageAll || stageTracked;
+        if (includeChanges)
+        {
+            var (stageError, _) = await StageAsync(repoDir!, paths, stageAll, stageTracked);
+            if (stageError is not null) return new GitSquashResult { Error = stageError };
+        }
+
         var (statusExit, _, status, statusErr, _) = await GitCli.RunAsync(repoDir!, "status --porcelain", 30);
         if (statusExit != 0) return new GitSquashResult { Error = $"Could not read the working tree state: {statusErr.Trim()}" };
 
-        if (!string.IsNullOrWhiteSpace(status))
+        if (!includeChanges && !string.IsNullOrWhiteSpace(status))
             return new GitSquashResult
             {
                 Error = "The working tree is not clean; its changes would be folded into the squashed commit. " +
-                        "Commit or stash them first.",
+                        "Commit or stash them first, or pass paths=[...] / stageTracked=true / stageAll=true to fold them in.",
                 Changes = status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(10).Select(l => l.TrimEnd('\r')).ToList(),
             };
 
@@ -426,7 +453,10 @@ public sealed class GitService : IGitService
         if (total < count)
             return new GitSquashResult { Error = $"Only {total} commit(s) on this branch; cannot squash the last {count}." };
 
-        var (treeExit, _, treeOut, treeErr, _) = await GitCli.RunAsync(repoDir!, "rev-parse HEAD^{tree}", 20);
+        // The index tree when changes are folded in (it holds HEAD plus what was just staged), HEAD's otherwise.
+        var (treeExit, _, treeOut, treeErr, _) = includeChanges
+            ? await GitCli.RunAsync(repoDir!, "write-tree", 20)
+            : await GitCli.RunAsync(repoDir!, "rev-parse HEAD^{tree}", 20);
         if (treeExit != 0) return new GitSquashResult { Error = $"Could not read the HEAD tree: {treeErr.Trim()}" };
 
         // The new commit is built from HEAD's tree, so the content is exactly the current one. Its
@@ -461,19 +491,40 @@ public sealed class GitService : IGitService
                 Branch = branch.Trim(),
                 RemainingCommits = await CountAsync(repoDir!, "HEAD"),
                 Note = total == count ? "Every commit was squashed: the branch now has a single root commit." : null,
+                IncludedWorkingChanges = includeChanges,
             };
         }
         finally { try { File.Delete(msgFile); } catch { } }
     }
 
-    private async Task<GitCommitResult> CommitWithMessageAsync(string repoDir, string message, bool allowEmpty, bool amend)
+    /// <summary>
+    /// Stage before a commit, amend or squash: exactly <paramref name="paths"/> when given, else every
+    /// change (add -A) or only tracked files (add -u). Returns the error and the command that failed, or nulls.
+    /// </summary>
+    private static async Task<(string? Error, string? Command)> StageAsync(string repoDir, string[]? paths, bool stageAll, bool stageTracked)
     {
+        var selected = paths?.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray() ?? [];
+        var addArgs = selected.Length > 0 ? "add -- " + string.Join(" ", selected.Select(Q))
+            : stageAll ? "add -A"
+            : stageTracked ? "add -u"
+            : null;
+        if (addArgs is null) return (null, null);
+
+        var (addExit, addTimedOut, _, addErr, _) = await GitCli.RunAsync(repoDir, addArgs, 30);
+        if (addTimedOut) return ($"git {addArgs} timed out.", $"git {addArgs}");
+        return addExit == 0 ? (null, null) : ($"git {addArgs} failed: {addErr.Trim()}", $"git {addArgs}");
+    }
+
+    private async Task<GitCommitResult> CommitWithMessageAsync(string repoDir, string? message, bool allowEmpty, bool amend)
+    {
+        // A null message is only for amend: keep the commit's own message (--no-edit).
         var msgFile = Path.Combine(Path.GetTempPath(), $"{_options.TempFilePrefix}-commit-{Guid.NewGuid():N}.txt");
-        await File.WriteAllTextAsync(msgFile, message);
+        if (message is not null) await File.WriteAllTextAsync(msgFile, message);
 
         try
         {
-            var commitArgs = $"commit{(amend ? " --amend" : string.Empty)} -F \"{msgFile}\"" + (allowEmpty ? " --allow-empty" : "");
+            var messageArg = message is null ? "--no-edit" : $"-F \"{msgFile}\"";
+            var commitArgs = $"commit{(amend ? " --amend" : string.Empty)} {messageArg}" + (allowEmpty ? " --allow-empty" : "");
             var (exitCode, timedOut, stdout, stderr, _) = await GitCli.RunAsync(repoDir, commitArgs, 45);
 
             if (timedOut) return new GitCommitResult { Error = "git commit timed out." };

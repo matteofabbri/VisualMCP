@@ -59,6 +59,55 @@ public sealed class GitServiceTests
     }
 
     [Fact]
+    public async Task GitAmend_AddsTrackedChangesAndKeepsTheMessage()
+    {
+        using var repo = new TestGitRepo();
+        repo.Write("a.txt", "1");
+        repo.Commit("the message stays");
+        repo.Write("a.txt", "2");
+        repo.Write("new.txt", "untracked");
+
+        var result = await repo.Service.AmendAsync(null, repo.Directory, stageTracked: true);
+        ResultAssert.Succeeded(result);
+
+        Assert.Equal("the message stays", repo.Capture("log", "-1", "--pretty=%s").Trim());
+        Assert.Equal("2", repo.Capture("show", "HEAD:a.txt").Trim());
+        Assert.Equal("1", repo.Capture("rev-list", "--count", "HEAD").Trim());
+        Assert.Contains("new.txt", repo.Capture("status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task GitAmend_WithNoMessageAndNothingToAddIsRefused()
+    {
+        using var repo = new TestGitRepo();
+        repo.Write("a.txt", "1");
+        repo.Commit("first");
+
+        var error = ResultAssert.Error(await repo.Service.AmendAsync(null, repo.Directory));
+        Assert.Contains("Nothing to amend", error);
+    }
+
+    [Fact]
+    public async Task GitSquash_FoldsWorkingChangesInWhenAsked()
+    {
+        using var repo = new TestGitRepo();
+        repo.Write("a.txt", "1");
+        repo.Commit("first");
+        repo.Write("a.txt", "2");
+        repo.Commit("second");
+        repo.Write("a.txt", "3");
+        repo.Commit("third");
+        repo.Write("a.txt", "uncommitted");
+
+        var result = await repo.Service.SquashAsync(2, "second and third, plus the fix", repo.Directory, stageTracked: true);
+        ResultAssert.Succeeded(result);
+
+        Assert.Equal("2", repo.Capture("rev-list", "--count", "HEAD").Trim());
+        Assert.Equal("uncommitted", repo.Capture("show", "HEAD:a.txt").Trim());
+        Assert.Equal("", repo.Capture("status", "--porcelain").Trim());
+    }
+
+    [Fact]
     public async Task GitCommit_StagesTheGivenPathsAndCommitsThemInOneCall()
     {
         using var repo = new TestGitRepo();

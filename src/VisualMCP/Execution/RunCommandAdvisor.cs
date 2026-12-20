@@ -36,7 +36,7 @@ public static partial class RunCommandAdvisor
         (new Regex(@"\bgit\s+status\b", RegexOptions.IgnoreCase), "git_status"),
         (new Regex(@"\bgit\s+add\b", RegexOptions.IgnoreCase), "git_stage (or git_commit with paths/stageAll)"),
         (new Regex(@"\bgit\s+commit\b(?![^\r\n;]*--amend)", RegexOptions.IgnoreCase), "git_commit"),
-        (new Regex(@"\bgit\s+commit\b[^\r\n;]*--amend", RegexOptions.IgnoreCase), "git_amend"),
+        (new Regex(@"\bgit\s+commit\b[^\r\n;]*--amend", RegexOptions.IgnoreCase), "git_amend (message optional; paths/stageTracked/stageAll add changes)"),
         (new Regex(@"\bgit\s+(push|pull|fetch)\b", RegexOptions.IgnoreCase), "git_sync"),
         (new Regex(@"\bgit\s+diff\b", RegexOptions.IgnoreCase), "git_diff"),
         (new Regex(@"\bgit\s+log\b", RegexOptions.IgnoreCase), "git_log"),

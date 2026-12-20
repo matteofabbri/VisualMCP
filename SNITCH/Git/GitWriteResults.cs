@@ -41,6 +41,8 @@ public sealed record GitSquashResult : GitResult
     public string? ShortHash { get; init; }
     public string? Branch { get; init; }
     public int? RemainingCommits { get; init; }
+    /// <summary>True when working changes were staged and folded into the squashed commit.</summary>
+    public bool? IncludedWorkingChanges { get; init; }
     public string? Note { get; init; }
     public List<string>? Changes { get; init; }
 
