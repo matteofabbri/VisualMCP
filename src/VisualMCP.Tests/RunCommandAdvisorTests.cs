@@ -11,7 +11,7 @@ public sealed class RunCommandAdvisorTests
 {
     [Theory]
     [InlineData("dotnet build -c Release")]
-    [InlineData("git diff --name-status 9d10a5a HEAD | Select-String '.cs'")]
+    [InlineData("Get-Content build.log | Select-String ' error '")]
     [InlineData("Get-ChildItem -Recurse *.csproj | ForEach-Object { $_.Name }")]
     [InlineData("")]
     public void ASingleCommandGetsNoAdvice(string command)
@@ -51,7 +51,7 @@ public sealed class RunCommandAdvisorTests
 
     [Fact]
     public void TheSameCommandTwiceIsNotAChain()
-        => Assert.Null(RunCommandAdvisor.Advise("git diff a b; git diff c d"));
+        => Assert.DoesNotContain("run_plan", RunCommandAdvisor.Advise("git diff a b; git diff c d"));
 
     [Fact]
     public void BashSleepIsRecognisedButAWordContainingSleepIsNot()
@@ -94,4 +94,41 @@ public sealed class RunCommandAdvisorTests
         history.Record("dotnet build", t, t.AddSeconds(10));
         Assert.Null(history.Record("dotnet test", t.AddMinutes(10), t.AddMinutes(11)));
     }
+
+    [Fact]
+    public void ALoneGitCommandNamesItsTool()
+    {
+        var advice = RunCommandAdvisor.Advise("git status --short");
+
+        Assert.NotNull(advice);
+        Assert.Contains("git_status", advice);
+        Assert.DoesNotContain("run_plan", advice);
+    }
+
+    [Fact]
+    public void AddAmendAndPushNameEveryTool()
+    {
+        var advice = RunCommandAdvisor.Advise(
+            "git status --short; git add -u; git commit --amend --no-edit -q; git push origin HEAD --force-with-lease");
+
+        Assert.NotNull(advice);
+        Assert.Contains("run_plan", advice);
+        foreach (var tool in new[] { "git_status", "git_stage", "git_amend", "git_sync" })
+            Assert.Contains(tool, advice);
+        Assert.DoesNotContain("git_commit,", advice);
+    }
+
+    [Theory]
+    [InlineData("Start-Sleep 150; Get-ChildItem .visualMCP\\t13-tcp*")]
+    [InlineData("Start-Sleep -Seconds 168; Get-Content out.log")]
+    [InlineData("  sleep 90 && cat out.log")]
+    public void ALongLeadingSleepIsRefused(string command)
+        => Assert.Contains("Refused without running", RunCommandAdvisor.RefuseLeadingSleep(command));
+
+    [Theory]
+    [InlineData("Start-Sleep 5; curl http://localhost:5000/health")]
+    [InlineData("dotnet build; Start-Sleep 150")]
+    [InlineData("git status")]
+    public void AShortOrNonLeadingSleepIsNotRefused(string command)
+        => Assert.Null(RunCommandAdvisor.RefuseLeadingSleep(command));
 }

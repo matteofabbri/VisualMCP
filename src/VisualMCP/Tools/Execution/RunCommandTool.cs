@@ -21,7 +21,8 @@ public static class RunCommandTool
         "by default on Windows, bash elsewhere), so multi-line input, quotes, escapes and nested processes work " +
         "as-is, with no length limit. Runs locally with the server's privileges; it enforces a timeout and then " +
         "kills the whole process tree, returning whatever output was produced. When the script looks like it " +
-        "should have been a run_plan, the answer's note says so.")]
+        "should have been a run_plan, the answer's note says so; a script that opens with a sleep longer than 30s " +
+        "is refused before it runs, because it can only be polling a background job.")]
     public static async Task<RunCommandResult> RunCommand(
         IRunCommandService cmd,
         [Description("The command or script text to execute. May span multiple lines; no length limit.")] string command,
@@ -29,6 +30,9 @@ public static class RunCommandTool
         [Description("Working directory. Defaults to the loaded solution's directory, or the server's current directory.")] string? workingDirectory = null,
         [Description("Timeout in seconds before the process tree is killed (default: 120, max: 3600).")] int timeoutSeconds = 120)
     {
+        if (RunCommandAdvisor.RefuseLeadingSleep(command) is { } refusal)
+            return new RunCommandResult { Error = refusal, Note = refusal };
+
         var started = DateTimeOffset.UtcNow;
         var result = await cmd.RunAsync(command, shell ?? HostSystem.DefaultShell, workingDirectory, timeoutSeconds);
         var notes = new[]
