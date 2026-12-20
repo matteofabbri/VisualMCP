@@ -33,4 +33,15 @@ public static class RunPlanTool
         [Description("The plan: { name, steps: [...], maxConcurrency, onFailure, outputChars }.")] PlanSpec plan,
         CancellationToken cancellationToken)
         => plans.RunAsync(plan, cancellationToken);
+
+    [McpServerTool(Name = "run_steps"), Description(
+        "Same tool as run_plan, under a name that says what it does: run several known steps — build, tests, " +
+        "checks, any VisualMCP tool or shell command — in ONE call, concurrently where they do not depend on each " +
+        "other, and return when all of them are done. Use it INSTEAD of several run_command calls, a script that " +
+        "chains commands, or a background job polled with sleeps. Takes exactly run_plan's plan.")]
+    public static Task<object> RunSteps(
+        IPlanExecutionService plans,
+        [Description("The plan: { name, steps: [...], maxConcurrency, onFailure, outputChars } — see run_plan.")] PlanSpec plan,
+        CancellationToken cancellationToken)
+        => plans.RunAsync(plan, cancellationToken);
 }

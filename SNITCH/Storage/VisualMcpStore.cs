@@ -43,6 +43,12 @@ public interface IVisualMcpStore
     string? DatabasePath { get; }
 
     /// <summary>
+    /// Why the store could not be opened or the last command-log row could not be written, with when;
+    /// null while everything works. A failed write never fails a tool call, so this is where it shows.
+    /// </summary>
+    string? StoreProblem => null;
+
+    /// <summary>
     /// Opens the main store if it is not open yet and returns the database path, or null when it is
     /// unavailable. Other owners of the same file (the kanban board) open their own connection.
     /// </summary>
@@ -148,6 +154,13 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
     private SqliteConnection? _connection;
     private string? _storeDirectory;
     private bool _unavailable;
+    private DateTimeOffset _retryAt;
+    private string? _problem;
+
+    /// <summary>How long an unavailable store waits before it tries to open the database again.</summary>
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
+
+    public string? StoreProblem => _problem;
 
     /// <summary>The board domain's tables, which move from <c>visualmcp.db</c> into <c>board.db</c>.</summary>
     private static readonly string[] BoardDomainTables =
@@ -324,9 +337,10 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
                 context.SaveChanges();
             }
         }
-        catch (Exception ex) when (ex is SqliteException or DbUpdateException)
+        catch (Exception ex)
         {
-            // A log write must never fail the tool call it describes.
+            // A log write must never fail the tool call it describes — but it must not vanish either.
+            _problem = $"{now:O} the command log row for '{tool}' was not written ({ex.GetType().Name}: {ex.GetBaseException().Message}).";
         }
     }
 
@@ -621,7 +635,8 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
     {
         using (Gate())
         {
-            if (_unavailable) return null;
+            // Unavailable is not for ever: a lock held by another process at startup goes away.
+            if (_unavailable && DateTimeOffset.UtcNow < _retryAt) return null;
             if (_connection is not null) return _connection;
 
             // Resolved once and never again: the store belongs to the workspace, not to whichever
@@ -645,8 +660,14 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
                     command.ExecuteNonQuery();
                     // WAL lets readers run beside a writer and survives the crash of either; the mode
                     // is persistent per file, so setting it on every open is idempotent.
-                    command.CommandText = "PRAGMA journal_mode=WAL;";
-                    command.ExecuteNonQuery();
+                    // Switching to WAL needs the file to itself; with another process holding it, the
+                    // switch fails — which must not take the whole store down. Stay in the current mode.
+                    try
+                    {
+                        command.CommandText = "PRAGMA journal_mode=WAL;";
+                        command.ExecuteNonQuery();
+                    }
+                    catch (SqliteException) { }
                 }
 
                 VisualMcpSchema.Ensure(connection);
@@ -656,12 +677,17 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
 
                 _connection = connection;
                 DatabasePath = databasePath;
+                _unavailable = false;
+                _problem = null;
                 return connection;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // No SQLite, no write permission, read-only folder: run without the store.
+                // No SQLite, no write permission, read-only folder, a lock: run without the store for
+                // now, say why, and try again after RetryAfter.
                 _unavailable = true;
+                _retryAt = DateTimeOffset.UtcNow + RetryAfter;
+                _problem = $"{DateTimeOffset.UtcNow:O} the database could not be opened ({ex.GetType().Name}: {ex.Message}); retrying in {RetryAfter.TotalSeconds:0}s.";
                 return null;
             }
         }

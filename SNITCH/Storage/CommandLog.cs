@@ -14,7 +14,7 @@ public sealed record CommandLogEntry(long Id, DateTimeOffset OccurredAt, string 
 /// </summary>
 public static class CommandLogFormatter
 {
-    private const int MaxLength = 1000;
+    private const int MaxLength = 8000;
 
     private static readonly string[] SecretMarkers =
         ["secret", "token", "password", "passwd", "apikey", "api_key", "authorization", "credential", "privatekey"];

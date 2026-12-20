@@ -30,3 +30,6 @@ _*.txt
 *.tmp.*
 # Output of `dotnet test` when it was not given --artifacts-path
 TestResults/
+
+# Local MCP server registration (points to this machine)
+.mcp.json

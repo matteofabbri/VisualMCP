@@ -169,9 +169,11 @@ public sealed class PlanExecutionService : IPlanExecutionService
                 serializedByPaths = deferred,
                 sumStepMs,
                 savedMs = Math.Max(0, sumStepMs - (long)clock.Elapsed.TotalMilliseconds),
-                note = peak <= 1 && ordered.Length > 1
-                    ? "The steps never overlapped: the graph, the path declarations or maxConcurrency forced them to run one at a time."
-                    : "Steps that declare overlapping paths are kept apart on purpose; everything else overlapped.",
+                // Only when it says something: one step has nothing to overlap with.
+                note = ordered.Length <= 1 ? null
+                    : peak <= 1 ? "The steps never overlapped: the graph, the path declarations or maxConcurrency forced them to run one at a time."
+                    : deferred > 0 ? $"{deferred} step(s) waited because their paths overlapped another running step's; everything else overlapped."
+                    : null,
             },
             steps = ordered.Select(o => new
             {

@@ -19,7 +19,7 @@ public static class CommandLogTool
         [Description("Only rows whose arguments contain this text (case-insensitive).")] string? contains = null)
     {
         if (store.DatabasePath is null && store.EnsureDatabase() is null)
-            return new { error = "No solution is loaded, so there is no command log database. Start the server in a folder that contains a .sln/.slnx (or pass --root); load_solution only accepts a solution inside that workspace." };
+            return new { storeProblem = store.StoreProblem, error = "No solution is loaded, so there is no command log database. Start the server in a folder that contains a .sln/.slnx (or pass --root); load_solution only accepts a solution inside that workspace." };
 
         var entries = store.RecentCommands(limit, tool);
         if (!string.IsNullOrWhiteSpace(contains))
@@ -31,7 +31,9 @@ public static class CommandLogTool
             database = store.DatabasePath,
             totalRows = store.CommandCount(),
             returned = entries.Count,
-            note = "Times are UTC. Arguments are capped at 1000 characters; credential-looking values are stored as ***.",
+            note = "Times are UTC. Arguments are capped at 8000 characters; credential-looking values are stored as ***. " +
+                   "Steps of a run_plan that call a tool are logged as 'run_plan:<tool>'.",
+            storeProblem = store.StoreProblem,
             commands = entries.Select(entry => new
             {
                 date = entry.OccurredAt.ToString("yyyy-MM-dd"),

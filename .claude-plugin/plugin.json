@@ -1,6 +1,6 @@
 {
   "name": "visualmcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Roslyn-based C#/.NET analysis, builds, tests, refactoring, profiling and the planning board, as MCP tools for coding agents. The bundled skill depends on REA (rea-agents) for binary and .NET decompilation; a plugin install cannot install an npm package, so run `npx -y rea-agents@latest setup --yes` once, then restart the client.",
   "author": {
     "name": "Matteo Fabbri",

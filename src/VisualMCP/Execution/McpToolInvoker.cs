@@ -79,6 +79,15 @@ public sealed class McpToolInvoker : IPlanToolInvoker
         if (!_byName.TryGetValue(name, out var binding))
             throw new PlanStepException($"there is no tool called '{name}'.");
 
+        // A plan step bypasses the MCP pipeline that logs every call, so it is logged here: an audit
+        // of a run_plan must show the tools it ran, not only the plan.
+        _services.GetService<Snitch.Storage.IVisualMcpStore>()?.RecordCommand(
+            "run_plan:" + binding.Name,
+            arguments is { ValueKind: JsonValueKind.Object } args
+                ? Snitch.Storage.CommandLogFormatter.Format(binding.Name,
+                    args.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()))
+                : "(no args)");
+
         if (Refused.Contains(binding.Name) || Refused.Contains(binding.Method.Name))
             throw new PlanStepException($"a plan may not call '{binding.Name}'.");
 
