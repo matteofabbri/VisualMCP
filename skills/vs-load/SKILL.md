@@ -1,4 +1,9 @@
-﻿# vs-load
+---
+name: vs-load
+description: Load a .NET solution (.sln/.slnx) with VisualMCP and summarise its projects - target frameworks, source files, NuGet packages, project references. Use when the user runs /vs-load or asks to open, load or survey a solution; given a directory, it first lists the solutions in it.
+---
+
+# vs-load
 
 Load a Visual Studio solution and explore its projects.
 

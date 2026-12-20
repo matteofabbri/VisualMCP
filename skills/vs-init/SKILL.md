@@ -1,3 +1,8 @@
+---
+name: vs-init
+description: Set up a .NET repository to work through VisualMCP - writes or updates the CLAUDE.md in the working directory so Claude prefers the VisualMCP tools over grep and shell for C# work. Use when the user runs /vs-init or asks to initialise a repository for VisualMCP.
+---
+
 # vs-init
 
 Initialise a project to use the `VisualMCP` MCP server: writes (or updates) a `CLAUDE.md` in the current working directory that instructs Claude to prefer MCP tools over Grep/PowerShell for all C# analysis.

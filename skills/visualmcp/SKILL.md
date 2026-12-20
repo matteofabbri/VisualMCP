@@ -130,15 +130,19 @@ In a .NET repository, use these instead of shell probes or reading files by hand
 | the whole suite (the pre-merge gate, slow) | `run_tests{projectFilter?, extraArgs?, timeoutSeconds?}` |
 | rename / extract / move / change signature | `apply_rename`, `extract_interface`, `extract_method_candidates`, `change_signature`, `move_type` |
 | stage and commit (everything, or just some files) | `git_commit{stageAll: true}` / `git_commit{paths: [...]}` — staging is part of the call, not a separate `git_stage` |
+| `git add -u; git commit --amend --no-edit` / fold a fix into the last commits | `git_amend{stageTracked: true}` (message omitted = kept) / `git_squash{count, message, stageTracked: true}`, then `git_sync{action: push, force: true, confirm: true}` |
+| several known steps: build, then tests, plus a diff or a changelog check | ONE `run_plan` — `dependsOn` only where a step needs another, the rest runs concurrently, and it returns when every step is done. Never several `run_command` calls in a row, never a script that chains them |
+| start a job in the background, then `Start-Sleep` and read its output | a `run_plan` step, or `run_tests` / `build_project`: they block until the work is done (up to 3600 s). A `run_command` that opens with a sleep over 30 s is refused |
 | `python - <<PY` / `sed -i` / `cat > file <<EOF` rewriting or creating a file | `Edit` / `Write` (never heredoc edits) |
 | "what is missing / what's next / what do we implement" | `board_brief` — one compact call: counts, the card to pick up, every open card with its age and a stale flag. `board_audit` says which open cards this build already ships; `board_board` / `board_list` are the full and the filtered view |
 | move or close several cards | `board_move{ids: [...], status, note}` — one call, one transaction, the note on every card |
 | remember a fact, a decision or a constraint for the next session | `board_remember{topic, body, kind}` (pinned ones ride along in `board_brief`), read back with `board_recall{query}` — NOT a `MEMORY.md`, a note file or a chat message |
 
-Non-C# files (JSON, YAML, logs, scripts) keep normal tools. Build, test, git and real
-pipelines remain available from the shell; for a shell form the hook denies and that is
-genuinely required (binary files, counting, complex pipes), call the MCP tool
-`run_command` with the same command.
+Non-C# files (JSON, YAML, logs, scripts) keep normal tools. Build, test and git go through
+their tools (`build_project`, `run_tests`, `git_*`). For a shell form the hook denies and that
+is genuinely required (binary files, counting, complex pipes), call the MCP tool `run_command`
+with that ONE command; two or more commands, or anything you would wait for, go in one
+`run_plan`. `run_command` says in its note when a script should have been a `run_plan`.
 
 ## Rules
 
