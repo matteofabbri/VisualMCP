@@ -21,9 +21,12 @@ public static class RunPlanTool
         "on it; onFailure='stop' (default) also stops starting unrelated ones, 'continue' runs them anyway. " +
         "The report aggregates every step's status, timing, exit code, error and output (per-step budget: " +
         "outputChars, default 4000). " +
-        "Use this INSTEAD of issuing the same tool call N times by hand, or handing a mechanical fan-out to " +
-        "subagents — one simplify_code step per document, one inspect_code step per project, then a build " +
-        "that depends on all of them, all in one call. Do NOT use it for steps that need judgement between " +
+        "Use this INSTEAD of several run_command or tool calls whenever you already know the steps: a " +
+        "build, then tests and a coverage run that depend on it, a changelog check and a git diff that do " +
+        "not — all in one call, with no background job to start and no sleep to poll it, because run_plan " +
+        "returns only when every step has finished. Use it too INSTEAD of issuing the same tool call N times " +
+        "by hand, or handing a mechanical fan-out to subagents — one simplify_code step per document, one " +
+        "inspect_code step per project, then a build that depends on all of them. Do NOT use it for steps that need judgement between " +
         "them: that is still a job for the model.")]
     public static Task<object> RunPlan(
         IPlanExecutionService plans,

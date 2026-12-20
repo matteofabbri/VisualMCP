@@ -188,7 +188,7 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "applies metadata deltas only over GDB/MI.\n" +
         "- Run the configured Roslyn analyzers (StyleCop/Roslynator/.NET analyzers) and get their diagnostics -> run_code_analysis.\n" +
         "- Run BenchmarkDotNet benchmarks and get the summary table -> run_benchmarks; benchmark an arbitrary snippet without writing a [Benchmark] class -> quick_benchmark.\n" +
-        "- Run a build/export/packaging script or any shell command — PowerShell, pwsh, cmd or bash (incl. nested shells, pipes, grep/sed, redirection, or commands too long for the normal shell) -> run_command.\n" +
+        "- Run ONE build/export/packaging script or shell command — PowerShell, pwsh, cmd or bash (incl. nested shells, pipes, grep/sed, redirection, or commands too long for the normal shell) -> run_command. Two or more independent commands, or one you would wait for with a sleep -> run_plan (below), not a run_command script that chains them.\n" +
         "- Profile a running .NET process (all native — do NOT shell out to dotnet-trace/counters/gcdump/dump/stack): " +
         "find the process -> profile_processes; collect an EventPipe trace -> profile_collect (presets: cpu/gc/exceptions/threading/runtime/diagnose, " +
         "plus async (task/await events), database (EF Core/SqlClient/Npgsql/MySql/SQLite/Oracle/Db2) and instrumentation (the probe) presets); " +
@@ -378,7 +378,7 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "- Call a REST API endpoint of a running app -> http_invoke (any HTTP method, custom headers, JSON body); " +
         "run a whole REST-client request file (.http/.rest with @variables and ### separators) -> run_http_file.\n" +
         "- Test a SignalR hub (connect, subscribe, invoke, drain events) -> signal_r_connect / signal_r_subscribe / signal_r_invoke / signal_r_events / signal_r_disconnect.\n" +
-        "- Run many mechanical steps at once — the same call over a list of files or projects, then a build — -> run_plan: a dependency graph of 'tool' steps (any tool listed here, by name) and shell 'command' steps, executed natively in parallel, validated before it starts, answered in one round trip. Prefer it to issuing the same tool call N times, or delegating a mechanical fan-out to subagents; it is NOT for steps that need judgement between them.\n\n" +
+        "- Run several known steps at once — build, then tests/coverage that depend on it, plus independent checks such as a git diff or a changelog check; or the same call over a list of files or projects, then a build — -> run_plan: it waits for every step, so never start a background job and poll it with sleeps. It is a dependency graph of 'tool' steps (any tool listed here, by name) and shell 'command' steps, executed natively in parallel, validated before it starts, answered in one round trip. Prefer it to issuing the same tool call N times, or delegating a mechanical fan-out to subagents; it is NOT for steps that need judgement between them.\n\n" +
         "WORKFLOW:\n" +
         "- When you START working on a solution, first call read_project_docs to read its README/Markdown/" +
         "docs (indexed automatically when the solution opens) and understand the project before reading code.\n" +
