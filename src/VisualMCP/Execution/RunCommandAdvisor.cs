@@ -13,10 +13,14 @@ public static partial class RunCommandAdvisor
     [GeneratedRegex(@"\bStart-Sleep\b|(^|[\s;&|(])sleep\s+\d|\btimeout\s+/t\b", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
     private static partial Regex SleepPattern();
 
-    [GeneratedRegex(@"\bStart-Job\b|\bStart-ThreadJob\b|\bnohup\b|\bStart-Process\b[^\r\n]*-NoNewWindow|&\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    [GeneratedRegex(@"\bStart-Job\b|\bStart-ThreadJob\b|\bnohup\b|&\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
     private static partial Regex BackgroundPattern();
 
-    [GeneratedRegex(@"\b(dotnet\s+(build|test|pack|publish|format|restore)|git\s+(diff|log|status|show|blame)|npm\s+(run|test|ci|install)|msbuild)\b", RegexOptions.IgnoreCase)]
+    // Start-Process returns at once unless it is told to -Wait: that is a background job too.
+    [GeneratedRegex(@"\bStart-Process\b(?![^\r\n;]*\s-Wait\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex DetachedProcessPattern();
+
+    [GeneratedRegex(@"\b(dotnet\s+(build|test|run|pack|publish|format|restore)|git\s+(diff|log|status|show|blame)|npm\s+(run|test|ci|install)|msbuild)\b", RegexOptions.IgnoreCase)]
     private static partial Regex HeavyCommandPattern();
 
     static readonly (Regex Pattern, string Tool)[] Equivalents =
@@ -37,7 +41,7 @@ public static partial class RunCommandAdvisor
         var reasons = new List<string>();
         if (SleepPattern().IsMatch(command))
             reasons.Add("it sleeps to wait for something: run_plan waits for every step itself, so there is nothing to poll");
-        if (BackgroundPattern().IsMatch(command))
+        if (BackgroundPattern().IsMatch(command) || DetachedProcessPattern().IsMatch(command))
             reasons.Add("it starts a background job: run_plan runs independent steps concurrently and returns when they are done");
 
         var heavy = HeavyCommandPattern().Matches(command)

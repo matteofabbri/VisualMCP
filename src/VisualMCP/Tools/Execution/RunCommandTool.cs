@@ -29,10 +29,16 @@ public static class RunCommandTool
         [Description("Working directory. Defaults to the loaded solution's directory, or the server's current directory.")] string? workingDirectory = null,
         [Description("Timeout in seconds before the process tree is killed (default: 120, max: 3600).")] int timeoutSeconds = 120)
     {
+        var started = DateTimeOffset.UtcNow;
         var result = await cmd.RunAsync(command, shell ?? HostSystem.DefaultShell, workingDirectory, timeoutSeconds);
-        var advice = RunCommandAdvisor.Advise(command);
-        return advice is null
-            ? result
-            : result with { Note = result.Note is null ? advice : result.Note + " " + advice };
+        var notes = new[]
+            {
+                result.Note,
+                RunCommandAdvisor.Advise(command),
+                RunCommandHistory.Shared.Record(command, started, DateTimeOffset.UtcNow),
+            }
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToList();
+        return notes.Count == 0 ? result : result with { Note = string.Join(" ", notes) };
     }
 }

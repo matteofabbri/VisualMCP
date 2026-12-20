@@ -59,4 +59,39 @@ public sealed class RunCommandAdvisorTests
         Assert.NotNull(RunCommandAdvisor.Advise("make & sleep 30; cat out.log"));
         Assert.Null(RunCommandAdvisor.Advise("echo nosleep10"));
     }
+
+    [Theory]
+    [InlineData("Remove-Item .visualMCP\\t13-*.txt; Start-Process powershell -ArgumentList '-File run.ps1'")]
+    [InlineData("Start-Process dotnet -ArgumentList 'test' -NoNewWindow")]
+    public void StartProcessWithoutWaitIsABackgroundJob(string command)
+        => Assert.Contains("background", RunCommandAdvisor.Advise(command));
+
+    [Fact]
+    public void StartProcessThatWaitsIsNot()
+        => Assert.Null(RunCommandAdvisor.Advise("Start-Process msiexec -ArgumentList '/i x.msi' -Wait"));
+
+    [Fact]
+    public void ConsecutiveCallsBecomeAStreak()
+    {
+        var history = new RunCommandHistory(TimeSpan.FromMinutes(2));
+        var t = DateTimeOffset.UnixEpoch;
+
+        Assert.Null(history.Record("dotnet build ClickHouse.Driver.sln", t, t.AddSeconds(20)));
+        var note = history.Record("dotnet build ClickHouse.Driver.Tcp.Tests", t.AddSeconds(60), t.AddSeconds(80));
+
+        Assert.NotNull(note);
+        Assert.Contains("#2", note);
+        Assert.Contains("ClickHouse.Driver.sln", note);
+        Assert.Contains("run_plan", note);
+    }
+
+    [Fact]
+    public void ALongPauseEndsTheStreak()
+    {
+        var history = new RunCommandHistory(TimeSpan.FromMinutes(2));
+        var t = DateTimeOffset.UnixEpoch;
+
+        history.Record("dotnet build", t, t.AddSeconds(10));
+        Assert.Null(history.Record("dotnet test", t.AddMinutes(10), t.AddMinutes(11)));
+    }
 }
