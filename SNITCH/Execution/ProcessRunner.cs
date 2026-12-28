@@ -8,7 +8,7 @@ public static class ProcessRunner
 {
     public static async Task<(int exitCode, bool timedOut, string stdout, string stderr, TimeSpan elapsed)>
         RunAsync(string exe, string args, string workingDir, int timeoutSeconds,
-            IReadOnlyDictionary<string, string>? environment = null)
+            IReadOnlyDictionary<string, string>? environment = null, CancellationToken cancellationToken = default)
     {
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -50,7 +50,8 @@ public static class ProcessRunner
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
 
-        using var cts    = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        using var cts    = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         var timedOut = false;
         try
         {
@@ -61,6 +62,7 @@ public static class ProcessRunner
             timedOut = true;
             try { proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
             try { await proc.WaitForExitAsync();      } catch { /* best-effort */ }
+            cancellationToken.ThrowIfCancellationRequested(); // the caller gave up: nobody reads the output
         }
         sw.Stop();
 

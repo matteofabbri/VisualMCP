@@ -84,7 +84,7 @@ internal sealed class DashboardPages
         body.Append(Html.Kpi(Html.Duration(uptime), "Uptime", info.StartedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)));
         body.Append(Html.Kpi(Html.Number(Count("command_log")), "Tool calls logged"));
         body.Append(Html.Kpi(Html.Number(Count("applied_edit")), "File edits recorded"));
-        body.Append(Html.Kpi(Html.Number(Count("board_item")), "Board items"));
+        body.Append(Html.Kpi(Html.Number(BoardCardCount()), "Board cards"));
         body.Append(Html.Kpi(Html.Number(Count("si_symbol")), "Symbol declarations"));
         body.Append(Html.Kpi(Html.Number(Count("ti_document")), "Indexed documents"));
         body.Append(Html.Kpi(Html.Number(Count("package_fact")), "Package facts"));
@@ -216,12 +216,29 @@ internal sealed class DashboardPages
         }));
     }
 
+    /// <summary>
+    /// The cards on the board. The board is a folder of files, not a table, so it is counted through the
+    /// board service — the same call the board page makes — and an unavailable board reads as zero.
+    /// </summary>
+    private long BoardCardCount()
+    {
+        if (_services.GetService<Snitch.Planning.IBoardService>() is not { } board) return 0;
+
+        try
+        {
+            return board.BoardAsync().GetAwaiter().GetResult()?.ItemCount ?? 0;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
     private string QuickLinks()
     {
         var areas = new (string Title, string[] Tables)[]
         {
             ("Activity", ["command_log", "applied_edit", "context"]),
-            ("Board", ["board_item", "board_comment", "board_history"]),
             ("Indexes", ["si_symbol", "si_usage", "si_document", "ti_document", "ti_line"]),
             ("Packages", ["package_fact", "package_dependency"]),
         };
@@ -234,6 +251,11 @@ internal sealed class DashboardPages
                 $"<a href=\"/t/{Uri.EscapeDataString(table)}\">{Html.E(DashboardCatalogue.Title(table))}</a>")));
             builder.Append("</span></div>");
         }
+
+        // The board has no table page: its cards are files, and the board is where they are read.
+        builder.Append("<div class=\"kpi\"><span style=\"color:var(--text);font-weight:600\">Board</span><span>");
+        builder.Append("<a href=\"/board\">The plan, its cards and notes</a>");
+        builder.Append("</span></div>");
 
         builder.Append("</div>");
         return builder.ToString();
@@ -928,7 +950,8 @@ internal sealed class DashboardPages
         body.Append("<h1>Board</h1>");
         body.Append("<p class=\"sub\">The project's plan, one column per stage. Drag a card onto another column " +
                     "to move it, or open a card to edit its fields, move, comment or delete it. Every write goes " +
-                    "through the same service the board tools call, so the card's history records it identically.</p>");
+                    "through the same service the board tools call, so the card's file records it identically " +
+                    "(<span class=\"mono\">.visualMCP/board/</span>).</p>");
 
         if (!hasStore)
             body.Append(Html.Notice(

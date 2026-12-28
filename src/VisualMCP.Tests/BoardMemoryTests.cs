@@ -8,7 +8,7 @@ namespace VisualMCP.Tests;
 /// <summary>
 /// The memory lane of the board: a topic has one current version, writing it again supersedes instead of
 /// duplicating, recall finds it, the brief carries the pinned ones, and a plan is a card with a tickable
-/// checklist — not a Markdown file.
+/// checklist — a file the board manages, not a Markdown note left beside the solution.
 /// </summary>
 public sealed class BoardMemoryTests
 {

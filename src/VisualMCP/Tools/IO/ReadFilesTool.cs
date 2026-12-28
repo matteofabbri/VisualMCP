@@ -11,19 +11,37 @@ namespace VisualMCP.Tools.IO;
 public static class ReadFilesTool
 {
     [McpServerTool(Name = "read_files"), Description(
-        "Read SEVERAL files in one call, each with line numbers. Use this INSTEAD OF calling read_file once per file " +
-        "when the paths are already known (from list_directory, read_tree, search_text, find_symbol or a previous read): " +
-        "one round-trip instead of one per file. A file that fails does not abort the rest \u2014 its error is reported " +
-        "in place. The total output is capped: files that do not fit are named at the end so they can be requested again. " +
-        "For a single file prefer read_file; for a declaration body prefer read_symbol.")]
+        "Read SEVERAL files or line ranges in one call, each with line numbers. Use this INSTEAD OF calling read_file " +
+        "once per file or per range when the paths are already known (from list_directory, read_tree, search_text, " +
+        "find_symbol or a previous read): one round-trip instead of one per read. `paths` reads whole files; `ranges` " +
+        "reads 1-based line ranges ({path, fromLine, toLine}) and mixes freely with `paths`, so one call can read two " +
+        "files whole and two ranges of a third \u2014 the shape that removes the repeated read_file on the same file. " +
+        "A file that fails does not abort the rest \u2014 its error is reported in place. The total output is capped: " +
+        "files that do not fit are named at the end so they can be requested again. " +
+        "For a single read prefer read_file; for a declaration body prefer read_symbol.")]
     public static CallToolResult ReadFiles(
         IIoService io,
-        [Description("File paths to read, in order. Absolute or relative; duplicates are dropped.")] string[] paths,
+        [Description("File paths to read in full, in order. Absolute or relative; duplicates are dropped.")] string[]? paths = null,
+        [Description("Ranged reads in order: [{path, fromLine, toLine}] (1-based; omit fromLine/toLine to read from the start/to the end).")] ReadRange[]? ranges = null,
         [Description("Total output budget in characters (2000-190000, default 60000). Files past the budget are skipped and listed.")] int maxBytes = 60_000)
     {
-        if (paths is null || paths.Length == 0)
+        var requests = new List<(string Path, int? FromLine, int? ToLine)>();
+        foreach (string? path in paths ?? [])
         {
-            return ToolText.Fail("read_files needs at least one path.");
+            requests.Add((path ?? string.Empty, null, null));
+        }
+
+        foreach (ReadRange? range in ranges ?? [])
+        {
+            if (range is not null)
+            {
+                requests.Add((range.Path ?? string.Empty, range.FromLine, range.ToLine));
+            }
+        }
+
+        if (requests.Count == 0)
+        {
+            return ToolText.Fail("read_files needs at least one path in paths or one entry in ranges.");
         }
 
         int budget = Math.Clamp(maxBytes, 2_000, ToolText.MaxChars - 10_000);
@@ -33,9 +51,10 @@ public static class ReadFilesTool
         var errors = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        for (int i = 0; i < paths.Length; i++)
+        for (int i = 0; i < requests.Count; i++)
         {
-            string path = (paths[i] ?? string.Empty).Trim();
+            var (rawPath, fromLine, toLine) = requests[i];
+            string path = rawPath.Trim();
             if (path.Length == 0)
             {
                 continue;
@@ -44,7 +63,7 @@ public static class ReadFilesTool
             string identity;
             try
             {
-                identity = Path.GetFullPath(path);
+                identity = Path.GetFullPath(path) + "|" + fromLine + "|" + toLine;
             }
             catch (Exception ex)
             {
@@ -57,7 +76,7 @@ public static class ReadFilesTool
                 continue;
             }
 
-            var file = io.ReadFile(path, null, null);
+            var file = io.ReadFile(path, fromLine, toLine);
             if (file.Error is not null)
             {
                 errors.Add($"{file.Path ?? path} \u2014 {file.Error}");
@@ -66,16 +85,22 @@ public static class ReadFilesTool
 
             int returned = file.ReturnedLines ?? 0;
             int total = file.TotalLines ?? 0;
+            int start = Math.Max(1, fromLine ?? 1);
+            bool wholeFile = fromLine is null && toLine is null;
             string header = returned == 0
-                ? $"{file.Path} (no lines; the file has {total} lines)"
-                : $"{file.Path} (lines 1-{returned} of {total})";
+                ? wholeFile
+                    ? $"{file.Path} (no lines; the file has {total} lines)"
+                    : $"{file.Path} (no lines in the requested range; the file has {total} lines)"
+                : wholeFile
+                    ? $"{file.Path} (lines 1-{returned} of {total})"
+                    : $"{file.Path} (lines {start}-{start + returned - 1} of {total})";
             string body = file.Content ?? string.Empty;
             string block = output.Length == 0 ? $"{header}\n\n{body}" : $"\n\n{header}\n\n{body}";
 
             int remaining = budget - output.Length;
             if (remaining <= header.Length + 200)
             {
-                skipped.Add(file.Path ?? path);
+                skipped.Add(Describe(file.Path ?? path, fromLine, toLine));
                 continue;
             }
 
@@ -93,15 +118,15 @@ public static class ReadFilesTool
                 output.Append(shown)
                       .Append("\n\u2026 truncated by the output budget after ")
                       .Append(shownLines)
-                      .Append(" line(s) of this file: read_file with fromLine/toLine for the rest.");
-                read.Add(file.Path ?? path);
+                      .Append(" line(s) of this file: read_file or read_files ranges for the rest.");
+                read.Add(Describe(file.Path ?? path, fromLine, toLine));
 
-                for (int j = i + 1; j < paths.Length; j++)
+                for (int j = i + 1; j < requests.Count; j++)
                 {
-                    string rest = (paths[j] ?? string.Empty).Trim();
+                    string rest = requests[j].Path.Trim();
                     if (rest.Length > 0)
                     {
-                        skipped.Add(rest);
+                        skipped.Add(Describe(rest, requests[j].FromLine, requests[j].ToLine));
                     }
                 }
 
@@ -109,7 +134,7 @@ public static class ReadFilesTool
             }
 
             output.Append(block);
-            read.Add(file.Path ?? path);
+            read.Add(Describe(file.Path ?? path, fromLine, toLine));
         }
 
         var footer = new StringBuilder();
@@ -129,4 +154,7 @@ public static class ReadFilesTool
 
         return ToolText.Ok($"{output}\n\n\u2014\n{footer}");
     }
+
+    private static string Describe(string path, int? fromLine, int? toLine) =>
+        fromLine is null && toLine is null ? path : $"{path} (lines {fromLine ?? 1}-{toLine?.ToString() ?? "end"})";
 }

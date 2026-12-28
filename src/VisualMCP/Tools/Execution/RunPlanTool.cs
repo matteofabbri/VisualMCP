@@ -12,10 +12,16 @@ public static class RunPlanTool
         "executed natively, concurrently where the graph allows it, in ONE round trip instead of one call " +
         "per step. A step is either { kind: 'tool', tool: '<any tool name>', arguments: { ... } }, which " +
         "invokes that VisualMCP tool in-process with the same argument names its schema uses, or " +
-        "{ kind: 'command', command, shell } for a shell command. Per step you may also set id, dependsOn " +
+        "{ kind: 'command', command, shell } for a shell command. To try a program for real in the same call: " +
+        "{ kind: 'container', arguments: <docker_run's>, readyUrl } starts a disposable container, " +
+        "{ kind: 'service', command, environment, readyUrl } starts a program and goes on when it answers, " +
+        "{ kind: 'http', url, expectStatus, expect: [texts] } checks it. Services and containers are ALWAYS stopped and " +
+        "removed at the end, also after a failure; 'finally': true marks extra cleanup steps, and '${scratch}' is a " +
+        "temporary folder deleted at the end (e.g. dotnet build --artifacts-path ${scratch}, so a running app's files " +
+        "are not touched). Never start and stop those by hand over several calls. Per step you may also set id, dependsOn " +
         "(ids), paths (the files/dirs it writes: two steps whose paths overlap never run at the same time, " +
         "which is what makes parallel edits safe), forEach + as (fan one step out over a list, with '${item}' " +
-        "substituted), timeoutSeconds and continueOnError. " +
+        "substituted), timeoutSeconds, continueOnError and expect (texts the output must contain). " +
         "The plan is validated before anything runs: a duplicate id, an unknown tool, an unknown dependency " +
         "or a cycle rejects the whole plan and nothing executes. A failed step skips the steps that depend " +
         "on it; onFailure='stop' (default) also stops starting unrelated ones, 'continue' runs them anyway. " +

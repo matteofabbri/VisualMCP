@@ -28,13 +28,15 @@ public static class RunCommandTool
         [Description("The command or script text to execute. May span multiple lines; no length limit.")] string command,
         [Description("Shell to run it in: 'powershell' (Windows PowerShell), 'pwsh' (PowerShell 7+), 'cmd' (Windows only), or 'bash'. Default: 'powershell' on Windows, 'bash' elsewhere.")] string? shell = null,
         [Description("Working directory. Defaults to the loaded solution's directory, or the server's current directory.")] string? workingDirectory = null,
-        [Description("Timeout in seconds before the process tree is killed (default: 120, max: 3600).")] int timeoutSeconds = 120)
+        [Description("Timeout in seconds before the process tree is killed (default: 120, max: 3600).")] int timeoutSeconds = 120,
+        CancellationToken cancellationToken = default)
     {
         if (RunCommandAdvisor.RefuseLeadingSleep(command) is { } refusal)
             return new RunCommandResult { Error = refusal, Note = refusal };
 
         var started = DateTimeOffset.UtcNow;
-        var result = await cmd.RunAsync(command, shell ?? HostSystem.DefaultShell, workingDirectory, timeoutSeconds);
+        var result = await cmd.RunAsync(command, shell ?? HostSystem.DefaultShell, workingDirectory, timeoutSeconds,
+            cancellationToken: cancellationToken);
         var notes = new[]
             {
                 result.Note,

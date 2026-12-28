@@ -438,7 +438,8 @@ public sealed class PlanExecutionTests
         public Func<string, RunCommandResult>? Handler { get; init; }
 
         public Task<RunCommandResult> RunAsync(
-            string command, string shell, string? workingDirectory, int timeoutSeconds, CancellationToken ct) =>
+            string command, string shell, string? workingDirectory, int timeoutSeconds,
+            IReadOnlyDictionary<string, string> environment, CancellationToken ct) =>
             Task.FromResult(Handler?.Invoke(command)
                             ?? new RunCommandResult { ExitCode = 0, TimedOut = false, Stdout = "done", Stderr = "" });
     }

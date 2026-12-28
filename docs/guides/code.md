@@ -42,6 +42,9 @@ same as *where is this symbol used?*:
 `find_references` and `find_callers` resolve the **symbol**, so they return the real uses and skip the
 noise. `search_text` still exists for arbitrary text — configs, logs, C/C++ headers, Markdown — and
 `text_index` is a full-text index when you want ranked, word-based search across the whole solution.
+When a search is meant to show code, ask `search_text` for `detail="member"` (the declaration per
+hit) or `detail="file"` (each matching file once, with its outline); `search_code` is the `member`
+alias, and `patterns[]` replaces one search per pattern.
 
 ### A typical walk
 
@@ -67,10 +70,11 @@ misses the interface dispatch.
 | What do the built-in inspection packs say? | `inspect_code` |
 | Pull errors out of a native/MSBuild log | `extract_build_log_errors` |
 
-`build_project` runs `dotnet build` and returns structured diagnostics rather than a log tail. By
-default it runs the configured analyzers too, and it compiles without copying output so a running app
-does not lock the DLL. `get_diagnostics` is the Roslyn view of the solution and does not require a
-build.
+`build_project` runs `dotnet build` and returns structured diagnostics rather than a log tail; each
+error/warning carries the offending `sourceLine` and one line of `sourceContext` when the file exists,
+so acting on a `CS####` needs no read after the build. By default it runs the configured analyzers
+too, and it compiles without copying output so a running app does not lock the DLL. `get_diagnostics`
+is the Roslyn view of the solution and does not require a build.
 
 `fix_diagnostics` is the write side of that pair: it rewrites eight mechanical `CS####` shapes — an
 unused local (`CS0168`/`CS0219`), an unused private field (`CS0169`), an unused event (`CS0067`), a

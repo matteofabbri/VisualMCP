@@ -80,7 +80,8 @@ stdout.
 `Execution/PlanExecutionService` runs a whole dependency graph of steps in-process: `tool` steps
 call any tool this server exposes, `command` steps run a shell command, `paths` keeps overlapping
 writers apart, `forEach` fans out, and the plan is validated (duplicate id, unknown tool, unknown
-dependency, cycle) before anything executes. It exists so a mechanical fan-out costs one round trip
+dependency, cycle) before anything executes. `service`, `container` and `http` steps try a program for real:
+`PlanScope` owns what they start and removes it however the plan ends. It exists so a mechanical fan-out costs one round trip
 instead of one model turn per step.
 
 ## Build behaviour that surprises people

@@ -46,11 +46,11 @@ public sealed record DashboardRows(
 
 /// <summary>
 /// Read-only access to the solution store for the dashboard. The store is split per domain —
-/// <c>visualmcp.db</c>, <c>board.db</c> and <c>metacode.db</c> under <c>&lt;solution&gt;/.visualMCP/</c> —
-/// and every query is opened against the database that owns its table, so the dashboard reads the
-/// same files the services write. It opens its own connection per query, so it never competes with
-/// the store, the board or the indexes for a long-lived handle, and every table name it executes
-/// comes from <c>sqlite_master</c> rather than from the request.
+/// <c>visualmcp.db</c> and <c>metacode.db</c> under <c>&lt;solution&gt;/.visualMCP/</c> — and every query
+/// is opened against the database that owns its table, so the dashboard reads the same files the
+/// services write. (The board is not a database: its page goes through the board service.) It opens
+/// its own connection per query, so it never competes with the store or the indexes for a long-lived
+/// handle, and every table name it executes comes from <c>sqlite_master</c> rather than from the request.
 /// </summary>
 public sealed class DashboardDatabase
 {
@@ -342,18 +342,13 @@ public sealed class DashboardDatabase
     // ── SQLite plumbing ──────────────────────────────────────────────────────
 
     /// <summary>
-    /// The database file that owns a table: the board's tables live in <c>board.db</c> and the
-    /// indexes' in <c>metacode.db</c>, everything else (including the FTS shadow tables) in the
-    /// main store. The domain names come from the schema itself, so a table that moves domain
-    /// moves its dashboard queries with it. Null when that domain has no database yet.
+    /// The database file that owns a table: the indexes' tables live in <c>metacode.db</c>, everything
+    /// else (including the FTS shadow tables) in the main store. The domain names come from the schema
+    /// itself, so a table that moves domain moves its dashboard queries with it.
     /// </summary>
     private string? PathOf(string? tableName)
     {
         if (tableName is null) return DatabasePath;
-
-        foreach (var table in VisualMcpSchema.BoardTables)
-            if (string.Equals(table, tableName, StringComparison.OrdinalIgnoreCase))
-                return BoardPath();
 
         foreach (var table in VisualMcpSchema.MetacodeTables)
             if (string.Equals(table, tableName, StringComparison.OrdinalIgnoreCase))
@@ -365,7 +360,7 @@ public sealed class DashboardDatabase
     /// <summary>Every store file that exists on disk right now, main first, no duplicates.</summary>
     private List<string> DomainFiles()
     {
-        var paths = new List<string>(3);
+        var paths = new List<string>(2);
 
         void Add(string? path)
         {
@@ -378,15 +373,8 @@ public sealed class DashboardDatabase
         }
 
         Add(DatabasePath);
-        Add(BoardPath());
         Add(MetacodePath());
         return paths;
-    }
-
-    private string? BoardPath()
-    {
-        try { return _store.EnsureBoardDatabase(); }
-        catch { return null; }
     }
 
     private string? MetacodePath()

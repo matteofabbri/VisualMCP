@@ -6,8 +6,8 @@ using Xunit;
 namespace VisualMCP.Tests;
 
 /// <summary>
-/// The kanban board against the real SQLite store: every test drives the service the tool drives, over
-/// the temp solution's own database, then asserts on the cards that came back.
+/// The kanban board against the real store: every test drives the service the tool drives, over the
+/// temp solution's own board folder, then asserts on the cards that came back.
 /// </summary>
 public sealed class BoardTests
 {

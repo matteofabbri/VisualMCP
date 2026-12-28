@@ -14,9 +14,12 @@ public sealed class PlanSpec
     public string? Name { get; set; }
 
     [Description(
-        "The steps. Each one is either { kind: 'command', command, shell, workingDirectory } or " +
-        "{ kind: 'tool', tool, arguments }, plus optional id, dependsOn, paths, forEach, as, " +
-        "timeoutSeconds, continueOnError. Steps with no dependency between them run concurrently.")]
+        "The steps. Each one is { kind: 'command', command, shell, workingDirectory, environment }, " +
+        "{ kind: 'tool', tool, arguments }, { kind: 'service', command, readyUrl | readyPort | readyText }, " +
+        "{ kind: 'container', arguments, readyUrl | readyPort | readyText } or { kind: 'http', url, expectStatus }, " +
+        "plus optional id, dependsOn, paths, forEach, as, timeoutSeconds, continueOnError, expect, finally. " +
+        "Steps with no dependency between them run concurrently. '${scratch}' in any of them is a temporary folder " +
+        "deleted at the end.")]
     public List<PlanStepSpec>? Steps { get; set; }
 
     [Description("How many steps may run at once (default: the processor count, capped at 8; max 32).")]
@@ -35,13 +38,13 @@ public sealed class PlanStepSpec
     [Description("Identifier used by dependsOn and in the report. Defaults to 'step1', 'step2', …")]
     public string? Id { get; set; }
 
-    [Description("'command' or 'tool'.")]
+    [Description("'command', 'tool', 'service' (a program that keeps running until the plan ends), 'container' (removed when the plan ends) or 'http' (a request with checks).")]
     public string? Kind { get; set; }
 
-    [Description("For kind 'command': the command or script text to run. May span multiple lines.")]
+    [Description("For kind 'command' and 'service': the command or script text to run. May span multiple lines.")]
     public string? Command { get; set; }
 
-    [Description("For kind 'command': 'powershell' (Windows PowerShell), 'pwsh', 'cmd' (Windows only) or 'bash'. Default: 'powershell' on Windows, 'bash' elsewhere.")]
+    [Description("For kind 'command' and 'service': 'powershell' (Windows PowerShell), 'pwsh', 'cmd' (Windows only) or 'bash'. Default: 'powershell' on Windows, 'bash' elsewhere.")]
     public string? Shell { get; set; }
 
     [Description("Working directory for a command step, or the base directory its paths are resolved against.")]
@@ -50,7 +53,7 @@ public sealed class PlanStepSpec
     [Description("For kind 'tool': the tool name, exactly as tools/list advertises it (e.g. 'simplify_code').")]
     public string? Tool { get; set; }
 
-    [Description("For kind 'tool': a JSON object of that tool's arguments, by the same names the tool's schema uses.")]
+    [Description("For kind 'tool': a JSON object of that tool's arguments, by the same names the tool's schema uses. For kind 'container': docker_run's arguments (image, ports, env, volumes, command).")]
     public JsonElement? Arguments { get; set; }
 
     [Description("Ids of steps that must finish (and succeed) before this one starts.")]
@@ -69,11 +72,44 @@ public sealed class PlanStepSpec
     [Description("The placeholder name a for-each exposes. Defaults to 'item'.")]
     public string? As { get; set; }
 
-    [Description("Seconds before the step is stopped and reported as timed out (default 600, max 3600).")]
+    [Description("Seconds before the step is stopped and reported as timed out (default 600, max 3600). For a service or a container: how long it may take to be ready (default 120).")]
     public int? TimeoutSeconds { get; set; }
 
     [Description("When true, a failure here does not skip the steps depending on it.")]
     public bool? ContinueOnError { get; set; }
+
+    [Description("When true, the step runs at the end of the plan whatever happened — a failure, a cancelled call — after the services and the containers are gone. It may depend only on other 'finally' steps.")]
+    public bool? Finally { get; set; }
+
+    [Description("For kind 'command' and 'service': environment variables, e.g. {\"ASPNETCORE_URLS\":\"http://localhost:5090\"}.")]
+    public Dictionary<string, string>? Environment { get; set; }
+
+    [Description("For kind 'service' and 'container': ready when this URL answers with a status below 500.")]
+    public string? ReadyUrl { get; set; }
+
+    [Description("For kind 'service' and 'container': ready when this local port accepts connections. For a container prefer readyUrl or readyText: Docker opens the port before the program inside listens.")]
+    public int? ReadyPort { get; set; }
+
+    [Description("For kind 'service' and 'container': ready when the output contains this text.")]
+    public string? ReadyText { get; set; }
+
+    [Description("For kind 'http': the full URL. Names under .localhost reach this machine.")]
+    public string? Url { get; set; }
+
+    [Description("For kind 'http': the method (default GET).")]
+    public string? Method { get; set; }
+
+    [Description("For kind 'http': request headers, e.g. {\"Host\":\"shop.localhost\"}.")]
+    public Dictionary<string, string>? Headers { get; set; }
+
+    [Description("For kind 'http': the request body, sent as JSON when it looks like JSON.")]
+    public string? Body { get; set; }
+
+    [Description("For kind 'http': the status the answer must have. Omitted: any 2xx, after following redirects.")]
+    public int? ExpectStatus { get; set; }
+
+    [Description("Texts the step's output (stdout and stderr, the tool's JSON, the response body) must contain; a missing one fails the step.")]
+    public string[]? Expect { get; set; }
 }
 
 /// <summary>A validated plan, ready for the scheduler.</summary>
@@ -91,7 +127,7 @@ internal sealed record CompiledPlan(
 /// </summary>
 internal static class PlanCompiler
 {
-    public static CompiledPlan Compile(PlanSpec spec, IReadOnlyCollection<string> knownTools, string defaultDirectory)
+    public static CompiledPlan Compile(PlanSpec spec, IReadOnlyCollection<string> knownTools, string defaultDirectory, string? scratch = null)
     {
         var errors = new List<string>();
         var outputChars = Math.Clamp(spec.OutputChars ?? 4000, 200, 200_000);
@@ -134,17 +170,26 @@ internal static class PlanCompiler
             {
                 "command" => PlanStepKind.Command,
                 "tool" => PlanStepKind.Tool,
+                "service" => PlanStepKind.Service,
+                "container" => PlanStepKind.Container,
+                "http" => PlanStepKind.Http,
                 _ => null,
             };
 
             if (kind is null)
             {
-                errors.Add($"step '{id}': kind must be 'command' or 'tool' (got '{step.Kind}').");
+                errors.Add($"step '{id}': kind must be 'command', 'tool', 'service', 'container' or 'http' (got '{step.Kind}').");
+                continue;
+            }
+
+            if (Problem(step, kind.Value) is { } problem)
+            {
+                errors.Add($"step '{id}': {problem}");
                 continue;
             }
 
             var name = step.As?.Trim() is { Length: > 0 } aliasName ? aliasName : "item";
-            var timeout = Math.Clamp(step.TimeoutSeconds ?? 600, 1, 3600);
+            var timeout = Math.Clamp(step.TimeoutSeconds ?? (kind is PlanStepKind.Service or PlanStepKind.Container ? 120 : 600), 1, 3600);
             var shell = string.IsNullOrWhiteSpace(step.Shell) ? HostSystem.DefaultShell : step.Shell.Trim();
             var continueOnError = step.ContinueOnError ?? false;
 
@@ -158,7 +203,7 @@ internal static class PlanCompiler
             var ids = new List<string>(items?.Length ?? 1);
             if (items is null)
             {
-                steps.Add(Build(step, id, id, kind.Value, null, name, timeout, shell, continueOnError, defaultDirectory));
+                steps.Add(Build(step, id, id, kind.Value, null, name, timeout, shell, continueOnError, defaultDirectory, scratch));
                 ids.Add(id);
             }
             else
@@ -166,7 +211,7 @@ internal static class PlanCompiler
                 for (var index = 0; index < items.Length; index++)
                 {
                     var concreteId = $"{id}[{index}]";
-                    steps.Add(Build(step, concreteId, id, kind.Value, items[index], name, timeout, shell, continueOnError, defaultDirectory));
+                    steps.Add(Build(step, concreteId, id, kind.Value, items[index], name, timeout, shell, continueOnError, defaultDirectory, scratch));
                     ids.Add(concreteId);
                 }
             }
@@ -193,6 +238,15 @@ internal static class PlanCompiler
                 if (!alias.TryGetValue(dep, out var targets))
                 {
                     errors.Add($"step '{step.Id}': dependsOn '{dep}', which is not a step of this plan.");
+                    continue;
+                }
+
+                var isFinally = declaredStep.Finally ?? false;
+                if (isFinally != (declaredById[dep].Finally ?? false))
+                {
+                    errors.Add(isFinally
+                        ? $"step '{step.Id}' runs at the end: it may depend only on other 'finally' steps, not on '{dep}'."
+                        : $"step '{step.Id}' cannot depend on '{dep}', which runs at the end of the plan.");
                     continue;
                 }
 
@@ -228,6 +282,15 @@ internal static class PlanCompiler
                 TimeoutSeconds = step.TimeoutSeconds,
                 ContinueOnError = step.ContinueOnError,
                 GroupId = step.GroupId,
+                Finally = step.Finally,
+                Environment = step.Environment,
+                Ready = step.Ready,
+                Url = step.Url,
+                Method = step.Method,
+                Headers = step.Headers,
+                Body = step.Body,
+                ExpectStatus = step.ExpectStatus,
+                Expect = step.Expect,
             });
         }
 
@@ -251,11 +314,22 @@ internal static class PlanCompiler
         int timeout,
         string shell,
         bool continueOnError,
-        string defaultDirectory)
+        string defaultDirectory,
+        string? scratch)
     {
-        string? Apply(string? text) => text is null
-            ? null
-            : item is null ? text : text.Replace("${" + itemName + "}", item, StringComparison.Ordinal);
+        string? Apply(string? text)
+        {
+            if (text is not null && item is not null)
+                text = text.Replace("${" + itemName + "}", item, StringComparison.Ordinal);
+            return scratch is null ? text : text?.Replace(ScratchToken, scratch, StringComparison.Ordinal);
+        }
+
+        Dictionary<string, string> ApplyAll(Dictionary<string, string>? values) =>
+            (values ?? []).ToDictionary(v => v.Key, v => Apply(v.Value) ?? "");
+
+        var arguments = item is null ? spec.Arguments : Substitute(spec.Arguments, itemName, item);
+        if (scratch is not null && arguments is { } withScratch)
+            arguments = ReplaceScratch(withScratch, scratch);
 
         var workingDirectory = Apply(spec.WorkingDirectory);
         var paths = (spec.Paths ?? [])
@@ -266,16 +340,72 @@ internal static class PlanCompiler
         {
             Id = id,
             Kind = kind,
-            Target = kind == PlanStepKind.Tool ? Apply(spec.Tool) ?? "" : "command",
+            Target = kind == PlanStepKind.Tool ? Apply(spec.Tool) ?? "" : kind.ToString().ToLowerInvariant(),
             Command = Apply(spec.Command),
             Shell = shell,
             WorkingDirectory = workingDirectory,
-            Arguments = item is null ? spec.Arguments : Substitute(spec.Arguments, itemName, item),
+            Arguments = arguments,
             DependsOn = [],
             Paths = paths,
             TimeoutSeconds = timeout,
             ContinueOnError = continueOnError,
             GroupId = groupId == id ? null : groupId,
+            Finally = spec.Finally ?? false,
+            Environment = ApplyAll(spec.Environment),
+            Ready = new PlanReadiness(NullIfBlank(Apply(spec.ReadyUrl)), spec.ReadyPort, NullIfBlank(Apply(spec.ReadyText))),
+            Url = Apply(spec.Url),
+            Method = string.IsNullOrWhiteSpace(spec.Method) ? "GET" : spec.Method.Trim().ToUpperInvariant(),
+            Headers = ApplyAll(spec.Headers),
+            Body = Apply(spec.Body),
+            ExpectStatus = spec.ExpectStatus,
+            Expect = (spec.Expect ?? []).Select(text => Apply(text)!).ToArray(),
+        };
+    }
+
+    /// <summary>A step that can never work is refused before the plan starts anything.</summary>
+    private static string? Problem(PlanStepSpec step, PlanStepKind kind)
+    {
+        var ready = !string.IsNullOrWhiteSpace(step.ReadyUrl) || step.ReadyPort is not null || !string.IsNullOrWhiteSpace(step.ReadyText);
+        if (kind is PlanStepKind.Command or PlanStepKind.Service && string.IsNullOrWhiteSpace(step.Command))
+            return "it needs a command.";
+        if (kind is PlanStepKind.Service or PlanStepKind.Container && !ready)
+            return "say when it is ready: readyUrl, readyPort or readyText.";
+        if (kind is not (PlanStepKind.Service or PlanStepKind.Container) && ready)
+            return "readyUrl, readyPort and readyText are for kind 'service' and 'container'.";
+        if (kind is PlanStepKind.Service or PlanStepKind.Container && step.Expect is { Length: > 0 })
+            return "'expect' is not for a service or a container: use readyText, or a step that depends on it.";
+        if (kind is PlanStepKind.Service or PlanStepKind.Container && step.Finally == true)
+            return "a service or a container cannot start at the end of the plan.";
+        if (kind is not (PlanStepKind.Command or PlanStepKind.Service) && step.Environment is { Count: > 0 })
+            return "'environment' is for kind 'command' and 'service'; a tool or a container takes it in its arguments.";
+        if (kind == PlanStepKind.Container
+            && !(step.Arguments is { ValueKind: JsonValueKind.Object } json
+                 && json.EnumerateObject().Any(p => p.Name.Equals("image", StringComparison.OrdinalIgnoreCase))))
+            return "it needs arguments.image (docker_run's arguments).";
+        if (kind == PlanStepKind.Http && string.IsNullOrWhiteSpace(step.Url))
+            return "it needs a url.";
+        return null;
+    }
+
+    private static string? NullIfBlank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
+
+    public const string ScratchToken = "${scratch}";
+
+    /// <summary>Replaces the token inside every string value: a folder is mostly the start of a longer path.</summary>
+    private static JsonElement ReplaceScratch(JsonElement json, string scratch)
+    {
+        if (!json.GetRawText().Contains(ScratchToken, StringComparison.Ordinal))
+            return json;
+
+        return JsonSerializer.SerializeToElement(Replace(JsonNode.Parse(json.GetRawText())));
+
+        JsonNode? Replace(JsonNode? node) => node switch
+        {
+            JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Replace(p.Value)))),
+            JsonArray array => new JsonArray(array.Select(Replace).ToArray()),
+            JsonValue value when value.TryGetValue<string>(out var text) =>
+                JsonValue.Create(text.Replace(ScratchToken, scratch, StringComparison.Ordinal)),
+            _ => node?.DeepClone(),
         };
     }
 

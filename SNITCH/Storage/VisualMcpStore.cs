@@ -31,11 +31,11 @@ public sealed record PackageDependency(
     string Project, string ParentId, string ParentVersion, string Tfm, string ChildId, string ChildVersion);
 
 /// <summary>
-/// The project's on-disk context store, split per domain into three SQLite databases under
-/// <c>&lt;solution directory&gt;/.visualMCP/</c>: <c>visualmcp.db</c> keeps the facts that are expensive to
-/// recompute (today: the last inspection report) so they survive a restart of the server, while the
-/// board and the indexes live in their own files — see <see cref="EnsureBoardDatabase"/> and
-/// <see cref="EnsureMetacodeDatabase"/>.
+/// The project's on-disk context store, split per domain under <c>&lt;solution directory&gt;/.visualMCP/</c>:
+/// <c>visualmcp.db</c> keeps the facts that are expensive to recompute (today: the last inspection report)
+/// so they survive a restart of the server, the indexes live in their own file (see
+/// <see cref="EnsureMetacodeDatabase"/>), and the board is a folder of text files under the same directory
+/// (see <see cref="EnsureStoreDirectory"/>).
 /// </summary>
 public interface IVisualMcpStore
 {
@@ -50,20 +50,21 @@ public interface IVisualMcpStore
 
     /// <summary>
     /// Opens the main store if it is not open yet and returns the database path, or null when it is
-    /// unavailable. Other owners of the same file (the kanban board) open their own connection.
+    /// unavailable. Other owners of the same file (the metacode indexes) open their own connection.
     /// </summary>
     string? EnsureDatabase();
 
     /// <summary>
-    /// Ensures the board's own database (<c>board.db</c>) beside the main one and returns its path, or
-    /// null when the workspace has no store. First call copies the board tables an older build wrote
-    /// into <c>visualmcp.db</c> and drops them there.
+    /// The workspace's <c>.visualMCP</c> directory — created when missing — or null when the workspace
+    /// has no solution. For the owners that keep files instead of tables (the board): they need the
+    /// directory, not the SQLite connection, so they work whether or not the database opens.
     /// </summary>
-    string? EnsureBoardDatabase();
+    string? EnsureStoreDirectory();
 
     /// <summary>
-    /// Ensures the indexes' own database (<c>metacode.db</c>) beside the main one and returns its path,
-    /// or null when the workspace has no store. Same first-call migration as the board.
+    /// Ensures the indexes' own database (<c>metacode.db</c>) beside the main one and returns its path, or
+    /// null when the workspace has no store. On the first call the tables an older build wrote into
+    /// <c>visualmcp.db</c> are brought over (verified, then dropped there).
     /// </summary>
     string? EnsureMetacodeDatabase();
 
@@ -133,12 +134,12 @@ public interface IVisualMcpStore
 
 /// <summary>
 /// Lazily opens the workspace's store databases, keyed on the primary (shallowest) solution. The store
-/// is split per domain into three files under <c>&lt;solution&gt;/.visualMCP/</c> — <c>visualmcp.db</c>
-/// (this class: facts, command log, history, packages, artifacts, leases, text index), <c>board.db</c>
-/// (the plan, through <see cref="EnsureBoardDatabase"/>) and <c>metacode.db</c> (the indexes, through
-/// <see cref="EnsureMetacodeDatabase"/>) — so a writer in one domain never serializes on a writer in
-/// another. Every operation degrades to a no-op when no solution is loaded or SQLite cannot be used:
-/// the store is an optimisation, never a dependency.
+/// is split per domain under <c>&lt;solution&gt;/.visualMCP/</c> — <c>visualmcp.db</c> (this class: facts,
+/// command log, history, packages, artifacts, leases, text index), <c>metacode.db</c> (the indexes, through
+/// <see cref="EnsureMetacodeDatabase"/>) and <c>board/</c> (the plan, a folder of text files the board
+/// service owns, through <see cref="EnsureStoreDirectory"/>) — so a writer in one domain never serializes
+/// on a writer in another. Every operation degrades to a no-op when no solution is loaded or SQLite
+/// cannot be used: the store is an optimisation, never a dependency.
 /// </summary>
 public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
 {
@@ -161,10 +162,6 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
     private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
     public string? StoreProblem => _problem;
-
-    /// <summary>The board domain's tables, which move from <c>visualmcp.db</c> into <c>board.db</c>.</summary>
-    private static readonly string[] BoardDomainTables =
-        ["board_item", "board_comment", "board_history", "board_memory"];
 
     /// <summary>The indexes domain's tables, which move from <c>visualmcp.db</c> into <c>metacode.db</c>.</summary>
     private static readonly string[] MetacodeDomainTables =
@@ -196,33 +193,35 @@ public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable
     }
 
     /// <summary>
-    /// Ensures the board's own database (<c>board.db</c>) exists beside the main one and returns its
-    /// path, or null when the workspace has no store. On the first call the board tables an older
-    /// build wrote into <c>visualmcp.db</c> are copied over (verified, then dropped there); a database
-    /// that already exists is left exactly as it is.
+    /// The <c>.visualMCP</c> directory of the workspace's store, or null when there is no solution or
+    /// the folder cannot be created. Resolved once, like the database: it belongs to the workspace,
+    /// not to whichever solution happens to be active.
     /// </summary>
-    public string? EnsureBoardDatabase()
+    public string? EnsureStoreDirectory()
     {
-        try
+        using (Gate())
         {
-            if (EnsureDatabase() is null) return null;
-            var path = Path.Combine(Path.GetDirectoryName(DatabasePath)!, "board.db");
-            VisualMcpStoreDomain.Prepare(path, DatabasePath!, BoardDomainTables, VisualMcpSchema.EnsureBoard);
-            using (Gate()) VisualMcpStoreDomain.DropLegacyTables(_connection!, BoardDomainTables);
-            return path;
-        }
-        catch (Exception cause) when (cause is SqliteException or IOException or InvalidOperationException)
-        {
-            // The store is an optimisation: a domain database that cannot be prepared right now
-            // degrades to no-board, and the next call retries the preparation from scratch.
-            _ = cause;
-            return null;
+            var storeDirectory = _storeDirectory ??= ResolveStoreDirectory();
+            if (string.IsNullOrWhiteSpace(storeDirectory)) return null;
+
+            try
+            {
+                var visualMcpDirectory = Path.Combine(storeDirectory, ".visualMCP");
+                Directory.CreateDirectory(visualMcpDirectory);
+                return visualMcpDirectory;
+            }
+            catch (Exception cause) when (cause is IOException or UnauthorizedAccessException)
+            {
+                _ = cause;
+                return null;
+            }
         }
     }
 
     /// <summary>
     /// Ensures the indexes' own database (<c>metacode.db</c>) exists beside the main one and returns
-    /// its path, or null when the workspace has no store. Same first-call migration as the board.
+    /// its path, or null when the workspace has no store. On the first call the tables an older build
+    /// wrote into <c>visualmcp.db</c> are brought over (verified, then dropped there).
     /// </summary>
     public string? EnsureMetacodeDatabase()
     {

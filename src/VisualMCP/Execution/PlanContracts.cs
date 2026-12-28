@@ -2,11 +2,23 @@ using System.Text.Json;
 
 namespace VisualMCP.Execution;
 
-/// <summary>What a plan step does: run a shell command, or call another VisualMCP tool.</summary>
+/// <summary>What a plan step does.</summary>
 public enum PlanStepKind
 {
+    /// <summary>Runs a shell command to its end.</summary>
     Command,
+
+    /// <summary>Calls another VisualMCP tool.</summary>
     Tool,
+
+    /// <summary>Starts a program that keeps running until the plan ends.</summary>
+    Service,
+
+    /// <summary>Starts a container that is removed when the plan ends.</summary>
+    Container,
+
+    /// <summary>Sends an HTTP request and checks the answer.</summary>
+    Http,
 }
 
 /// <summary>
@@ -41,6 +53,29 @@ public sealed class PlanStep
     /// <summary>When true, a failure does not skip the steps that depend on this one.</summary>
     public bool ContinueOnError { get; init; }
 
+    /// <summary>Runs at the end whatever happened before, after the services and the containers are gone.</summary>
+    public bool Finally { get; init; }
+
+    /// <summary>Environment variables of a command or a service.</summary>
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>When a service or a container is ready for the steps that depend on it.</summary>
+    public PlanReadiness Ready { get; init; } = new(null, null, null);
+
+    public string? Url { get; init; }
+
+    public string Method { get; init; } = "GET";
+
+    public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
+
+    public string? Body { get; init; }
+
+    /// <summary>The status an HTTP step wants; null accepts any success.</summary>
+    public int? ExpectStatus { get; init; }
+
+    /// <summary>Texts the output must contain, or the step fails.</summary>
+    public IReadOnlyList<string> Expect { get; init; } = [];
+
     /// <summary>The id the caller wrote, when a for-each expanded this step; null otherwise.</summary>
     public string? GroupId { get; init; }
 }
@@ -53,7 +88,8 @@ public interface IPlanCommandRunner
 {
     /// <summary>Runs a shell command in <paramref name="workingDirectory"/> and returns the tool's own result shape.</summary>
     Task<Snitch.Execution.RunCommandResult> RunAsync(
-        string command, string shell, string? workingDirectory, int timeoutSeconds, CancellationToken ct);
+        string command, string shell, string? workingDirectory, int timeoutSeconds,
+        IReadOnlyDictionary<string, string> environment, CancellationToken ct);
 }
 
 /// <summary>

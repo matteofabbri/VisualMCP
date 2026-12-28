@@ -23,15 +23,15 @@ In a .NET repository, use these tools instead of shell probes or reading files b
 | `grep -rn` "who implements this interface" | `find_implementations` / `find_derived_types` |
 | "show me the body of this type/method" (you just saw its name) | `read_symbol{symbolName}` — one call instead of `search_text` + `read_file` |
 | `sed -n '10,40p' file.cs`, `cat`, `head`, `tail` | `read_file{path, fromLine, toLine}` |
-| reading several files whose paths you already know | `read_files{paths[]}` — one round-trip, budgeted, per-file errors |
-| `grep` for arbitrary text in any file | `search_text{pattern, path, glob}` |
-| `grep` and then reading the file to see the code | `search_code{pattern, path}` — every hit comes back as the whole declaration, one call instead of `search_text` + `read_file` |
-| several DLLs or NuGet packages to inspect | `inspect_assemblies`, `inspect_packages` - one call each instead of a plural loop; the C# of a binary, and evidence-grade decompilation, are REA's (`decompile_all`, `import_managed_reconstruction`) |
+| reading several files, or ranges of them, whose paths you already know | `read_files{paths[], ranges[{path, fromLine, toLine}]}` — one round-trip, budgeted, per-file errors |
+| `grep` for arbitrary text in any file | `search_text{pattern, path, glob, detail}` — `detail="member"` shows the declaration containing each match, `detail="file"` each file once with its outline; `patterns[]` runs several regexes in one call |
+| `grep` and then reading the file to see the code | `search_text{pattern, path, detail: "member"}` (alias: `search_code{pattern, path}`) — every hit comes back as the whole declaration, one call instead of `search_text` + `read_file` |
+| several DLLs or NuGet packages to inspect | `inspect_assemblies`, `inspect_packages`; one package's direct dependencies -> `inspect_package{dependencies: true}` — one call each instead of a plural loop; the C# of a binary, and evidence-grade decompilation, are REA's (`decompile_all`, `import_managed_reconstruction`) |
 | writing code through the pseudocode model | `metacoding{action: rewrite / insert}` (mechanical style fixes stay in `simplify_code`) |
 | `ls`, `dir`, `find` | `list_directory{path}` |
-| `ls -R`, `dir /s`, "walk down this tree to see the shape" | `read_tree{path, depth, pattern}` — one call instead of one `list_directory` per level |
+| `ls -R`, `dir /s`, "walk down this tree to see the shape", "which file do I open?" | `read_tree{path, depth, pattern, summary}` — one call instead of one `list_directory` per level; `summary: true` appends a one-line synopsis per file |
 | opening a type to see its members | `get_type_members` / `get_symbol_info` |
-| guessing whether the code compiles | `get_diagnostics` / `build_project` |
+| guessing whether the code compiles | `get_diagnostics` / `build_project` — each diagnostic carries its offending source line and context, so no read follows the build |
 | run only the tests a change reaches | `run_affected_tests{baseRef}` — git diff → the tests that reference the changed symbols, run in one call (`test_impact_analysis` lists them without running) |
 | re-run exactly what failed in the last run | `rerun_failed` |
 | one test, one class, or a raw `dotnet test --filter` | `run_test{testName?, className?, filter?}` |

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Logging;
@@ -275,13 +276,43 @@ public sealed class BinlogAnalysisService : IBinlogAnalysisService
                 args.Message));
         };
 
-        source.Replay(path);
+        ReplayLog(source, path);
 
         if (facts.Start is null && facts.Projects.Count > 0) facts.Start = facts.Projects.Min(project => project.Started);
         if (facts.End is null && facts.Projects.Count > 0)
             facts.End = facts.Projects.Max(project => project.Started + project.Duration);
 
         return facts;
+    }
+
+    /// <summary>
+    /// The CLI that writes the log can be a newer SDK than the one this process could register (the
+    /// locator only takes an SDK its runtime can load). A recent MSBuild reads such a log when asked
+    /// to, skipping the records it does not know, and requires a subscriber for what it skips — but only
+    /// through the overload that takes a reader: the one that takes a path always refuses. None of
+    /// this is in the older reference assembly this project compiles against, hence the reflection;
+    /// an MSBuild without it reads by path and refuses a newer log with its own message.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReplayLog(BinaryLogReplayEventSource source, string path)
+    {
+        var type = source.GetType();
+        var allow = type.GetProperty("AllowForwardCompatibility");
+        var skipped = type.GetEvent("RecoverableReadError");
+        var replay = type.GetMethod("Replay", [typeof(BinaryReader), typeof(CancellationToken)]);
+        if (allow is null || replay is null || skipped?.EventHandlerType is not { } handlerType)
+        {
+            source.Replay(path);
+            return;
+        }
+
+        Action<object> ignore = static _ => { };
+        skipped.AddEventHandler(source, Delegate.CreateDelegate(handlerType, ignore.Target, ignore.Method));
+        allow.SetValue(source, true);
+
+        using var reader = new BinaryReader(new BufferedStream(
+            new GZipStream(File.OpenRead(path), CompressionMode.Decompress), 32768));
+        replay.CreateDelegate<Action<BinaryReader, CancellationToken>>(source)(reader, CancellationToken.None);
     }
 
     /// <summary>

@@ -120,7 +120,7 @@ public sealed class NuGetSourceParsingTests
         var sources = NuGetSourcesService.ParseSources(Output);
         Assert.Equal(2, sources.Count);
 
-        var json = ResultAssert.Json(sources);
+        var json = ResultAssert.Wire(sources);
         Assert.Equal("nuget.org", json[0].GetProperty("name").GetString());
         Assert.True(json[0].GetProperty("enabled").GetBoolean());
         Assert.Equal("https://api.nuget.org/v3/index.json", json[0].GetProperty("url").GetString());

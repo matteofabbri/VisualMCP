@@ -132,7 +132,7 @@ public sealed class NavigationExtrasTests
         using var scope = workspace;
         var service = new RemoveParamsModifierService(workspace);
 
-        var result = ResultAssert.Json(await service.RemoveParams(workspace.PathOf("Api.cs"), "Sum", null, dryRun: false));
+        var result = ResultAssert.Wire(await service.RemoveParams(workspace.PathOf("Api.cs"), "Sum", null, dryRun: false));
         Assert.Contains("Refused", result.GetProperty("error").GetString());
         Assert.Contains("params int[] values", workspace.Read("Api.cs"));
     }

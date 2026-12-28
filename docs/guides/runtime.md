@@ -146,7 +146,10 @@ different versions across projects. Vulnerability results include the advisory i
 and include transitive packages by default — most advisories hit indirect dependencies.
 
 `inspect_package` and `inspect_packages` are one-shot: give a package id and version, and they
-locate the cached DLL, then list its API. No solution needed. Decompiling that DLL to C# is REA's job.
+locate the cached DLL, then list its API. No solution needed. `dependencies=true` also resolves the
+direct dependencies the package's .nuspec declares (for the chosen target framework) and lists their
+APIs as type names, replacing a `locate_nuget_package` → `inspect_assembly` chain. Decompiling that
+DLL to C# is REA's job.
 
 `nuget_sources` goes through `dotnet nuget`, so the source lands in the same `NuGet.Config` chain the
 CLI and the build read. Credentials are passed to NuGet and **never echoed back** — the command it

@@ -115,7 +115,7 @@ added, commented, edited and deleted through the API.
 | Detailed info on a symbol (signature, doc, inheritance) | ✅ | `get_symbol_info` |
 | List the members of a type | ✅ | `get_type_members` |
 | Go-to-definition with the body (shows the declaration's source) | ✅ | `read_symbol` — semantically resolved, replaces `search_text` + `read_file` |
-| Full-text + regex search across all files | ✅ | `search_text` (regex, reads from disk) |
+| Full-text + regex search across all files | ✅ | `search_text` (regex, reads from disk; `detail` = `lines` / `member` declaration / `file` outline, `patterns[]` for several regexes; `search_code` is the `member` alias) |
 | **Repository full-text index (FTS5)** | ✅ | `text_index` — one row per line of every file (source, documentation, decompiled) in `.visualMCP/visualmcp.db`, identifiers split (`required` finds `GetRequiredService`), BM25 ranking, answer `file:line` + the line + context lines + the files that match most; incremental build by (length, mtime) and pruning of vanished files |
 | Search by AST structure (structural search) | ❌ | 🎯 ReSharper SSR — to implement |
 | Search by semantic pattern (e.g. "all methods that throw X") | ❌ | 🎯 |
@@ -358,7 +358,7 @@ instead of ignoring the id: they are layout, team choices or semantic changes, n
 | Automatic vulnerability fix | ✅ | `fix_nuget_vulnerabilities` |
 | Unify conflicting versions across projects | ✅ | `unify_nuget_version` |
 | Locate a DLL in the local NuGet cache | ✅ | `locate_nuget_package` |
-| Inspect a package's public API | ✅ | `inspect_package` |
+| Inspect a package's public API | ✅ | `inspect_package`, `inspect_packages` (`dependencies=true` resolves the .nuspec direct dependencies and lists their APIs) |
 | Central Package Management (CPM) handling | 🟡 | `update_solution` updates the `PackageVersion` rows of `Directory.Packages.props`; the file is neither created nor migrated |
 | License compliance check | ❌ | 🎯 |
 | Visual dependency graph | ❌ | 🎯 |
@@ -385,13 +385,14 @@ instead of ignoring the id: they are layout, team choices or semantic changes, n
 
 | Feature | Implemented | Notes |
 |---------|:---:|-------|
-| Build project/solution | ✅ | `build_project` |
+| Build project/solution | ✅ | `build_project` (diagnostics carry `sourceLine` + `sourceContext`) |
 | Run project | ✅ | `run_project` |
 | Extract errors from a build log | ✅ | `extract_build_log_errors` |
 | Run an arbitrary command | ✅ | `run_command` |
 | Stop the server (releases the DLL lock) | ✅ | `stop_server` |
 | Environment info (.NET SDKs, VS, OS) | ✅ | `get_environment_info` |
 | Deterministic workflow (DAG of steps, in parallel) | ✅ | `run_plan` — `tool` steps (any tool of the server, by name, with the same argument names as its schema) and `command` steps (shell); `dependsOn`, `paths` (two steps with a common path never run together), `forEach`/`as`, `continueOnError`, `onFailure`; the plan is validated **before** starting (duplicate id, unknown tool or dependency, cycle → nothing runs) and the report aggregates status, duration, exit code, error and output per step |
+| Try an app for real in one call (container, service, HTTP checks, guaranteed cleanup) | ✅ | `run_plan` steps of kind `container`, `service` and `http`, plus `expect`, `environment`, `finally` and the `${scratch}` folder |
 | Fan-out over files/projects without subagents | ✅ | `run_plan` with `forEach`: one concrete step per item, `${item}` substituted in command, tool, `workingDirectory`, `paths` and string arguments; one answer instead of N calls |
 | Isolation of parallel work | 🔧 | `run_plan` accepts a per-step `workingDirectory`: pointing at separate git worktrees isolates the work; creating the worktrees remains `git_run` |
 | Hot reload / watch mode | ❌ | 🎯 `dotnet watch` integration |
@@ -549,9 +550,9 @@ here. Decompilation - managed, Java and native - is REA's: the `visualmcp` skill
 | Load a solution (.sln/.slnx) | ✅ | `load_solution` |
 | List solutions in a directory | ✅ | `list_solutions` |
 | List a directory (with glob) | ✅ | `list_directory` |
-| Directory tree to depth N (prunes bin/obj/.git) | ✅ | `read_tree` |
+| Directory tree to depth N (prunes bin/obj/.git) | ✅ | `read_tree` (`summary=true` appends a one-line synopsis per file: doc summary/declared type, Markdown heading) |
 | Read a file (with offset and line limit) | ✅ | `read_file` |
-| Read several files in one call (output budget) | ✅ | `read_files` |
+| Read several files in one call (output budget) | ✅ | `read_files` (`paths[]` whole files + `ranges[{path, fromLine, toLine}]`) |
 | Move / rename a path | ✅ | `move_path` |
 | Project info (framework, output, packages) | ✅ | `get_project_info` |
 | Validate a solution's structure | ✅ | `check_solution` |

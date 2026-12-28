@@ -4,11 +4,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Snitch.Storage.Schema;
 
 /// <summary>
-/// The EF Core models of the store's databases, split per domain: three files under
-/// <c>&lt;solution&gt;/.visualMCP/</c> instead of one, so the board, the metacode/symbol indexes and
-/// the main store never serialize on each other's writes. The row classes are shared; each context
-/// declares only its domain's tables, and <see cref="VisualMcpSchema"/> creates each file's tables
-/// from its context.
+/// The EF Core models of the store's databases, split per domain: two files under
+/// <c>&lt;solution&gt;/.visualMCP/</c> instead of one, so the metacode/symbol indexes and the main
+/// store never serialize on each other's writes. The row classes are shared; each context declares
+/// only its domain's tables, and <see cref="VisualMcpSchema"/> creates each file's tables from its
+/// context. (The board is not here: it is a folder of text files, <c>Snitch.Planning.BoardFolder</c>.)
 /// </summary>
 /// <remarks>
 /// <para>
@@ -146,56 +146,6 @@ public sealed class VisualMcpDbContext : DbContext
             row.ToTable("ti_row");
             row.HasNoKey();
             row.HasIndex(line => line.Path).HasDatabaseName("ti_row_path");
-        });
-
-        VisualMcpSchemaConvention.Apply(model);
-    }
-}
-
-/// <summary>The board's own database: the kanban plan, its audit trail and the durable memory notes.</summary>
-public sealed class BoardDbContext : DbContext
-{
-    public BoardDbContext(DbContextOptions<BoardDbContext> options) : base(options) { }
-
-    public DbSet<BoardItemRow> BoardItems => Set<BoardItemRow>();
-
-    public DbSet<BoardCommentRow> BoardComments => Set<BoardCommentRow>();
-
-    public DbSet<BoardHistoryRow> BoardHistory => Set<BoardHistoryRow>();
-
-    public DbSet<BoardMemoryRow> BoardMemories => Set<BoardMemoryRow>();
-
-    protected override void OnModelCreating(ModelBuilder model)
-    {
-        model.Entity<BoardItemRow>(row =>
-        {
-            row.ToTable("board_item");
-            row.HasKey(item => item.Id);
-            row.HasIndex(item => new { item.Status, item.Position }).HasDatabaseName("board_item_status");
-        });
-
-        model.Entity<BoardCommentRow>(row =>
-        {
-            row.ToTable("board_comment");
-            row.HasKey(comment => comment.Id);
-            row.HasIndex(comment => comment.ItemId).HasDatabaseName("board_comment_item");
-        });
-
-        model.Entity<BoardHistoryRow>(row =>
-        {
-            row.ToTable("board_history");
-            row.HasKey(history => history.Id);
-            row.HasIndex(history => history.ItemId).HasDatabaseName("board_history_item");
-        });
-
-        // Durable knowledge, next to the plan. Topic is indexed but not unique: the history of a topic is
-        // what tells a reversed decision from a fact, and only the row with no successor is "current".
-        model.Entity<BoardMemoryRow>(row =>
-        {
-            row.ToTable("board_memory");
-            row.HasKey(memory => memory.Id);
-            row.HasIndex(memory => memory.Topic).HasDatabaseName("board_memory_topic");
-            row.HasIndex(memory => memory.SupersededBy).HasDatabaseName("board_memory_current");
         });
 
         VisualMcpSchemaConvention.Apply(model);

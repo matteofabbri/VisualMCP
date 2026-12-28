@@ -80,7 +80,7 @@ public sealed class ProductSurfaceTests
         using var scope = workspace;
         var service = new InspectionConfigurationService(workspace);
 
-        var result = ResultAssert.Json(await service.ConfigureOptionAsync("csharp_prefer_braces", "true", "solution", null, null));
+        var result = ResultAssert.Wire(await service.ConfigureOptionAsync("csharp_prefer_braces", "true", "solution", null, null));
         Assert.True(result.GetProperty("changed").GetBoolean());
 
         var text = File.ReadAllText(Path.Combine(workspace.RootDirectory, ".editorconfig"));

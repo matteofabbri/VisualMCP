@@ -66,7 +66,9 @@ read_file
   toLine   – last line to read (1-based, optional)
 
 read_files
-  paths    – file paths to read, in order (duplicates dropped)
+  paths    – file paths to read in full, in order (duplicates dropped)
+  ranges   – ranged reads in order: [{path, fromLine, toLine}] (1-based; omit either end);
+             mixes with paths, so one call can read whole files and ranges of others
   maxBytes – total output budget in characters (2000-190000, default 60000)
 
 read_tree
@@ -74,15 +76,36 @@ read_tree
   depth               – levels of contents to expand (1-8, default 3)
   pattern             – glob for file names, e.g. *.cs (default *)
   includeBuildFolders – include bin, obj, .git, .vs, .idea, node_modules (default false)
+  summary             – append a one-line synopsis per file: first XML doc summary or declared
+                        type (C#/VB), first heading (Markdown) (default false)
   maxEntries          – cap on rendered entries (50-2000, default 600)
+
+search_text
+  path         – directory (or single file) to search in
+  pattern      – regex pattern (omit when patterns is given)
+  patterns     – several regex patterns in one call (a section per pattern)
+  detail       – 'lines' (default: numbered matching lines + context)
+                 | 'member' (the declaration that contains each match, with its XML docs)
+                 | 'file' (each matching file once, with matching lines + top-level outline)
+  glob         – glob filter (default '*' for lines/file, '*.cs' for member)
+  recursive    – recurse into subdirectories (default true)
+  ignoreCase   – case-insensitive match (default false)
+  maxMatches   – cap (default 200 for lines/file, 100 for member)
+  contextLines – lines of context around each match, 0-10 (default 0)
+  maxChars     – output budget for detail='member' (default 60000)
+
+search_code    – alias of search_text detail='member' (same parameters it always had)
 ```
 
 `read_file` prints plain numbered source (`path (lines X-Y of N)`, then the lines). `read_files`
-prints the same shape once per file; a file that fails does not abort the batch (its error is
-reported in place), and when the budget runs out the remaining paths are named at the end so a
-second call can ask for exactly those. `read_tree` prints an indented tree with sizes and
-per-folder counts; folders deeper than `depth` are named but not expanded, and folders with more
-than 30 matching files are summarised.
+prints the same shape once per file or per range; a file that fails does not abort the batch (its
+error is reported in place), a range past the end of the file is an empty answer instead of an
+error, and when the budget runs out the remaining paths are named at the end so a second call can
+ask for exactly those. `read_tree` prints an indented tree with sizes and per-folder counts; folders
+deeper than `depth` are named but not expanded, folders with more than 30 matching files are
+summarised, and `summary=true` answers "which file do I open?" from the listing itself.
+`search_text` is the one search tool: `lines` for logs/configs, `member` for code (never needs a
+`read_file` after it), `file` to pick the file to open; `patterns[]` replaces one search per pattern.
 
 ## Testing
 
@@ -94,6 +117,7 @@ run_tests
   timeoutSeconds – budget for the whole call (default 600, clamped to 10..3600), shared by every target;
                   on expiry the dotnet test process tree is killed and the summary reads outcome=TimedOut,
                   with the targets that never started listed in notRun
+  environment   — variables for the test process, e.g. {"TEST_DATABASE":"Host=localhost"} (optional)
 
 run_test(testName?, className?, projectName?, filter?, timeoutSeconds=300)
 rerun_failed(projectName?, timeoutSeconds=300)
@@ -402,6 +426,26 @@ nuget_sources(action=list|add|update|remove|enable|disable, name?, url?,
 
 `launch_settings` and `publish_profile` are the setters of two files that otherwise stay text:
 read/write a single profile without reformatting the document, and preview the result first.
+
+```
+build_project
+  projectName?, configuration=Debug, noCopyOutput=true, restore=true,
+  timeoutSeconds=120, runAnalyzers=true
+                → compiler errors/warnings with file, line, column, code, message, project,
+                  plus `sourceLine` (the offending line, trimmed) and `sourceContext` (one line
+                  before and after, numbered) when the file exists — acting on a CS#### needs
+                  no read after the build. The analyzer pass rides along beside them.
+
+inspect_package(packageId, version?, targetFramework?, typeFilter?, includeMembers=true,
+                maxTypes=300, dependencies=false)
+inspect_packages(packages[] (id | id@version), typeFilter?, includeMembers=true,
+                 maxTypes=120, dependencies=false)
+                → locate the package DLL in the NuGet cache and inspect its public API;
+                  dependencies=true also lists the direct .nuspec dependencies for the chosen
+                  target framework (union of groups when none names it) with each one's API as
+                  type names (members off, up to 80 types), replacing a locate_nuget_package →
+                  inspect_assembly chain.
+```
 
 ## Disk hygiene
 

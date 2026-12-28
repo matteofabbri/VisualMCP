@@ -46,7 +46,7 @@ trip instead of one call per step.
 How it behaves:
 
 - A step is either a **tool** call — any tool this server exposes, by name, with the argument names its
-  schema uses — or a **command** (`powershell`, `pwsh`, `cmd`, `bash`).
+  schema uses — or a **command** (`powershell`, `pwsh`, `cmd`, `bash`), with optional `environment` variables.
 - **`dependsOn`** orders steps. Independent steps run concurrently, bounded by `maxConcurrency`.
 - **`paths`** declares what a step writes. Two steps whose paths overlap never run at the same time,
   which is what makes parallel edits safe.
@@ -57,6 +57,41 @@ How it behaves:
   `"continue"` runs them anyway. `continueOnError` marks a step's failure as tolerable.
 - The report aggregates every step's status, timing, exit code, error and output, under a per-step
   `outputChars` budget.
+
+### Trying a program for real
+
+Three more kinds of step start a program, check it and take it away again, in the same call:
+
+| `kind` | What it does | Fields |
+|---|---|---|
+| `container` | Starts a disposable container and waits until it is ready | `arguments` (those of `docker_run`), `readyUrl` / `readyPort` / `readyText` |
+| `service` | Starts a program that keeps running and waits until it is ready | `command`, `shell`, `workingDirectory`, `environment`, `readyUrl` / `readyPort` / `readyText` |
+| `http` | Sends a request and checks the answer | `url`, `method`, `headers`, `body`, `expectStatus` (default: any 2xx), `expect` |
+
+```json
+{
+  "name": "verify",
+  "steps": [
+    { "id": "db", "kind": "container", "readyUrl": "http://localhost:18123/ping",
+      "arguments": { "image": "clickhouse/clickhouse-server:26.8", "ports": ["127.0.0.1:18123:8123"] } },
+    { "id": "build", "kind": "command", "command": "dotnet build src/MyApp --artifacts-path '${scratch}'" },
+    { "id": "app", "kind": "service", "dependsOn": ["db", "build"],
+      "command": "dotnet '${scratch}/bin/MyApp/debug/MyApp.dll'", "workingDirectory": "src/MyApp",
+      "environment": { "ASPNETCORE_URLS": "http://localhost:5090" }, "readyUrl": "http://localhost:5090/" },
+    { "id": "home", "kind": "http", "dependsOn": ["app"], "url": "http://localhost:5090/", "expect": ["Welcome"] }
+  ]
+}
+```
+
+- **Nothing is left behind.** Services and containers are stopped and removed at the end whether the plan succeeded,
+  failed or was cancelled. On Windows the programs go away even if the server itself is killed; a container does not.
+- **`finally: true`** marks an extra cleanup step: it runs at the end in every case, after the services are gone.
+- **`${scratch}`** is a temporary folder, deleted at the end. Building into it leaves alone the files a running copy
+  of the app holds open.
+- **`expect`** works on commands, tools and requests: the step fails when a text is missing from its output.
+- A service is refused when its ready port is already in use: the plan would test the program that holds it.
+- When something fails, `services` in the report carries the last output of each program.
+- A tool step fails when the tool reports an error, `succeeded: false` or failed tests.
 
 Use it for **mechanical** work: the same operation over many files, or a build that depends on a set of
 edits. Do not use it for steps that need judgement between them — that is still the model's job.
@@ -186,10 +221,10 @@ still reference the image. Prune is irreversible.
 | Need | Tool |
 |---|---|
 | Read one file | `read_file` |
-| Read several known files | `read_files` — one budgeted call, per-file errors |
-| See a folder tree | `read_tree` — one call, build folders skipped |
+| Read several known files or line ranges | `read_files` — one budgeted call, `paths[]` + `ranges[{path, fromLine, toLine}]`, per-file errors |
+| See a folder tree, or pick the file to open | `read_tree` — one call, build folders skipped; `summary=true` adds a one-line synopsis per file |
 | Inventory one folder | `list_directory` |
-| Regex search any text | `search_text` |
+| Regex search any text | `search_text` — `detail` = `lines` / `member` declaration / `file` outline, `patterns[]` for several regexes |
 | Ranked word search across the solution | `text_index` |
 | Symbol declarations and typed usages | `reference_index` |
 | Move or rename a file | `move_path` |
@@ -198,7 +233,9 @@ still reference the image. Prune is irreversible.
 Three search tools, three different jobs:
 
 - **`search_text`** is grep with structure: regex, glob filter, context, `file:line`. Use it for configs,
-  logs, C/C++ headers and arbitrary text.
+  logs, C/C++ headers and arbitrary text; `detail="member"` returns the declaration that contains each
+  hit (the `search_code` answer), `detail="file"` returns each matching file once with its top-level
+  outline, and `patterns[]` runs several regexes in one call.
 - **`text_index`** is a full-text index in the store. Words are matched inside identifiers (`required`
   finds `GetRequiredService`), results are BM25-ranked, and one call returns the matching line plus the
   files that match most. Use it when you want *where is this named/documented* and do not need a regex.

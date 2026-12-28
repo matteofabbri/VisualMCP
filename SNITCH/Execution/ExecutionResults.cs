@@ -262,7 +262,14 @@ public sealed record BuildPackagingResult
 
 /// <summary>One compiler diagnostic parsed out of a build's output.</summary>
 public sealed record BuildProjectDiagnostic(
-    string File, int? Line, int? Column, string Code, string Message, string? Project);
+    string File, int? Line, int? Column, string Code, string Message, string? Project)
+{
+    /// <summary>The offending source line, trimmed, when <see cref="File"/> and <see cref="Line"/> exist on disk.</summary>
+    public string? SourceLine { get; init; }
+
+    /// <summary>One line before and after the offending line, numbered (<c>  41: text</c>), when the file exists.</summary>
+    public IReadOnlyList<string>? SourceContext { get; init; }
+}
 
 /// <summary>A build's structured answer: the diagnostics, the counts and the analyzer pass.</summary>
 public sealed record BuildProjectResult

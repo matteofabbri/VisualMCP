@@ -7,7 +7,8 @@ namespace Snitch.Languages.CSharp.Testing;
 
 public interface IRunTestsService
 {
-    Task<object> RunTests(string? projectFilter, string? extraArgs, int timeoutSeconds);
+    Task<object> RunTests(string? projectFilter, string? extraArgs, int timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environment = null, CancellationToken cancellationToken = default);
 }
 
 public sealed class RunTestsService : IRunTestsService
@@ -18,7 +19,9 @@ public sealed class RunTestsService : IRunTestsService
     public async Task<object> RunTests(
         string? projectFilter = null,
         string? extraArgs = null,
-        int timeoutSeconds = 600)
+        int timeoutSeconds = 600,
+        IReadOnlyDictionary<string, string>? environment = null,
+        CancellationToken cancellationToken = default)
     {
         var service  = _workspace;
         var solution = await service.EnsureSolutionLoadedAsync();
@@ -60,7 +63,8 @@ public sealed class RunTestsService : IRunTestsService
             // One deadline for the whole call, not one per target: a projectFilter that selects three
             // projects must not hold the client for three times the budget.
             var budget = Math.Clamp(timeoutSeconds, 10, 3600);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(budget));
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(budget));
 
             var next = 0;
             for (; next < targets.Count; next++)
@@ -72,7 +76,8 @@ public sealed class RunTestsService : IRunTestsService
                 Directory.CreateDirectory(resultsDir);
 
                 var args = BuildArgs(targets[next], resultsDir, extraArgs);
-                var (exitCode, stdout, stderr, elapsed, killed) = await ExecAsync("dotnet", args, deadline.Token);
+                var (exitCode, stdout, stderr, elapsed, killed) = await ExecAsync("dotnet", args, environment, deadline.Token);
+                cancellationToken.ThrowIfCancellationRequested();
 
                 durationMs += (long)elapsed.TotalMilliseconds;
                 timedOut   |= killed;
@@ -260,7 +265,7 @@ public sealed class RunTestsService : IRunTestsService
     /// pipes, and what it printed on the way there is the only thing that explains the run.
     /// </summary>
     private static async Task<(int exitCode, string stdout, string stderr, TimeSpan elapsed, bool timedOut)> ExecAsync(
-        string exe, string args, CancellationToken cancellationToken)
+        string exe, string args, IReadOnlyDictionary<string, string>? environment, CancellationToken cancellationToken)
     {
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -270,6 +275,8 @@ public sealed class RunTestsService : IRunTestsService
             CreateNoWindow         = true,
         };
         Snitch.Execution.ProcessRunner.RemoveInheritedMsBuildEnv(psi);
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+            psi.Environment[name] = value;
 
         var sw = Stopwatch.StartNew();
         using var proc = Process.Start(psi)!;

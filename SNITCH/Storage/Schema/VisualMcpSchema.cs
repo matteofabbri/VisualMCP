@@ -6,9 +6,9 @@ namespace Snitch.Storage.Schema;
 
 /// <summary>
 /// Creates the tables of the store's databases from the EF Core models: each domain has its own file
-/// under <c>&lt;solution&gt;/.visualMCP/</c> — <c>visualmcp.db</c> (the main store), <c>board.db</c>
-/// (the plan) and <c>metacode.db</c> (the indexes) — and this class turns each domain's model into DDL,
-/// so a writer in one domain never serializes on a writer in another.
+/// under <c>&lt;solution&gt;/.visualMCP/</c> — <c>visualmcp.db</c> (the main store) and
+/// <c>metacode.db</c> (the indexes) — and this class turns each domain's model into DDL, so a writer
+/// in one domain never serializes on a writer in another.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -47,9 +47,6 @@ public static class VisualMcpSchema
     /// <summary>Every table of the main store <see cref="Ensure"/> guarantees, including the FTS5 virtual table.</summary>
     public static IReadOnlyList<string> Tables => ScriptFor<VisualMcpDbContext>(FullText).Tables;
 
-    /// <summary>Every table of the board database.</summary>
-    public static IReadOnlyList<string> BoardTables => ScriptFor<BoardDbContext>(null).Tables;
-
     /// <summary>Every table of the metacode database.</summary>
     public static IReadOnlyList<string> MetacodeTables => ScriptFor<MetacodeDbContext>(null).Tables;
 
@@ -59,19 +56,12 @@ public static class VisualMcpSchema
     /// </summary>
     public static void Ensure(SqliteConnection connection) => EnsureCore<VisualMcpDbContext>(connection, FullText);
 
-    /// <summary>Creates the board domain's tables (board_item/comment/history/memory).</summary>
-    public static void EnsureBoard(SqliteConnection connection) => EnsureCore<BoardDbContext>(connection, null);
-
     /// <summary>Creates the metacode domain's tables (mc_*, source_document, si_*, native_*).</summary>
     public static void EnsureMetacode(SqliteConnection connection) => EnsureCore<MetacodeDbContext>(connection, null);
 
     /// <summary>A context over the main store, for code that wants the tables as entities instead of SQL text.</summary>
     public static VisualMcpDbContext CreateContext(SqliteConnection connection) =>
         new(new DbContextOptionsBuilder<VisualMcpDbContext>().UseSqlite(connection).Options);
-
-    /// <summary>A context over the board database, for the board's entity queries.</summary>
-    public static BoardDbContext CreateBoardContext(SqliteConnection connection) =>
-        new(new DbContextOptionsBuilder<BoardDbContext>().UseSqlite(connection).Options);
 
     /// <summary>A context over the metacode database, for the indexes' entity queries.</summary>
     public static MetacodeDbContext CreateMetacodeContext(SqliteConnection connection) =>
@@ -156,7 +146,7 @@ public static class VisualMcpSchema
     private static DomainScript ScriptFor<TContext>(string? extra)
         where TContext : DbContext
     {
-        // The domain key keeps the three models' scripts apart; the extra statement participates in the
+        // The domain key keeps the two models' scripts apart; the extra statement participates in the
         // digest because it, too, changes what Ensure creates.
         var key = typeof(TContext).FullName + "|" + (extra ?? string.Empty).GetHashCode().ToString("x8");
         return Scripts.GetOrAdd(key, _ => new Lazy<DomainScript>(() => Build<TContext>(extra))).Value;

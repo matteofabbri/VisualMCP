@@ -46,12 +46,12 @@ Conventions:
 | Tool | What it does |
 |---|---|
 | `read_file` | Read a file with line numbers, optionally a line range |
-| `read_files` | Read several files in one call, with a total output budget and per-file errors |
-| `read_tree` | An indented directory tree to a chosen depth, with sizes and counts; skips `bin`/`obj`/`.git` |
+| `read_files` | Read several files or line ranges in one call (`paths[]` + `ranges[{path, fromLine, toLine}]`), with a total output budget and per-file errors |
+| `read_tree` | An indented directory tree to a chosen depth, with sizes and counts; skips `bin`/`obj`/`.git`; `summary=true` appends a one-line synopsis per file (doc summary/type, Markdown heading) |
 | `list_directory` | One folder's inventory with sizes and timestamps; glob and name filters |
 | `move_path` | ✎ Move or rename a file or directory (physical move, not a symbol rename) |
-| `search_text` | Regex search across any files, with `file:line` and optional context |
-| `search_code` | The same regex, but every hit is resolved to the whole declaration that contains it (the search-then-read sequence in one call) |
+| `search_text` | Regex search across any files, one tool with three answer shapes via `detail`: `lines` (numbered lines + context), `member` (the declaration containing each match, with XML docs), `file` (each matching file once, with outline); `patterns[]` runs several regexes in one call |
+| `search_code` | Alias of `search_text detail="member"`: every hit resolved to the whole declaration that contains it (the search-then-read sequence in one call) |
 | `text_index` | Full-text index of the solution (FTS5): search, build, status, files; identifiers are split into words, BM25 ranking |
 | `download_file` | Download an http/https URL and save it or preview it |
 
@@ -245,7 +245,7 @@ See [Refactoring and style](guides/refactoring.md) for the workflow and guarante
 
 | Tool | What it does |
 |---|---|
-| `build_project` | Run `dotnet build` and return structured errors/warnings; runs the configured analyzers by default and can skip copying output so a running app does not lock files |
+| `build_project` | Run `dotnet build` and return structured errors/warnings, each with the offending `sourceLine` and one line of `sourceContext` when the file exists; runs the configured analyzers by default and can skip copying output so a running app does not lock files |
 | `analyze_binlog` | ✎ Read an MSBuild binary log — or run `dotnet build -bl` and analyse it — returning errors/warnings with project, file and line, the duration of every project and target, the target that dominates the wall clock, and the project graph |
 | `project_properties` | ✎ preview Read the evaluated MSBuild view (`dotnet msbuild -getProperty`/`-getItem`, so what `Directory.Build.props` and conditions contribute), and set/unset one property in the project or the nearest `Directory.Build.props`, build-gated |
 | `run_project` | Launch `dotnet run` with a timeout and capture startup output and the listening URL |
@@ -363,7 +363,7 @@ dotnet-stack or dotnet-monitor. Full workflows in [Profiling](guides/profiling.m
 | `check_nuget_vulnerabilities` | Known advisories (GHSA), with severity and links, including transitive packages |
 | `fix_nuget_vulnerabilities` | ✎ Update vulnerable top-level packages to their latest stable version |
 | `locate_nuget_package` | Find a package's DLLs in the local NuGet cache, grouped by target framework |
-| `inspect_package` | One-shot: locate a package and list its public API, without running it |
+| `inspect_package` | One-shot: locate a package and list its public API, without running it; `dependencies=true` also lists the direct .nuspec dependencies with their APIs |
 | `inspect_packages` | The same for several packages (`id` or `id@version`) in one call |
 | `search_nuget_packages` | Search the nuget.org gallery by id or keywords: version, description, downloads, authors, tags |
 | `nuget_sources` | ✎ List, add, update, remove, enable or disable the package sources through `dotnet nuget`; credentials are passed to NuGet and never echoed back |

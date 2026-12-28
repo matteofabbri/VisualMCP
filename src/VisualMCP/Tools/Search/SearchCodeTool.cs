@@ -16,8 +16,8 @@ public static class SearchCodeTool
         "search_text → read_file → read_file sequence. Files that are not part of the loaded solution (logs, configs, " +
         "non-.NET sources) come back as a window of lines around each match. A file that matches many times is printed " +
         "once per declaration with all its match lines. The output is capped (maxChars, maxMatches) and anything left out " +
-        "is named at the end. Prefer this to search_text whenever you intend to read the code you find; use search_text " +
-        "itself only when you want the raw matching lines of a non-code file.")]
+        "is named at the end. This is the same answer as search_text with detail=\"member\"; both stay available so " +
+        "existing prompts keep working.")]
     public static async Task<CallToolResult> SearchCode(
         ICodeSearchService search,
         [Description("Regex pattern to search for.")] string pattern,
@@ -33,7 +33,12 @@ public static class SearchCodeTool
             pattern, path, glob, ignoreCase, maxMatches, maxChars, contextLines, cancellationToken);
 
         if (result.Error is not null) return ToolText.Fail(result.Error);
+        return ToolText.Ok(Render(result));
+    }
 
+    /// <summary>The search_code answer as text: shared with <c>search_text detail="member"</c> so the two shapes never drift.</summary>
+    internal static string Render(CodeSearchResult result)
+    {
         var builder = new StringBuilder();
         builder.Append($"pattern \"{result.Pattern}\" in {result.Root} (glob {result.Glob}) — ")
                .Append(result.MatchCount).Append(" match(es) in ")
@@ -77,6 +82,6 @@ public static class SearchCodeTool
             builder.Append('\n');
         }
 
-        return ToolText.Ok(builder.ToString().TrimEnd('\n'));
+        return builder.ToString().TrimEnd('\n');
     }
 }

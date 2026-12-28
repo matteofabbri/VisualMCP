@@ -3,6 +3,7 @@ using ModelContextProtocol.Server;
 using System.ComponentModel;
 using System.IO.Enumeration;
 using System.Text;
+using Snitch.IO;
 using VisualMCP.Formatting;
 
 namespace VisualMCP.Tools.IO;
@@ -17,12 +18,16 @@ public static class ReadTreeTool
         "Use this INSTEAD OF calling list_directory once per folder to walk down a hierarchy \u2014 the whole shape " +
         "comes back at once, which is what you want at the start of an exploration. " +
         "Build/IDE folders (bin, obj, .git, .vs, .idea, node_modules) are skipped unless includeBuildFolders=true. " +
+        "summary=true appends a one-line synopsis per file \u2014 the first XML doc summary or the type it declares " +
+        "(C#/VB), the first heading (Markdown) \u2014 so the tree itself answers 'which file do I open?' and the next " +
+        "call is the read of that file, not a read_files of the whole folder. " +
         "For one folder's exact inventory use list_directory; for a single file's text use read_file.")]
     public static CallToolResult ReadTree(
         [Description("Root directory to describe.")] string path,
         [Description("Levels of contents to expand (1-8, default 3). Deeper folders are named but not expanded.")] int depth = 3,
         [Description("Glob for file names to list, e.g. '*.cs' (default '*' = every file).")] string pattern = "*",
         [Description("Include bin, obj, .git, .vs, .idea, node_modules (default false).")] bool includeBuildFolders = false,
+        [Description("Append a one-line synopsis per file: first XML doc summary or declared type (C#/VB), first heading (Markdown).")] bool summary = false,
         [Description("Maximum entries rendered in total (50-2000, default 600).")] int maxEntries = 600)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -65,6 +70,7 @@ public static class ReadTreeTool
         int files = 0;
         int dirs = 0;
         int pruned = 0;
+        int described = 0;
         bool truncated = false;
         const int maxFilesPerDirectory = 30;
 
@@ -94,7 +100,7 @@ public static class ReadTreeTool
             }
 
             var childDirectories = new List<string>();
-            var matchingFiles = new List<(string Name, long Size)>();
+            var matchingFiles = new List<(string Name, string FullPath, long Size)>();
             foreach (string entry in entries)
             {
                 string name = Path.GetFileName(entry);
@@ -120,7 +126,7 @@ public static class ReadTreeTool
                         // A file that vanished between enumeration and stat keeps size 0.
                     }
 
-                    matchingFiles.Add((name, size));
+                    matchingFiles.Add((name, entry, size));
                 }
             }
 
@@ -131,10 +137,20 @@ public static class ReadTreeTool
 
             // Files first, at the folder's own indent, then the subfolders: reading
             // order matches the indentation instead of files trailing a whole subtree.
-            foreach ((string name, long size) in matchingFiles.Take(maxFilesPerDirectory))
+            foreach ((string name, string fullPath, long size) in matchingFiles.Take(maxFilesPerDirectory))
             {
                 rendered++;
                 output.Append('\n').Append(indent).Append(name).Append("   (").Append(FormatSize(size)).Append(')');
+                if (summary)
+                {
+                    string? synopsis = FileSynopsis.Of(fullPath);
+                    if (synopsis is not null)
+                    {
+                        described++;
+                        output.Append("   \u2014 ").Append(synopsis);
+                    }
+                }
+
                 if (rendered >= maxEntries)
                 {
                     truncated = true;
@@ -199,6 +215,11 @@ public static class ReadTreeTool
         if (pruned > 0)
         {
             footer.Append($" {pruned} build/IDE folder(s) skipped (includeBuildFolders=true to list them).");
+        }
+
+        if (summary)
+        {
+            footer.Append($" Synopses: {described} file(s) described (code: doc summary or declared type; Markdown: first heading).");
         }
 
         footer.Append(" Paths above are relative to the root.");

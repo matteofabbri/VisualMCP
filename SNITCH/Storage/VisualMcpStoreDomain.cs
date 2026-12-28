@@ -3,11 +3,11 @@ using Microsoft.Data.Sqlite;
 namespace Snitch.Storage;
 
 /// <summary>
-/// Prepares one of the per-domain databases (<c>board.db</c>, <c>metacode.db</c>) the first time it is
-/// needed. The file is built under a staging name — schema ensured, the legacy tables an older build
-/// wrote into <c>visualmcp.db</c> copied through an ATTACH, every row count verified — and only then
-/// moved into place, so a failure at any point leaves either nothing or a complete copy behind, and
-/// the next call simply retries from scratch.
+/// Prepares the indexes' own database (<c>metacode.db</c>) the first time it is needed. The file is
+/// built under a staging name — schema ensured, the legacy tables an older build wrote into
+/// <c>visualmcp.db</c> copied through an ATTACH, every row count verified — and only then moved into
+/// place, so a failure at any point leaves either nothing or a complete copy behind, and the next call
+/// simply retries from scratch.
 /// </summary>
 public static class VisualMcpStoreDomain
 {

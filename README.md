@@ -377,7 +377,11 @@ orientation call is a round trip.
 |---|---|
 | grep the name, read the files it hit, re-read the one whose hit was a comment | `find_references` / `find_callers` — one call, real uses, every overload |
 | open the file to see one method | `read_symbol` — the declaration, with its XML docs |
-| grep for a string, then read around each hit | `search_code` — the declaration per hit, one call |
+| grep for a string, then read around each hit | `search_text{detail: "member"}` / `search_code` — the declaration per hit, one call; `detail: "file"` gives each file once with its outline, `patterns[]` runs several regexes |
+| read the same file twice for two ranges | `read_files{paths[], ranges[{path, fromLine, toLine}]}` — whole files and ranges in one call |
+| list a folder, then guess which file to open | `read_tree{summary: true}` — a one-line synopsis per file (doc summary/type, Markdown heading) |
+| fix a build error, then read the line it names | `build_project` — each diagnostic carries its `sourceLine` and one line of context |
+| locate a package, then inspect the DLL it pulled in | `inspect_package{dependencies: true}` — the .nuspec dependencies and their APIs in one call |
 | twelve greps to answer "what does this support" | `capability_report` / `solution_map` — one call |
 | collect counters, then a trace, then read both | `profile_diagnose` — one call, the findings correlated |
 | one `simplify_code` per file, then a build | `run_plan` — one call for the whole fan-out |

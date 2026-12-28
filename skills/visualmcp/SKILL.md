@@ -115,15 +115,15 @@ In a .NET repository, use these instead of shell probes or reading files by hand
 | `grep -rn` "who implements this interface" | `find_implementations` / `find_derived_types` |
 | "show me the body of this type/method" (you just saw its name) | `read_symbol{symbolName}` — one call instead of `search_text` + `read_file` |
 | `sed -n '10,40p' file.cs`, `cat`, `head`, `tail` | `read_file{path, fromLine, toLine}` |
-| reading several files whose paths you already know | `read_files{paths[]}` — one round-trip, budgeted, per-file errors |
-| `grep` for arbitrary text in any file | `search_text{pattern, path, glob}` |
-| `grep` and then reading the file to see the code | `search_code{pattern, path}` — every hit comes back as the whole declaration, one call instead of `search_text` + `read_file` |
-| several DLLs or NuGet packages to read | `inspect_assemblies`, `inspect_packages` — one call each instead of a plural loop; for decompilation of a third-party binary, REA's `decompile_all` / `import_managed_reconstruction` |
+| reading several files, or ranges of them, whose paths you already know | `read_files{paths[], ranges[{path, fromLine, toLine}]}` — one round-trip, budgeted, per-file errors |
+| `grep` for arbitrary text in any file | `search_text{pattern, path, glob, detail}` — `detail="member"` shows the declaration containing each match, `detail="file"` each file once with its outline; `patterns[]` runs several regexes in one call |
+| `grep` and then reading the file to see the code | `search_text{pattern, path, detail: "member"}` (alias: `search_code{pattern, path}`) — every hit comes back as the whole declaration, one call instead of `search_text` + `read_file` |
+| several DLLs or NuGet packages to read, or one package's direct dependencies | `inspect_assemblies`, `inspect_packages`; `inspect_package{dependencies: true}` for the .nuspec dependencies — one call each instead of a plural loop; for decompilation of a third-party binary, REA's `decompile_all` / `import_managed_reconstruction` |
 | writing code through the pseudocode model | `metacoding{action: rewrite / insert}` (mechanical style fixes stay in `simplify_code`) |
 | `ls`, `dir`, `find` | `list_directory{path}` |
-| `ls -R`, `dir /s`, "walk down this tree to see the shape" | `read_tree{path, depth, pattern}` — one call instead of one `list_directory` per level |
+| `ls -R`, `dir /s`, "walk down this tree to see the shape", "which file do I open?" | `read_tree{path, depth, pattern, summary}` — one call instead of one `list_directory` per level; `summary: true` appends a one-line synopsis per file |
 | opening a type to see its members | `get_type_members` / `get_symbol_info` |
-| guessing whether the code compiles | `get_diagnostics` / `build_project` |
+| guessing whether the code compiles | `get_diagnostics` / `build_project` — each diagnostic carries its offending source line and context, so no read follows the build |
 | run only the tests a change reaches | `run_affected_tests{baseRef}` — git diff → the tests that reference the changed symbols, run in one call (`test_impact_analysis` lists them without running) |
 | re-run exactly what failed in the last run | `rerun_failed` |
 | one test, one class, or a raw `dotnet test --filter` | `run_test{testName?, className?, filter?}` |
@@ -132,6 +132,7 @@ In a .NET repository, use these instead of shell probes or reading files by hand
 | stage and commit (everything, or just some files) | `git_commit{stageAll: true}` / `git_commit{paths: [...]}` — staging is part of the call, not a separate `git_stage` |
 | `git add -u; git commit --amend --no-edit` / fold a fix into the last commits | `git_amend{stageTracked: true}` (message omitted = kept) / `git_squash{count, message, stageTracked: true}`, then `git_sync{action: push, force: true, confirm: true}` |
 | several known steps: build, then tests, plus a diff or a changelog check | ONE `run_plan` — `dependsOn` only where a step needs another, the rest runs concurrently, and it returns when every step is done. Never several `run_command` calls in a row, never a script that chains them |
+| start a database, a service or the app, call it, then stop it all | ONE `run_plan` with `container`, `service` and `http` steps: it waits until each is ready and always cleans up. Never `docker run`, `Start-Process`, `curl` and `Stop-Process` over several calls |
 | start a job in the background, then `Start-Sleep` and read its output | a `run_plan` step, or `run_tests` / `build_project`: they block until the work is done (up to 3600 s). A `run_command` that opens with a sleep over 30 s is refused |
 | `python - <<PY` / `sed -i` / `cat > file <<EOF` rewriting or creating a file | `Edit` / `Write` (never heredoc edits) |
 | "what is missing / what's next / what do we implement" | `board_brief` — one compact call: counts, the card to pick up, every open card with its age and a stale flag. `board_audit` says which open cards this build already ships; `board_board` / `board_list` are the full and the filtered view |

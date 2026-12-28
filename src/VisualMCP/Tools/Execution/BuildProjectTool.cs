@@ -10,7 +10,9 @@ public static class BuildProjectTool
 {
     [McpServerTool(Name = "build_project"), Description(
         "Runs 'dotnet build' on a project (or the whole solution) and returns a structured list of " +
-        "compiler errors and warnings, plus the overall build result. By default it ALSO runs the configured " +
+        "compiler errors and warnings, plus the overall build result. Each error/warning carries the offending " +
+        "sourceLine and one line of sourceContext (numbered) when the file exists, so acting on a CS#### needs " +
+        "no read_file after the build. By default it ALSO runs the configured " +
         "Roslyn analyzers and includes their findings (so a build automatically checks for code-style/analyzer " +
         "issues, not just compile errors) — set runAnalyzers=false to skip. " +
         "Compiles without copying output files by default so it works even while the app is running " +

@@ -109,6 +109,11 @@ public sealed class BuildProjectService : IBuildProjectService
             else warnings.Add(entry);
         }
 
+        // The build already knows file and line; carrying the offending source line (and one of
+        // context) removes the build_project → read_file round-trip that only fetched it.
+        errors = AttachSourceLines(errors, workingDir);
+        warnings = AttachSourceLines(warnings, workingDir);
+
         var succeeded = exitCode == 0;
 
         // Automatically run the configured Roslyn analyzers so a build also flags
@@ -143,6 +148,55 @@ public sealed class BuildProjectService : IBuildProjectService
             Analysis = analysis,
             RawOutput = errors.Count == 0 && !succeeded ? ProcessRunner.Truncate(combined) : null,
         };
+    }
+
+    /// <summary>
+    /// Attach the offending source line and one line of context to every diagnostic whose file and
+    /// line exist on disk. Each file is read at most once per build; a diagnostic whose file moved or
+    /// vanished keeps its parsed fields and gains nothing.
+    /// </summary>
+    public static List<BuildProjectDiagnostic> AttachSourceLines(List<BuildProjectDiagnostic> diagnostics, string workingDir)
+    {
+        if (diagnostics.Count == 0) return diagnostics;
+
+        var cache = new Dictionary<string, string[]?>(StringComparer.OrdinalIgnoreCase);
+        var enriched = new List<BuildProjectDiagnostic>(diagnostics.Count);
+        foreach (var diagnostic in diagnostics)
+        {
+            if (diagnostic.Line is not int line || line < 1 || string.IsNullOrWhiteSpace(diagnostic.File))
+            {
+                enriched.Add(diagnostic);
+                continue;
+            }
+
+            string path = Path.IsPathRooted(diagnostic.File) ? diagnostic.File : Path.Combine(workingDir, diagnostic.File);
+            if (!cache.TryGetValue(path, out var lines))
+            {
+                try { lines = File.Exists(path) ? File.ReadAllLines(path) : null; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { lines = null; }
+                cache[path] = lines;
+            }
+
+            if (lines is null || line > lines.Length)
+            {
+                enriched.Add(diagnostic);
+                continue;
+            }
+
+            var context = new List<string>(3);
+            for (int n = Math.Max(1, line - 1); n <= Math.Min(lines.Length, line + 1); n++)
+            {
+                context.Add($"{n,5}: {(n == line ? lines[n - 1].Trim() : lines[n - 1].TrimEnd())}");
+            }
+
+            enriched.Add(diagnostic with
+            {
+                SourceLine = lines[line - 1].Trim(),
+                SourceContext = context,
+            });
+        }
+
+        return enriched;
     }
 
     private static readonly JsonSerializerOptions WireOptions = new()

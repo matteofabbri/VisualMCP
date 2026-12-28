@@ -93,22 +93,33 @@ State: ⬜ not started · 🟨 in progress · ✅ shipped.
 
 | # | Item | Addresses | State |
 |---|---|---|---:|
-| W1 | `read_files` with line ranges | 46 paging calls | ⬜ |
-| W2 | `search_text` with a `detail` mode | 134 + 27 calls | ⬜ |
-| W3 | `read_tree` with a per-file summary; fold `list_directory` into it | 47 + 61 tours | ⬜ |
-| W4 | `build_project` returns the source line of each diagnostic | 9 calls | ⬜ |
-| W5 | `inspect_package` resolves dependency assemblies | 5 calls | ⬜ |
-| W6 | `solution_map` — the map the model rebuilds by hand | the orientation probes | ⬜ |
-| W7 | `capability_report` — language × area × proof × page | 40 capability searches, the 12-call turn | ⬜ |
+| W1 | `read_files` with line ranges | 46 paging calls | ✅ |
+| W2 | `search_text` with a `detail` mode | 134 + 27 calls | ✅ |
+| W3 | `read_tree` with a per-file summary; fold `list_directory` into it | 47 + 61 tours | ✅ (summary; `list_directory` kept as the typed inventory) |
+| W4 | `build_project` returns the source line of each diagnostic | 9 calls | ✅ |
+| W5 | `inspect_package` resolves dependency assemblies | 5 calls | ✅ |
+| W6 | `solution_map` — the map the model rebuilds by hand | the orientation probes | ✅ |
+| W7 | `capability_report` — language × area × proof × page | 40 capability searches, the 12-call turn | ✅ |
 | W8 | Coverage numbers in the docs generated from W7 | the hand-typed counts in the pages | ⬜ |
 | W9 | Routing: the built-in `Read`/`Edit`/`Grep` still win | Edit 3,131 · Read 1,331 | ⬜ |
+
+The W1–W5 batch shipped on 2026-12-28 with tests in
+[src/VisualMCP.Tests/ReadToolsTests.cs](../src/VisualMCP.Tests/ReadToolsTests.cs); its own
+measurement is in [The W1–W5 batch, re-measured](#the-w1w5-batch-re-measured).
 
 ### W1 — `read_files` with line ranges
 
 **Change.** Accept `{path, fromLine, toLine}` entries in `paths`, today a flat list of paths.
 `read_file` keeps its single-range form.
 
-**Where.** [src/VisualMCP/Tools/IO/ReadFilesTool.cs](../src/VisualMCP/Tools/IO/ReadFilesTool.cs).
+**Where.** [src/VisualMCP/Tools/IO/ReadFilesTool.cs](../src/VisualMCP/Tools/IO/ReadFilesTool.cs),
+[src/VisualMCP/SNITCH/IO/ReadRange.cs](../SNITCH/IO/ReadRange.cs).
+
+**Shipped.** `read_files` keeps `paths: string[]` for whole files and adds
+`ranges: [{path, fromLine, toLine}]` for ranged reads. A separate array keeps the JSON schema
+precise for both shapes instead of turning `paths` into an untyped list; the two mix in one call
+(whole file + two ranges of another file), a range past EOF is an empty answer instead of an
+exception, and the dedupe key includes the range.
 
 **Done when.** `read_files` can read two ranges of two files in one call, and a repeated
 `read_file` on the same file inside one turn disappears from the analysis.
@@ -121,7 +132,13 @@ the declaration that contains it), `"file"` (each matching file once, with the m
 its top-level outline). Keep `search_code` as an alias so existing prompts do not break.
 
 **Where.** [src/VisualMCP/Tools/Search/SearchTextTool.cs](../src/VisualMCP/Tools/Search/SearchTextTool.cs),
-[src/VisualMCP/Tools/Search/SearchCodeTool.cs](../src/VisualMCP/Tools/Search/SearchCodeTool.cs).
+[src/VisualMCP/Tools/Search/SearchCodeTool.cs](../src/VisualMCP/Tools/Search/SearchCodeTool.cs),
+[src/VisualMCP/SNITCH/Search/FileOutline.cs](../SNITCH/Search/FileOutline.cs).
+
+**Shipped.** `search_text` takes `detail: "lines" | "member" | "file"` and `patterns: string[]`;
+`search_code` delegates to the same renderer, so the two shapes cannot drift. `detail="file"`
+groups the matches per file and appends the top-level outline (C#/VB declarations, Markdown
+headings).
 
 **Why a mode and not a second tool.** The two tools are the same question at two resolutions, and
 the model already pays for guessing which one it needs: when it guesses `lines` it must then read
@@ -140,7 +157,14 @@ with `depth: 1` (a deprecated alias, not a second implementation): 275 + 90 call
 one question, and 44 times a `list_directory` is followed by another `list_directory`.
 
 **Where.** [src/VisualMCP/Tools/IO/ReadTreeTool.cs](../src/VisualMCP/Tools/IO/ReadTreeTool.cs),
+[src/VisualMCP/SNITCH/IO/FileSynopsis.cs](../SNITCH/IO/FileSynopsis.cs),
 [src/VisualMCP/Tools/IO/ListDirectoryTool.cs](../src/VisualMCP/Tools/IO/ListDirectoryTool.cs).
+
+**Shipped.** `read_tree summary=true` appends the one-line synopsis per file (first XML doc
+summary or declared type for C#/VB, first heading for Markdown). `list_directory` stays the typed
+inventory (sizes, timestamps, recursion, name filters, single-file metadata); its description
+already points at `read_tree` for walking a hierarchy, so folding it into `read_tree` would drop a
+structured result callers read as JSON without gaining a round-trip.
 
 **Done when.** A tour ("which file in here do I open?") is answered by the listing itself — measured
 as: in the sampled tours, the file read is inside the listed directory, or there is no read at all.
@@ -151,7 +175,12 @@ as: in the sampled tours, the file read is inside the listed directory, or there
 line of context) when the file exists. Nine `build_project` → `read_file` chains exist only to fetch
 a line the build already knows the location of.
 
-**Where.** [src/VisualMCP/Tools/Execution/BuildProjectTool.cs](../src/VisualMCP/Tools/Execution/BuildProjectTool.cs).
+**Where.** [src/VisualMCP/Tools/Execution/BuildProjectTool.cs](../src/VisualMCP/Tools/Execution/BuildProjectTool.cs),
+[src/VisualMCP/SNITCH/Execution/BuildProjectService.cs](../SNITCH/Execution/BuildProjectService.cs).
+
+**Shipped.** Every parsed error/warning carries `sourceLine` and `sourceContext` (the offending
+line plus one line before and after, numbered) when the file and line exist; each file is read
+once per build.
 
 **Done when.** The CS#### / analyzer finding can be acted on without a read.
 
@@ -162,7 +191,15 @@ a line the build already knows the location of.
 `locate_nuget_package` → `inspect_assembly` stops being a two-step. The remaining four chains are
 exactly this: the model finds a package, then wants a DLL that package pulled in.
 
-**Where.** [src/VisualMCP/Tools/CSharp/Packages/InspectPackageTool.cs](../src/VisualMCP/Tools/CSharp/Packages/InspectPackageTool.cs).
+**Where.** [src/VisualMCP/Tools/CSharp/Packages/InspectPackageTool.cs](../src/VisualMCP/Tools/CSharp/Packages/InspectPackageTool.cs),
+[src/VisualMCP/SNITCH/Languages/Implementations/CSharp/Packages/PackageInspectionService.cs](../SNITCH/Languages/Implementations/CSharp/Packages/PackageInspectionService.cs).
+
+**Shipped.** `inspect_package` and `inspect_packages` take `dependencies: true`: the direct
+dependencies declared by the package's .nuspec (for the chosen target framework when it has
+dependency groups, else the union) are located in the cache and each one's API is returned as type
+names (members off, capped at 80 types) beside the main package's full API. A dependency that is
+not cached is reported in its row. The nuspec reader matches local names, so real nuspecs with a
+default xml namespace parse.
 
 ### W6 — `solution_map`: the map the model rebuilds by hand
 
@@ -247,6 +284,36 @@ Keep these out of the backlog — they are work, not waste:
   is a real one.
 - Any read that is genuine code reading. W1–W3 make the *choice* of what to read right; they do not
   remove the reading.
+
+---
+
+## The W1–W5 batch, re-measured
+
+A fresh snapshot of the ScienzaBrutta session that prompted the batch
+(`analyze-tool-sequences.py --project ScienzaBrutta` and `analyze-induced-chains.py --project ScienzaBrutta`),
+taken 2026-12-28 before the batch shipped:
+
+- **91 turns, 314 VisualMCP calls, 19 induced round-trips.**
+- The lookup bursts held **8 independent steps** that one call could have covered: `read_files(paths[])`
+  5×, `read_tree(path, depth, glob)` 1×, `search_texts(patterns[])` 1×, `locate_nuget_packages(ids[])` 1×;
+  plus **4 duplicate lookups inside one turn** (`read_file` on the same file again: Manuscript.cs,
+  Identity.cs, Aspire.Hosting.xml twice).
+- The induced pairs the new options address: `read_files` → `read_tree` 3, `read_tree` → `read_file` 2,
+  `locate_nuget_package` → `decompile_assembly` / `find_assembly_api` / `inspect_assembly` 3,
+  `read_file` → `read_file` 1, `search_text` → `search_text` 1, `search_text` → `read_file` 1,
+  `search_code` → `search_code` 1, `read_files` → `locate_nuget_package` 1, `read_file` → `search_text` 1.
+- The turn the user pasted was itself the case: `read_tree` ×2 → `read_files` ×2 → `read_file` →
+  `search_text` → `read_files` → `search_text` → `read_files`, where one file was read in two
+  overlapping ranges (`1-120`, `116-283`) and two searches ran in the same step on two roots.
+
+Mapping to the shipped options: the overlapping ranges are one `read_files` call with `ranges[]` (W1);
+the two `search_text` calls are `patterns[]` or a `detail="member"` / `detail="file"` call (W2); the
+`read_tree` → `read_file` pair is `read_tree summary=true` (W3); `build_project` → `read_file` is the
+diagnostic's `sourceLine`/`sourceContext` (W4); `locate_nuget_package` → `inspect_assembly` is
+`inspect_package dependencies=true` (W5).
+
+Re-measure the project's own sessions after this batch with
+`python scripts/analyze-induced-chains.py --project VisualMCP --detail 8` before moving the gate numbers.
 
 ---
 

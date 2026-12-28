@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Snitch.Debugging;
+using Snitch.Execution;
 using Xunit;
 
 namespace VisualMCP.Tests;
@@ -392,6 +393,9 @@ public sealed class DebuggingTests
         };
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
+
+        // Another test may have registered MSBuild in this process: the child resolves its own SDK.
+        ProcessRunner.RemoveInheritedMsBuildEnv(start);
 
         using var process = Process.Start(start)!;
         var output = await process.StandardOutput.ReadToEndAsync() + await process.StandardError.ReadToEndAsync();

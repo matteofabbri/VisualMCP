@@ -3,12 +3,20 @@ namespace Snitch.Planning;
 /// <summary>
 /// The typed results of the board service. Same convention as the git, debugger and docker records:
 /// every member nullable, the MCP serializer drops nulls so each branch keeps its wire shape, and a
-/// refusal is the record with only <see cref="Error"/> (plus the database that failed) set.
+/// refusal is the record with only <see cref="Error"/> (plus the folder that failed) set.
 /// </summary>
 public abstract record BoardResult
 {
     public string? Error { get; init; }
-    public string? Database { get; init; }
+
+    /// <summary>The board folder an error belongs to.</summary>
+    public string? Folder { get; init; }
+
+    /// <summary>
+    /// Files in the folder that could not be read as part of the board (or hold a second card with an id
+    /// another file already has): the operation went on without them. Set only when there are any.
+    /// </summary>
+    public List<string>? Problems { get; set; }
 }
 
 /// <summary>One card as every read path shows it, so the responses cannot drift apart.</summary>

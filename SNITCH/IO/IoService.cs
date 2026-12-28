@@ -93,8 +93,10 @@ public sealed class IoService : IIoService
         }
 
         var lines = File.ReadAllLines(path);
-        int start = Math.Max(0, (fromLine ?? 1) - 1);
-        int end = Math.Min(lines.Length, toLine ?? lines.Length);
+        // Clamp both ends: a fromLine past EOF is an empty range, not an exception, so read_files
+        // can report "no lines in range" for a stale line number instead of failing the batch.
+        int start = Math.Clamp((fromLine ?? 1) - 1, 0, lines.Length);
+        int end = Math.Clamp(toLine ?? lines.Length, start, lines.Length);
 
         var numbered = lines[start..end].Select((l, i) => $"{start + i + 1,5}: {l}").ToList();
         return new ReadFileResult

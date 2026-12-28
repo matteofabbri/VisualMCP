@@ -25,15 +25,6 @@ public static class DashboardCatalogue
             "Facts the server caches between restarts (the last inspection report, the dashboard port). " +
             "Each row is a key, its value and an opaque freshness stamp."),
 
-        new("board_item", "Board items", "Board",
-            "The kanban cards: column, priority, labels, assignee. Position is the order inside the column."),
-
-        new("board_comment", "Board comments", "Board",
-            "Append-only comments attached to a board item."),
-
-        new("board_history", "Board history", "Board",
-            "Every field change of a board item, in order — the card's own audit trail."),
-
         new("si_symbol", "Symbol declarations", "Indexes",
             "Declarations indexed by the symbol index: name, signature, kind, accessibility, container, " +
             "project and the exact source span."),
@@ -95,7 +86,7 @@ public static class DashboardCatalogue
 
     public static string Area(string table) => Find(table)?.Area ?? "Other";
 
-    /// <summary><c>board_item</c> → <c>Board item</c>, for a table nobody has described.</summary>
+    /// <summary><c>package_fact</c> → <c>Package fact</c>, for a table nobody has described.</summary>
     private static string Humanize(string table)
     {
         var words = table.Replace('_', ' ').Trim();

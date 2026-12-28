@@ -13,6 +13,9 @@ namespace VisualMCP.Execution;
 /// a step whose declared <c>paths</c> overlap a running step's waits, so two parallel edits never touch
 /// the same file; and dependencies are strict, so a failed step skips the steps that needed it unless the
 /// failure was declared tolerable.
+///
+/// Nothing it starts outlives it: services, containers and the scratch folder are cleaned up and the
+/// <c>finally</c> steps run whether the plan succeeded, failed or was cancelled.
 /// </summary>
 public sealed class PlanExecutionService : IPlanExecutionService
 {
@@ -38,7 +41,10 @@ public sealed class PlanExecutionService : IPlanExecutionService
             ? Path.GetDirectoryName(solution) ?? Directory.GetCurrentDirectory()
             : Directory.GetCurrentDirectory();
 
-        var compiled = PlanCompiler.Compile(spec, _tools.Names, defaultDirectory);
+        var scratch = JsonSerializer.Serialize(spec).Contains(PlanCompiler.ScratchToken, StringComparison.Ordinal)
+            ? Path.Combine(Path.GetTempPath(), $"visualmcp-plan-{Guid.NewGuid():N}")
+            : null;
+        var compiled = PlanCompiler.Compile(spec, _tools.Names, defaultDirectory, scratch);
         if (compiled.Errors.Count > 0)
         {
             return new
@@ -50,95 +56,28 @@ public sealed class PlanExecutionService : IPlanExecutionService
         }
 
         var clock = Stopwatch.StartNew();
-        var pending = new List<PlanStep>(compiled.Steps);
-        var running = new Dictionary<string, Task<Outcome>>(StringComparer.OrdinalIgnoreCase);
-        var runningSteps = new Dictionary<string, PlanStep>(StringComparer.OrdinalIgnoreCase);
-        var done = new Dictionary<string, Outcome>(StringComparer.OrdinalIgnoreCase);
+        var scope = new PlanScope(_tools, defaultDirectory, scratch);
         var report = new List<Outcome>(compiled.Steps.Count);
+        IReadOnlyList<object> services;
+        object? scratchReport;
+        int peak, deferred;
 
-        var peak = 0;
-        var deferred = 0;
-        var stopped = false;
-        string? stoppedReason = null;
-
-        while (pending.Count > 0 || running.Count > 0)
+        if (scratch is not null)
+            Directory.CreateDirectory(scratch);
+        try
         {
-            // A step whose dependency failed will never run: record it as skipped instead of leaving it pending.
-            for (var i = 0; i < pending.Count; i++)
-            {
-                if (Evaluate(pending[i], done, out var reason) != StepState.Blocked)
-                    continue;
-
-                var skip = Outcome.Skip(pending[i], clock.ElapsedMilliseconds, reason);
-                pending.RemoveAt(i--);
-                done[skip.Id] = skip;
-                report.Add(skip);
-            }
-
-            if (!stopped && ct.IsCancellationRequested)
-            {
-                stopped = true;
-                stoppedReason = "the call was cancelled";
-            }
-
-            for (var i = 0; i < pending.Count && !stopped; i++)
-            {
-                if (running.Count >= compiled.MaxConcurrency)
-                    break;
-
-                var step = pending[i];
-                if (Evaluate(step, done, out _) != StepState.Ready)
-                    continue;
-
-                if (runningSteps.Values.Any(other => Conflicts(step, other)))
-                {
-                    deferred++;
-                    continue;
-                }
-
-                pending.RemoveAt(i--);
-                runningSteps[step.Id] = step;
-                running[step.Id] = RunStepAsync(step, compiled.OutputChars, clock, ct);
-                peak = Math.Max(peak, running.Count);
-            }
-
-            if (stopped && running.Count == 0)
-            {
-                foreach (var step in pending)
-                {
-                    var skip = Outcome.Skip(step, clock.ElapsedMilliseconds, stoppedReason ?? "the plan stopped");
-                    done[skip.Id] = skip;
-                    report.Add(skip);
-                }
-
-                pending.Clear();
-                break;
-            }
-
-            if (running.Count == 0)
-            {
-                // Unreachable while the graph is acyclic (cycles are rejected up front); never hang on it.
-                foreach (var step in pending)
-                    report.Add(Outcome.Skip(step, clock.ElapsedMilliseconds, "no runnable step"));
-                pending.Clear();
-                break;
-            }
-
-            var finished = await Task.WhenAny(running.Values).ConfigureAwait(false);
-            var finishedId = running.First(pair => ReferenceEquals(pair.Value, finished)).Key;
-            var finishedStep = runningSteps[finishedId];
-            running.Remove(finishedId);
-            runningSteps.Remove(finishedId);
-
-            var outcome = await finished.ConfigureAwait(false);
-            done[outcome.Id] = outcome;
-            report.Add(outcome);
-
-            if (outcome.Status != Ok && !finishedStep.ContinueOnError && compiled.StopOnFailure)
-            {
-                stopped = true;
-                stoppedReason = $"the plan stopped after '{outcome.Id}' failed";
-            }
+            (peak, deferred) = await RunGraphAsync(
+                compiled.Steps.Where(step => !step.Finally), compiled, scope, report, clock, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Not cancellable: a call the client gave up on must clean up like any other.
+            var failed = ct.IsCancellationRequested || report.Any(o => o.Status == Failed);
+            services = await scope.StopAsync(withOutput: failed, compiled.OutputChars).ConfigureAwait(false);
+            await RunGraphAsync(
+                compiled.Steps.Where(step => step.Finally), compiled with { StopOnFailure = false }, scope, report, clock, CancellationToken.None)
+                .ConfigureAwait(false);
+            scratchReport = await scope.DeleteScratchAsync().ConfigureAwait(false);
         }
 
         clock.Stop();
@@ -189,7 +128,106 @@ public sealed class PlanExecutionService : IPlanExecutionService
                 truncated = o.Truncated,
                 result = o.Result,
             }),
+            services = services.Count == 0 ? null : services,
+            scratch = scratchReport,
         };
+    }
+
+    /// <summary>Runs the steps in dependency order, as many at once as the plan allows.</summary>
+    private async Task<(int Peak, int Deferred)> RunGraphAsync(
+        IEnumerable<PlanStep> steps, CompiledPlan compiled, PlanScope scope, List<Outcome> report, Stopwatch clock, CancellationToken ct)
+    {
+        var pending = new List<PlanStep>(steps);
+        var running = new Dictionary<string, Task<Outcome>>(StringComparer.OrdinalIgnoreCase);
+        var runningSteps = new Dictionary<string, PlanStep>(StringComparer.OrdinalIgnoreCase);
+        var done = new Dictionary<string, Outcome>(StringComparer.OrdinalIgnoreCase);
+
+        var peak = 0;
+        var deferred = 0;
+        var stopped = false;
+        string? stoppedReason = null;
+
+        while (pending.Count > 0 || running.Count > 0)
+        {
+            // A step whose dependency failed will never run: record it as skipped instead of leaving it pending.
+            for (var i = 0; i < pending.Count; i++)
+            {
+                if (Evaluate(pending[i], done, out var reason) != StepState.Blocked)
+                    continue;
+
+                var skip = Outcome.Skip(pending[i], clock.ElapsedMilliseconds, reason);
+                pending.RemoveAt(i--);
+                done[skip.Id] = skip;
+                report.Add(skip);
+            }
+
+            if (!stopped && ct.IsCancellationRequested)
+            {
+                stopped = true;
+                stoppedReason = "the call was cancelled";
+            }
+
+            for (var i = 0; i < pending.Count && !stopped; i++)
+            {
+                if (running.Count >= compiled.MaxConcurrency)
+                    break;
+
+                var step = pending[i];
+                if (Evaluate(step, done, out _) != StepState.Ready)
+                    continue;
+
+                if (runningSteps.Values.Any(other => Conflicts(step, other)))
+                {
+                    deferred++;
+                    continue;
+                }
+
+                pending.RemoveAt(i--);
+                runningSteps[step.Id] = step;
+                running[step.Id] = RunStepAsync(step, compiled.OutputChars, scope, clock, ct);
+                peak = Math.Max(peak, running.Count);
+            }
+
+            if (stopped && running.Count == 0)
+            {
+                foreach (var step in pending)
+                {
+                    var skip = Outcome.Skip(step, clock.ElapsedMilliseconds, stoppedReason ?? "the plan stopped");
+                    done[skip.Id] = skip;
+                    report.Add(skip);
+                }
+
+                pending.Clear();
+                break;
+            }
+
+            if (running.Count == 0)
+            {
+                // Unreachable while the graph is acyclic (cycles are rejected up front); never hang on it.
+                foreach (var step in pending)
+                    report.Add(Outcome.Skip(step, clock.ElapsedMilliseconds, "no runnable step"));
+                pending.Clear();
+                break;
+            }
+
+            var finished = await Task.WhenAny(running.Values).ConfigureAwait(false);
+            var finishedId = running.First(pair => ReferenceEquals(pair.Value, finished)).Key;
+            var finishedStep = runningSteps[finishedId];
+            running.Remove(finishedId);
+            runningSteps.Remove(finishedId);
+
+            var outcome = await finished.ConfigureAwait(false);
+            done[outcome.Id] = outcome;
+            report.Add(outcome);
+
+            if (outcome.Status != Ok && !finishedStep.ContinueOnError && compiled.StopOnFailure)
+            {
+                stopped = true;
+                stoppedReason = $"the plan stopped after '{outcome.Id}' failed";
+            }
+        }
+
+        return (peak, deferred);
     }
 
     private enum StepState
@@ -244,16 +282,27 @@ public sealed class PlanExecutionService : IPlanExecutionService
         return false;
     }
 
-    private async Task<Outcome> RunStepAsync(PlanStep step, int outputChars, Stopwatch clock, CancellationToken ct)
+    private async Task<Outcome> RunStepAsync(
+        PlanStep step, int outputChars, PlanScope scope, Stopwatch clock, CancellationToken ct)
     {
         var startedMs = clock.ElapsedMilliseconds;
         var timer = Stopwatch.StartNew();
 
         try
         {
-            return step.Kind == PlanStepKind.Command
-                ? await RunCommandAsync(step, outputChars, startedMs, timer, ct).ConfigureAwait(false)
-                : await RunToolAsync(step, outputChars, startedMs, timer, ct).ConfigureAwait(false);
+            return step.Kind switch
+            {
+                PlanStepKind.Command => await RunCommandAsync(step, outputChars, startedMs, timer, ct).ConfigureAwait(false),
+                PlanStepKind.Tool => await RunToolAsync(step, outputChars, startedMs, timer, ct).ConfigureAwait(false),
+                PlanStepKind.Service => Outcome.Done(step, startedMs, timer, await scope.StartServiceAsync(step, ct).ConfigureAwait(false)),
+                PlanStepKind.Container => Outcome.Done(step, startedMs, timer, await scope.StartContainerAsync(step, ct).ConfigureAwait(false)),
+                PlanStepKind.Http => await RunHttpAsync(step, outputChars, startedMs, timer, ct).ConfigureAwait(false),
+                _ => throw new PlanStepException($"unknown kind {step.Kind}."),
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Outcome.Fail(step, startedMs, timer, "the call was cancelled");
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -266,23 +315,51 @@ public sealed class PlanExecutionService : IPlanExecutionService
         }
     }
 
-    private static readonly JsonSerializerOptions RunResultOptions = new()
+    private static async Task<Outcome> RunHttpAsync(
+        PlanStep step, int outputChars, long startedMs, Stopwatch timer, CancellationToken ct)
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
-    };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(step.TimeoutSeconds));
+        var (status, contentType, location, body) = await PlanHttp.SendAsync(step, timeout.Token).ConfigureAwait(false);
+
+        var error = step.ExpectStatus is { } wanted
+            ? status == wanted ? null : $"HTTP {status}, expected {wanted}"
+            : status is >= 200 and < 300 ? null : $"HTTP {status}";
+
+        return new Outcome
+        {
+            Id = step.Id,
+            Kind = "http",
+            Target = $"{step.Method} {step.Url}",
+            Status = (error ??= Missing(step, body)) is null ? Ok : Failed,
+            StartedMs = startedMs,
+            DurationMs = (long)timer.Elapsed.TotalMilliseconds,
+            Error = error,
+            DependsOn = step.DependsOn,
+            ContinueOnError = step.ContinueOnError,
+            Result = new { status, contentType, location, body = Clip(body, outputChars) },
+        };
+    }
+
+    /// <summary>The first expected text the output does not contain, as an error; null when all are there.</summary>
+    private static string? Missing(PlanStep step, string output) =>
+        step.Expect.FirstOrDefault(text => !output.Contains(text, StringComparison.Ordinal)) is { } missing
+            ? $"the output does not contain '{missing}'"
+            : null;
 
     private async Task<Outcome> RunCommandAsync(
         PlanStep step, int outputChars, long startedMs, Stopwatch timer, CancellationToken ct)
     {
         var raw = await _commands
-            .RunAsync(step.Command!, step.Shell!, step.WorkingDirectory, step.TimeoutSeconds, ct)
+            .RunAsync(step.Command!, step.Shell!, step.WorkingDirectory, step.TimeoutSeconds, step.Environment, ct)
             .ConfigureAwait(false);
 
-        var json = JsonSerializer.SerializeToElement(raw, RunResultOptions);
+        var json = PlanJson.ToElement(raw);
         var exitCode = Int(json, "exitCode");
         var timedOut = Bool(json, "timedOut");
         var error = String(json, "error");
+        if (error is null && !timedOut && exitCode is 0)
+            error = Missing(step, String(json, "stdout") + String(json, "stderr"));
         var ok = error is null && !timedOut && exitCode is 0;
 
         return new Outcome
@@ -314,11 +391,8 @@ public sealed class PlanExecutionService : IPlanExecutionService
         timeout.CancelAfter(TimeSpan.FromSeconds(step.TimeoutSeconds));
 
         var result = await _tools.InvokeAsync(step.Target, Normalize(step.Arguments), timeout.Token).ConfigureAwait(false);
-        var json = JsonSerializer.SerializeToElement(result);
-
-        // A tool reports a refused or impossible operation by returning a top-level "error" instead of
-        // throwing (see ToolServices.Missing) — that is a failed step here, not a success with a message.
-        var error = json.ValueKind == JsonValueKind.Object ? String(json, "error") : null;
+        var json = PlanJson.ToElement(result);
+        var error = ToolError(json) ?? Missing(step, json.GetRawText());
         var (payload, truncated) = Shape(json, outputChars);
 
         return new Outcome
@@ -335,6 +409,26 @@ public sealed class PlanExecutionService : IPlanExecutionService
             Result = payload,
             Truncated = truncated,
         };
+    }
+
+    /// <summary>
+    /// Why a tool's answer is a failed step, or null. A tool does not throw: it reports a refused operation in a
+    /// top-level "error" (or, when it answers with text, in "isError"), a failed build in "succeeded" and failed
+    /// tests in "summary.outcome". A plan that took those for a success would run what depended on them.
+    /// </summary>
+    private static string? ToolError(JsonElement json)
+    {
+        if (json.ValueKind != JsonValueKind.Object)
+            return null;
+        if (String(json, "error") is { } error)
+            return error;
+        if (Bool(json, "isError"))
+            return "the tool reported an error";
+        if (json.TryGetProperty("succeeded", out var succeeded) && succeeded.ValueKind == JsonValueKind.False)
+            return "the tool reported succeeded=false";
+        return json.TryGetProperty("summary", out var summary) && String(summary, "outcome") is "Failed" or "TimedOut"
+            ? $"the outcome is {String(summary, "outcome")}"
+            : null;
     }
 
     /// <summary>
@@ -409,7 +503,7 @@ public sealed class PlanExecutionService : IPlanExecutionService
         public static Outcome Skip(PlanStep step, long nowMs, string? reason) => new()
         {
             Id = step.Id,
-            Kind = step.Kind == PlanStepKind.Tool ? "tool" : "command",
+            Kind = step.Kind.ToString().ToLowerInvariant(),
             Target = step.Target,
             Status = Skipped,
             StartedMs = nowMs,
@@ -418,10 +512,23 @@ public sealed class PlanExecutionService : IPlanExecutionService
             ContinueOnError = step.ContinueOnError,
         };
 
+        public static Outcome Done(PlanStep step, long startedMs, Stopwatch timer, object result) => new()
+        {
+            Id = step.Id,
+            Kind = step.Kind.ToString().ToLowerInvariant(),
+            Target = step.Target,
+            Status = Ok,
+            StartedMs = startedMs,
+            DurationMs = (long)timer.Elapsed.TotalMilliseconds,
+            DependsOn = step.DependsOn,
+            ContinueOnError = step.ContinueOnError,
+            Result = result,
+        };
+
         public static Outcome Fail(PlanStep step, long startedMs, Stopwatch timer, string error) => new()
         {
             Id = step.Id,
-            Kind = step.Kind == PlanStepKind.Tool ? "tool" : "command",
+            Kind = step.Kind.ToString().ToLowerInvariant(),
             Target = step.Target,
             Status = Failed,
             StartedMs = startedMs,

@@ -19,6 +19,8 @@ public static class RunTestsTool
         IRunTestsService svc,
         [Description("Optional: run only the test projects whose name (or file name) contains this string, case-insensitive. Omit to run the whole solution.")] string? projectFilter = null,
         [Description("Optional: extra arguments forwarded verbatim to 'dotnet test' (e.g. '--no-build', '--configuration Release')")] string? extraArgs = null,
-        [Description("Timeout for the whole call in seconds (default 600), shared by every selected target; on expiry the 'dotnet test' process tree is killed.")] int timeoutSeconds = 600)
-        => svc.RunTests(projectFilter, extraArgs, timeoutSeconds);
+        [Description("Timeout for the whole call in seconds (default 600), shared by every selected target; on expiry the 'dotnet test' process tree is killed.")] int timeoutSeconds = 600,
+        [Description("Optional: environment variables for the test process, e.g. {\"TEST_DATABASE\":\"Host=localhost\"}.")] Dictionary<string, string>? environment = null,
+        CancellationToken cancellationToken = default)
+        => svc.RunTests(projectFilter, extraArgs, timeoutSeconds, environment, cancellationToken);
 }

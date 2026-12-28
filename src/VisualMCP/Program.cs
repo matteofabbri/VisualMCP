@@ -232,7 +232,7 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "batch_decompile, import_managed_reconstruction). This server reads metadata and source, and translates source " +
         "between languages.\n" +
         "- Who calls this and what it calls, more than one level deep -> call_hierarchy (incoming + outgoing tree with a depth); find_callers stays the one-level view.\n" +
-        "- Explore a NuGet package directly by id+version (auto-locates its DLL): public API -> inspect_package; SEVERAL packages in one call -> inspect_packages. Its source is REA's decompilation, not this server's.\n" +
+        "- Explore a NuGet package directly by id+version (auto-locates its DLL): public API -> inspect_package; dependencies=true also lists the direct .nuspec dependencies with their APIs (replaces a locate_nuget_package → inspect_assembly chain); SEVERAL packages in one call -> inspect_packages. Its source is REA's decompilation, not this server's.\n" +
         "- Read code in the canonical pseudocode (C# source, Visual Basic, Java, JavaScript, Rust, a Razor page or pseudocode " +
         "itself; a construct with no node stays visible as RAW + a diagnostic) -> metacode_translate (no " +
         "solution needed).\n" +
@@ -348,14 +348,21 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "gives the brief (changed files by kind, risk signals, new TODOs with lines, worst methods, optional inspection " +
         "findings); it does not run tests (run_affected_tests) and does not post (gh_pr action=review).\n" +
         "- Check if the solution/project compiles and get structured errors/warnings -> build_project " +
-        "(runs 'dotnet build', works even while the app is running).\n" +
+        "(runs 'dotnet build', works even while the app is running; each error/warning carries the offending source line " +
+        "and one line of context, so acting on a CS#### needs no read_file after it).\n" +
         "- Extract errors from a native/C++ or MSBuild log file (handles UTF-16) -> extract_build_log_errors.\n" +
         "- Check Docker engine availability and running containers -> docker_status.\n" +
-        "- List a folder's contents/sizes (build output, repo root, a library dir) -> list_directory (read-only; filter by glob/name, optional recurse).\n" +
-        "- Regex-search text across files (C/C++ headers, configs, logs — any language) -> search_text (use INSTEAD OF 'cd … && grep'; for C# symbols prefer find_symbol/find_references).\n" +
-        "- Find code AND read it in one call: a regex whose every hit comes back as the whole declaration that contains " +
-        "it (method/property/type with its XML docs; a line window for files outside the solution) -> search_code. " +
-        "Prefer it to search_text followed by read_file/read_files, which is the sequence it replaces.\n" +
+        "- List a folder's contents/sizes (build output, repo root, a library dir) -> list_directory (read-only; filter by glob/name, optional recurse). " +
+        "For a tree of a hierarchy, or to see which file to open, -> read_tree; summary=true appends a one-line synopsis per file " +
+        "(first XML doc summary or declared type, first Markdown heading) so the next call reads that file, not the folder.\n" +
+        "- Read SEVERAL known files or line ranges in ONE call -> read_files{paths[], ranges[{path, fromLine, toLine}]} " +
+        "(one output budget, per-file errors; use it instead of repeated read_file on the same file).\n" +
+        "- Regex-search text across files (C/C++ headers, configs, logs — any language) -> search_text, ONE tool with three " +
+        "answer shapes via detail: 'lines' (default, numbered lines + context), 'member' (the declaration that contains " +
+        "each match, with XML docs — the answer that never needs a read_file after it), 'file' (each matching file once, " +
+        "with its matching lines and top-level outline — the 'which file do I open?' answer); patterns[] runs several " +
+        "regexes in one call. Use it INSTEAD OF 'cd … && grep' or one search per pattern; search_code stays an alias of " +
+        "detail='member'. For C# symbols prefer find_symbol/find_references.\n" +
         "- Find where something is USED, NAMED or DOCUMENTED anywhere in the solution — source, Markdown, configs — " +
         "by words rather than by symbol -> text_index (action=search): one call answers " +
         "file:line + the matching line + the files that match most, with words matched inside identifiers " +
@@ -378,7 +385,7 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "- Call a REST API endpoint of a running app -> http_invoke (any HTTP method, custom headers, JSON body); " +
         "run a whole REST-client request file (.http/.rest with @variables and ### separators) -> run_http_file.\n" +
         "- Test a SignalR hub (connect, subscribe, invoke, drain events) -> signal_r_connect / signal_r_subscribe / signal_r_invoke / signal_r_events / signal_r_disconnect.\n" +
-        "- Run several known steps at once — build, then tests/coverage that depend on it, plus independent checks such as a git diff or a changelog check; or the same call over a list of files or projects, then a build — -> run_plan (alias run_steps): it waits for every step, so never start a background job and poll it with sleeps. It is a dependency graph of 'tool' steps (any tool listed here, by name) and shell 'command' steps, executed natively in parallel, validated before it starts, answered in one round trip. Prefer it to issuing the same tool call N times, or delegating a mechanical fan-out to subagents; it is NOT for steps that need judgement between them.\n\n" +
+        "- Run several known steps at once — build, then tests/coverage that depend on it, plus independent checks such as a git diff or a changelog check; or the same call over a list of files or projects, then a build — -> run_plan (alias run_steps): it waits for every step, so never start a background job and poll it with sleeps. It is a dependency graph of 'tool' steps (any tool listed here, by name) and shell 'command' steps, executed natively in parallel, validated before it starts, answered in one round trip. To try an app for real, add 'container', 'service' and 'http' steps: it waits until each is ready and always stops and removes them. Prefer it to issuing the same tool call N times, or delegating a mechanical fan-out to subagents; it is NOT for steps that need judgement between them.\n\n" +
         "WORKFLOW:\n" +
         "- When you START working on a solution, first call read_project_docs to read its README/Markdown/" +
         "docs (indexed automatically when the solution opens) and understand the project before reading code.\n" +
