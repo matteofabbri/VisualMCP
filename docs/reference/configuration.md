@@ -15,7 +15,8 @@ registrations and dashboard.
 | Claude Code configuration | `%USERPROFILE%\.claude.json`, or `.mcp.json` in the project |
 | Client routing rules | `%USERPROFILE%\.zcode\AGENTS.md`, and `CLAUDE.md`/`AGENTS.md` in a project |
 | Log | `%USERPROFILE%\.claude\mcp-servers\VisualMCP\debug.log` |
-| Solution store | `<workspace>\.visualMCP\` — next to the workspace's primary solution, resolved once per process: `visualmcp.db` (facts, logs, history, packages, text index), `board.db` (the plan), `metacode.db` (metacode, symbol and native indexes) |
+| Solution store | `<workspace>\.visualMCP\` — next to the workspace's primary solution, resolved once per process: `visualmcp.db` (facts, logs, history, packages, text index), `metacode.db` (metacode, symbol and native indexes) |
+| Board | `board\` in the project's assistant folder, next to the primary solution: the folder that already holds one, else `.claude`, `.zcode`, another tool's folder; `.claude` when there is none |
 | REA (the skill's other half) | A runnable `rea` on PATH, else the private install `%LOCALAPPDATA%\VisualMCP\tools\rea\` (`~/.local/share/visualmcp/tools/rea` on Linux, `~/Library/Application Support/VisualMCP/tools/rea` on macOS) |
 | Private Node.js for REA | `%LOCALAPPDATA%\VisualMCP\tools\node-v24.22.1-win-x64\` — downloaded from nodejs.org and SHA-256 verified, used only by the private REA install and never added to PATH |
 | Disk policy | `<solution>\.visualMCP\disk-policy.json` (written by `disk_usage action=guard`; read at startup) |
@@ -182,7 +183,6 @@ Only derived, reconstructible data with a freshness key goes in it; the source o
 | Area | Tables | Contents |
 |---|---|---|
 | Activity | `command_log`, `applied_edit`, `context` | Tool-call log; file writes with the previous text; cached inspection reports, background leases and per-instance settings such as `dashboard.port.<pid>` |
-| Board | `board_item`, `board_comment`, `board_history` | Kanban cards, comments, change history |
 | Symbol index | `si_document`, `si_symbol`, `si_usage`, `si_metacode` | Documents with content hashes, declarations, typed usages, one metacode tree per declaration |
 | Metacode index | `mc_document`, `mc_tree`, `mc_node`, `source_document` | Pseudocode trees with their complexity and the complete AST of each declaration, one row per node |
 | Full-text index | `ti_document`, `ti_row`, `ti_line` (FTS5) | One row per line, identifiers split into words, BM25 ranking |
@@ -194,7 +194,7 @@ from it: opening a store adds the tables and indexes that file is missing, and c
 virtual table `ti_line` is the one shape the model cannot describe and stays raw SQL in `VisualMcpSchema`.
 
 Add `.visualMCP/` to `.gitignore`: it is a per-machine cache. Deleting it costs a rebuild of the indexes,
-not data — except the board, which is deliberate project data stored in the same file.
+not data. The board is not in it: it is project data, kept with the assistant's files.
 
 ## Startup behaviour
 

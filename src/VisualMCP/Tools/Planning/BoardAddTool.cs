@@ -8,7 +8,7 @@ namespace VisualMCP.Tools.Planning;
 public static class BoardAddTool
 {
     [McpServerTool(Name = "board_add"), Description(
-        "Create a card on the project's board (Jira-style, stored in the solution's SQLite database) — the durable " +
+        "Create a card on the project's board (Jira-style, kept as text files in the project's assistant folder) — the durable " +
         "plan that survives sessions; this IS the checklist, a file is not. Columns: backlog → todo → in_progress → " +
         "review → done. Priorities: lowest, low, medium, high, highest. Pass steps to put a checklist in the card's " +
         "description (tick it with update_task_checklist). Name the tools, files and symbols the card is about in its " +

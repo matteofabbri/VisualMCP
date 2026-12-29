@@ -3,8 +3,8 @@
 Last updated: 2026-11-19. This document says, without beating around the bush, **what already exists**,
 **what is missing** and **why it is missing** — the four structural limitations of the rewrite engine, the
 coverage of Microsoft's IDE table, and the state of the solution database
-(`<solution>/.visualMCP/`, split per domain: `visualmcp.db` for the main store, `board.db` for the plan,
-`metacode.db` for the indexes).
+(`<solution>/.visualMCP/`, split per domain: `visualmcp.db` for the main store and `metacode.db` for the
+indexes; the board is text files in the project's assistant folder).
 
 Legend: ✅ done · 🟡 partial · ⬜ missing · ❌ out of scope by choice.
 
@@ -32,7 +32,7 @@ Legend: ✅ done · 🟡 partial · ⬜ missing · ❌ out of scope by choice.
 | Undo | tool `revert_edit` on the history id, checking that the file has not changed since | ✅ |
 | Call log | table `command_log` + tool `command_log` | ✅ |
 | Inspection report cache | table `context`, keyed on document path + mtime | ✅ |
-| Solution kanban | tables `board_item`, `board_comment`, `board_history` | ✅ |
+| Solution kanban | text files in the project's assistant folder (`.claude/board/`, `.zcode/board/`, …) | ✅ |
 | Tests | **574** `[Fact]`/`[Theory]` methods in `src/VisualMCP.Tests` (count over the source), which `dotnet test` runs as **742** cases; of which **17** on the `context_action` family (`ContextActionTests`) and **13** on the store (`SolutionStoreTests` 8 + `StoreTests` 5) | ✅ |
 
 ---
@@ -157,8 +157,8 @@ implemented.
 
 ## 4. The solution store
 
-The database is `<workspace>/.visualMCP/`, SQLite, split **per domain** into three files —
-`visualmcp.db` (facts, logs, history, packages, text index), `board.db` (the plan), `metacode.db`
+The database is `<workspace>/.visualMCP/`, SQLite, split **per domain** into two files —
+`visualmcp.db` (facts, logs, history, packages, text index) and `metacode.db`
 (the indexes) — scoped per workspace (its primary solution), resolved once per process. A writer in
 one domain never serializes on a writer in another. The process model behind the files — one store
 per workspace, two sessions sharing it, the background lease, the per-instance dashboard ports, the

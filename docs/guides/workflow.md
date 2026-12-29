@@ -100,7 +100,18 @@ edits. Do not use it for steps that need judgement between them — that is stil
 
 ### Kanban board
 
-The board lives in the solution store, so it survives restarts and is scoped to the solution.
+The board is text: one Markdown file per card and per note, in `board/` inside the folder the project keeps
+for its coding assistant, beside its rules — `.claude/board/`, `.zcode/board/`, or the folder of another
+tool (a dot-folder with `rules/`, `skills/`, `commands/`, `agents/`, an `AGENTS.md` or a `CLAUDE.md`). The
+folder is looked for next to the primary solution.
+
+- **One board per project.** With several of those folders, the one that already holds a board is used,
+  whichever assistant asks; without a board yet, the order is `.claude`, `.zcode`, the others by name. A
+  project with none gets `.claude/`.
+- **A second board is never merged.** It stays where it is and every read names it under `problems`.
+- **A board under `.visualMCP/board/`**, where the previous build kept it, moves by itself the first time the
+  board is used. Restart every server on that project after updating: an old one would start it again.
+- Whether git tracks the board follows the assistant folder: ignore `.claude/` and the board is ignored too.
 
 | Tool | Action |
 |---|---|

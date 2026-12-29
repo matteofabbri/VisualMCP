@@ -25,11 +25,11 @@ internal static class LegacyBoardImport
 
     private static readonly string[] Tables = ["board_item", "board_comment", "board_history", "board_memory"];
 
-    /// <summary>Looks for a board in SQLite under the folder's store and, when there is one, brings it over.</summary>
+    /// <summary>Looks for a board in SQLite in the workspace's store and, when there is one, brings it over.</summary>
     public static void RunOnce(BoardFolder folder)
     {
-        var store = Path.GetDirectoryName(folder.Root);
-        if (string.IsNullOrWhiteSpace(store) || !Checked.TryAdd(store, 0)) return;
+        var store = folder.Store;
+        if (!Checked.TryAdd(store, 0)) return;
 
         var board = Path.Combine(store, "board.db");
         if (File.Exists(board))

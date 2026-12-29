@@ -5,8 +5,8 @@ using System.Text.Json;
 namespace Snitch.Planning;
 
 /// <summary>
-/// The board's folder — <c>&lt;solution&gt;/.visualMCP/board/</c> — and the session every board
-/// operation runs in. <see cref="OpenAsync"/> takes the folder (a lock file other processes honour,
+/// The board's folder — <c>board/</c> in the project's assistant folder, which <see cref="BoardLocation"/>
+/// picks — and the session every board operation runs in. <see cref="OpenAsync"/> takes the folder (a lock file other processes honour,
 /// then a gate this process honours) and hands out a <see cref="BoardSession"/> that reads the cards
 /// and the notes when they are first asked for, and whose <c>SaveChanges</c> writes back what the
 /// operation changed.
@@ -15,8 +15,9 @@ namespace Snitch.Planning;
 /// <para>
 /// Layout: <c>cards/&lt;id&gt;-&lt;title slug&gt;.md</c>, one file per card; <c>memory/&lt;topic&gt;.md</c>,
 /// one file per note; <c>board.json</c>, the manifest — the format version and the next free card id,
-/// so a deleted card's id is never given again; <c>.lock</c>, the lock file. <see cref="BoardText"/>
-/// owns what the files say.
+/// so a deleted card's id is never given again; <c>.lock</c>, the lock file; <c>.gitignore</c>, which keeps
+/// the lock and the temporaries out of a repository that tracks the board. <see cref="BoardText"/> owns
+/// what the files say.
 /// </para>
 /// <para>
 /// Nothing is cached: every session reads the folder again, so a file edited by hand — or by another
@@ -38,7 +39,15 @@ internal sealed class BoardFolder
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LockRetry = TimeSpan.FromMilliseconds(25);
 
-    public BoardFolder(string root) => Root = root;
+    /// <summary>The folder at <paramref name="root"/>, for the workspace whose store is <paramref name="store"/>.</summary>
+    public BoardFolder(string root, string store)
+    {
+        Root = root;
+        Store = store;
+    }
+
+    /// <summary>The workspace's <c>.visualMCP</c> directory: where older builds kept the board.</summary>
+    internal string Store { get; }
 
     /// <summary>The board folder itself.</summary>
     public string Root { get; }
@@ -53,6 +62,8 @@ internal sealed class BoardFolder
     internal string ImportMarker => Path.Combine(Root, ".importing-from-sqlite");
 
     private string LockPath => Path.Combine(Root, ".lock");
+
+    private string IgnorePath => Path.Combine(Root, ".gitignore");
 
     /// <summary>Where a card belongs: its id first, so the folder sorts like the board, then its title.</summary>
     public string CardPath(CardEntry card) => Path.Combine(CardsDirectory, BoardText.CardFileName(card.Id, card.Title));
@@ -72,10 +83,19 @@ internal sealed class BoardFolder
             Directory.CreateDirectory(Root);
             fileLock = await TakeLockAsync().ConfigureAwait(false);
 
-            // The first session on a store brings a board an older build kept in SQLite into the folder.
+            if (!File.Exists(IgnorePath)) File.WriteAllText(IgnorePath, ".gitignore\n.lock\n*.tmp.*\n", Utf8);
+
+            // A board an older build kept in the store moves here: its files first, then the one in SQLite.
+            var old = new BoardFolder(Path.Combine(Store, BoardLocation.FolderName), Store);
+            await StoreBoardMove.RunAsync(old, this).ConfigureAwait(false);
             LegacyBoardImport.RunOnce(this);
 
-            return new BoardSession(this, gate, fileLock);
+            var session = new BoardSession(this, gate, fileLock);
+            foreach (var other in OtherBoards(old))
+                session.Problems.Add($"{other}: a second board, which is not read; this project's board is {Root}. " +
+                                     "Move over the cards worth keeping, then delete it. If it comes back, a server " +
+                                     "of an older build is still running.");
+            return session;
         }
         catch
         {
@@ -83,6 +103,12 @@ internal sealed class BoardFolder
             gate.Release();
             throw;
         }
+    }
+
+    private IEnumerable<string> OtherBoards(BoardFolder old)
+    {
+        if (old.HoldsAnything()) yield return old.Root;
+        foreach (var other in BoardLocation.Others(Path.GetDirectoryName(Store)!, Root)) yield return other;
     }
 
     /// <summary>
@@ -110,7 +136,7 @@ internal sealed class BoardFolder
     /// here (up to <see cref="LockTimeout"/>) instead of reading half a write. The operating system
     /// lets go of it when a process dies, so a crash leaves no stale lock behind.
     /// </summary>
-    private async Task<FileStream> TakeLockAsync()
+    internal async Task<FileStream> TakeLockAsync()
     {
         var deadline = DateTime.UtcNow + LockTimeout;
         while (true)
@@ -213,10 +239,29 @@ internal sealed class BoardFolder
             : [];
 
     /// <summary>Whether the folder already holds a board: a card, a note or a manifest.</summary>
-    internal bool HoldsAnything() =>
-        File.Exists(ManifestPath)
-        || (Directory.Exists(CardsDirectory) && Directory.EnumerateFileSystemEntries(CardsDirectory).Any())
-        || (Directory.Exists(NotesDirectory) && Directory.EnumerateFileSystemEntries(NotesDirectory).Any());
+    internal bool HoldsAnything() => HoldsBoard(Root);
+
+    /// <summary>Whether <paramref name="root"/> is a folder that holds a board.</summary>
+    internal static bool HoldsBoard(string root) =>
+        File.Exists(Path.Combine(root, "board.json")) || HasEntries(Path.Combine(root, "cards")) || HasEntries(Path.Combine(root, "memory"));
+
+    private static bool HasEntries(string directory) =>
+        Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any();
+
+    /// <summary>Removes what an emptied folder still has — the lock, the ignore file — and the folder, if nothing else is in it.</summary>
+    internal void RemoveEmpty()
+    {
+        TryDelete(LockPath);
+        TryDelete(IgnorePath);
+        try
+        {
+            if (!Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories).Any()) Directory.Delete(Root, recursive: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _ = exception; /* best-effort: an empty folder left behind is not a board */
+        }
+    }
 
     /// <summary>Removes every card, note and the manifest: what a legacy import starts over from.</summary>
     internal void Clear()

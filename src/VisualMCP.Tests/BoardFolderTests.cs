@@ -7,7 +7,7 @@ using Xunit;
 namespace VisualMCP.Tests;
 
 /// <summary>
-/// The board as files: one Markdown file per card under <c>.visualMCP/board/cards/</c>, one per note
+/// The board as files: one Markdown file per card under <c>.claude/board/cards/</c>, one per note
 /// under <c>memory/</c>. These tests go through the service the tools call and then look at the
 /// folder — what a card is written as, what a hand-edited file does to the next operation, the files
 /// a broken file is left alone beside, the lock two sessions take in turn, and the board an older
@@ -19,7 +19,7 @@ public sealed class BoardFolderTests
     {
         var workspace = FakeWorkspace.Create(("C.cs", "internal class C { }"));
         var board = new BoardService(new VisualMcpStore(workspace));
-        return (workspace, board, Path.Combine(workspace.RootDirectory, ".visualMCP", "board"));
+        return (workspace, board, Path.Combine(workspace.RootDirectory, ".claude", "board"));
     }
 
     private static string Card(string folder, int id) =>

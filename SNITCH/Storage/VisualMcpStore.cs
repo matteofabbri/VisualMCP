@@ -135,10 +135,9 @@ public interface IVisualMcpStore
 /// <summary>
 /// Lazily opens the workspace's store databases, keyed on the primary (shallowest) solution. The store
 /// is split per domain under <c>&lt;solution&gt;/.visualMCP/</c> — <c>visualmcp.db</c> (this class: facts,
-/// command log, history, packages, artifacts, leases, text index), <c>metacode.db</c> (the indexes, through
-/// <see cref="EnsureMetacodeDatabase"/>) and <c>board/</c> (the plan, a folder of text files the board
-/// service owns, through <see cref="EnsureStoreDirectory"/>) — so a writer in one domain never serializes
-/// on a writer in another. Every operation degrades to a no-op when no solution is loaded or SQLite
+/// command log, history, packages, artifacts, leases, text index) and <c>metacode.db</c> (the indexes,
+/// through <see cref="EnsureMetacodeDatabase"/>) — so a writer in one domain never serializes on a writer
+/// in another. The board is not here: it is text files in the project's assistant folder. Every operation degrades to a no-op when no solution is loaded or SQLite
 /// cannot be used: the store is an optimisation, never a dependency.
 /// </summary>
 public sealed partial class VisualMcpStore : IVisualMcpStore, IDisposable

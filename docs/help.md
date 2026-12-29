@@ -151,7 +151,9 @@ The uninstaller removes the server registration. It does not delete:
 
 - `%USERPROFILE%\.zcode\mcp-servers\VisualMCP\` and `%USERPROFILE%\.claude\mcp-servers\VisualMCP\`
   (the published binaries);
-- `<solution>\.visualMCP\` (stores, indexes, board, edit history);
+- `<solution>\.visualMCP\` (stores, indexes, edit history);
+- `<solution>\.claude\board\`, or the same folder under `.zcode` or another assistant's folder (the
+  board: your cards and notes, not a cache);
 - `%USERPROFILE%\.claude\projects\<slug>\memory\` (project memory).
 
 Delete those folders explicitly if you want a clean removal.

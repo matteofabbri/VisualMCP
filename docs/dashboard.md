@@ -1,7 +1,7 @@
 # Web interface (the dashboard)
 
 A web view of the running server and of the solution store it writes
-(`<solution>/.visualMCP/`, one SQLite file per domain: `visualmcp.db`, `board.db`, `metacode.db`;
+(`<solution>/.visualMCP/`, one SQLite file per domain: `visualmcp.db`, `metacode.db`;
 every query is routed to the file that owns its table). It is hosted **inside the MCP process** — no
 separate process to launch — and answers on loopback only.
 
@@ -263,10 +263,6 @@ once they do.
 | Activity | `applied_edit` | Every file this server wrote: tool, rules, before/after hashes and sizes. The pre-write text is kept compressed, which is what makes an edit revertible. |
 | Activity | `context` | Facts the server caches between restarts (the last inspection report, the dashboard port). A key, its value and a freshness stamp. |
 | Activity | `file_snapshot` | Local history: a compressed whole-file snapshot per save, independent of commits (the newest 50 per file; a file over 1.5 MB is skipped). **Other** area until a catalogue entry describes it. |
-| Board | `board_item` | The kanban cards: column, priority, labels, assignee. Position is the order inside the column. |
-| Board | `board_comment` | Append-only comments attached to a board item. |
-| Board | `board_history` | Every field change of a board item, in order — the card's own audit trail. |
-| Board | `board_memory` | Durable notes kept with the board: one current version per topic, the superseded ones kept as history. **Other** area until a catalogue entry describes it. |
 | Indexes | `si_symbol` | Declarations indexed by the symbol index: name, signature, kind, accessibility, container, project, source span. |
 | Indexes | `si_usage` | The typed uses of each indexed symbol, with the file and span where they occur. |
 | Indexes | `si_document` | One row per file the symbol index processed, with its content hash and counts. |

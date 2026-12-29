@@ -951,7 +951,8 @@ internal sealed class DashboardPages
         body.Append("<p class=\"sub\">The project's plan, one column per stage. Drag a card onto another column " +
                     "to move it, or open a card to edit its fields, move, comment or delete it. Every write goes " +
                     "through the same service the board tools call, so the card's file records it identically " +
-                    "(<span class=\"mono\">.visualMCP/board/</span>).</p>");
+                    "(<span class=\"mono\">board/</span> in the project's assistant folder, such as " +
+                    "<span class=\"mono\">.claude/</span> or <span class=\"mono\">.zcode/</span>).</p>");
 
         if (!hasStore)
             body.Append(Html.Notice(

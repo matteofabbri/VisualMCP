@@ -39,8 +39,8 @@ public sealed record BoardMemoryResult(
 public sealed record BoardSummaryNext(int Id, string Title, string Status, string Priority, int IdleDays);
 
 /// <summary>
-/// A Jira-style board kept as text files in the solution's board folder
-/// (<c>&lt;solution directory&gt;/.visualMCP/board/</c>): one Markdown file per card, one per durable
+/// A Jira-style board kept as text files in the project's assistant folder
+/// (<c>.claude/board/</c>, <c>.zcode/board/</c>, … — see <see cref="BoardLocation"/>): one Markdown file per card, one per durable
 /// note. Items move across the five columns, carry priority, labels and an assignee, take comments,
 /// and record every field change in the card's own file so the state of an item is never a guess.
 /// </summary>
@@ -1216,11 +1216,8 @@ public sealed class BoardService : IBoardService
     /// <summary>The solution folder: the parent of the store's .visualMCP directory.</summary>
     private string? SolutionRoot()
     {
-        var directory = _store.EnsureStoreDirectory();
-        if (string.IsNullOrWhiteSpace(directory)) return null;
-
-        var store = Path.GetDirectoryName(directory);
-        return store is null ? null : Path.GetDirectoryName(store);
+        var store = _store.EnsureStoreDirectory();
+        return string.IsNullOrWhiteSpace(store) ? null : Path.GetDirectoryName(store);
     }
 
     private static bool PathExists(string? root, string path)
@@ -1266,11 +1263,11 @@ public sealed class BoardService : IBoardService
 
     // ── plumbing ─────────────────────────────────────────────────────────────
 
-    /// <summary>The board's folder under the workspace's store, or null when the workspace has none.</summary>
+    /// <summary>The board's folder in the project's assistant folder, or null when the workspace has no solution.</summary>
     private BoardFolder? Folder()
     {
-        var directory = _store.EnsureStoreDirectory();
-        return directory is null ? null : new BoardFolder(Path.Combine(directory, "board"));
+        var store = _store.EnsureStoreDirectory();
+        return store is null ? null : new BoardFolder(BoardLocation.Resolve(Path.GetDirectoryName(store)!), store);
     }
 
     /// <summary>
