@@ -14,6 +14,29 @@ public static class WorkspacePath
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>
+    /// The workspace a solution belongs to when the client named none: the repository that contains it
+    /// (the nearest folder with a <c>.git</c>), so the board and the store are the ones a session started
+    /// in that repository uses. Without a repository, or when it is the user profile or a drive root
+    /// (dotfiles kept in git), it is the solution's own folder.
+    /// </summary>
+    public static string RepositoryRootOf(string solutionPath)
+    {
+        var own = Path.GetDirectoryName(Path.GetFullPath(solutionPath))!;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        for (var directory = new DirectoryInfo(own); directory?.Parent is not null; directory = directory.Parent)
+        {
+            if (directory.FullName.Equals(home, Comparison)) break;
+
+            // A worktree and a submodule have a .git file instead of a folder.
+            var git = Path.Combine(directory.FullName, ".git");
+            if (Directory.Exists(git) || File.Exists(git)) return directory.FullName;
+        }
+
+        return own;
+    }
+
+    /// <summary>
     /// True when <paramref name="path"/> is <paramref name="root"/> itself or lives beneath it,
     /// with the platform's own case rule.
     /// </summary>

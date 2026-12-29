@@ -235,7 +235,7 @@ try {
         @(
             "VisualMCP: this is a $($hit.Name) shell probe inside a .NET repository.",
             "Use the MCP tool instead: $($hit.Tool).",
-            "The solution is already loaded; do not call load_solution first.",
+            "The tools load the solution by themselves; only if one answers that no solution is loaded, call load_solution{path} with this repository's .sln/.slnx.",
             "If the shell form is genuinely required (binary files, counting, complex pipelines),",
             "call the MCP tool run_command with the exact same command.",
             "To keep Bash deliberately, include 'vmcp-allow' in the command."

@@ -257,7 +257,7 @@ public static partial class RoutingGuard
         };
         return $"VisualMCP: this is a {name} shell probe inside a .NET repository. " +
                $"Use the MCP tool instead: {tool}. " +
-               "The solution is already loaded; do not call load_solution first. " +
+               "The tools load the solution by themselves; only if one answers that no solution is loaded, call load_solution{path} with this repository's .sln/.slnx. " +
                "If the shell form is genuinely required (binary files, counting, complex pipelines), " +
                "call the MCP tool run_command with the exact same command. " +
                "To keep Bash deliberately, include 'vmcp-allow' in the command.";

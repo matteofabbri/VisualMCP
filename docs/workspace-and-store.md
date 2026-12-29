@@ -10,7 +10,8 @@ follow from both.
 The short version:
 
 - The **workspace root** is fixed when the process starts — `--root`, `VISUALMCP_ROOT`, or the folder
-  the client launched the server in. Nothing can repoint it.
+  the client launched the server in. Nothing can repoint it. A client with no project folder is the one
+  exception: there the first solution loaded chooses the root, once (§3).
 - `load_solution` accepts only solutions **under that root**. Another repository is another server,
   which the client already starts per session.
 - The SQLite store is **one folder per workspace** — `<primary solution>/.visualMCP/` — with one file
@@ -40,8 +41,8 @@ The client registrations reflect this. Neither the ZCode entry
 (`%USERPROFILE%\.zcode\cli\config.json` → `mcp.servers.VisualMCP`) nor the Claude Code entry
 (`.mcp.json` in the project, or `%USERPROFILE%\.claude.json`) carries a `cwd`: the child inherits the
 client's working directory, which in a project is the project folder. That inheritance is the whole
-mechanism. `--root` exists for the hosts that have no project folder — Claude Desktop, an IDE plugin —
-not for the normal case.
+mechanism. The hosts that have no project folder — Claude Desktop, an IDE plugin — start the server in a
+system folder: there the first `load_solution` chooses the workspace, or `--root` fixes it in advance.
 
 ## 2. Startup, in order
 
@@ -80,6 +81,7 @@ The store line can say `(no solution in this workspace)`: the root is valid but 
 | Discover solutions under the root | always allowed; `bin`, `obj`, `.git`, `.vs`, `node_modules` and `packages` are pruned, to 24 levels |
 | `list_solutions(rootPath)` | allowed on **any** directory: it is a read-only scan and changes nothing |
 | `load_solution(path)` | allowed only for a `.sln`/`.slnx` file **inside the root**; the active solution may be any of them, nested ones included |
+| `load_solution(path)` on a server started in a system folder (Windows, Program Files, a drive root) with no `--root` | the first one, on any path, chooses the workspace: the repository that contains the solution. Until then nothing is scanned; afterwards the root is pinned like any other |
 | `load_solution(path)` outside the root | refused, with the root and the `--root` value in the error |
 | Re-pin the process to another root | refused (`PinWorkspace` and the `WorkingDirectory` setter both throw) |
 

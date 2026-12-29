@@ -1,3 +1,5 @@
+using Snitch.Workspace;
+
 namespace VisualMCP.Startup;
 
 /// <summary>
@@ -10,6 +12,37 @@ public static class WorkspaceRootOption
 {
     /// <summary>The environment variable a host can use instead of <c>--root</c>.</summary>
     public const string EnvironmentVariable = "VISUALMCP_ROOT";
+
+    /// <summary>
+    /// True when <paramref name="directory"/> is where a host without a project launches its servers, not a
+    /// place someone keeps a solution: the Windows folder (the Claude desktop app starts them in
+    /// System32), Program Files, this server's own folder, or a drive or filesystem root. A folder with a
+    /// solution directly in it is always a project.
+    /// </summary>
+    public static bool IsHostDirectory(string directory)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        try
+        {
+            if (Directory.EnumerateFiles(full, "*.sln").Concat(Directory.EnumerateFiles(full, "*.slnx")).Any())
+                return false;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Unreadable: decide on the path alone.
+        }
+
+        if (string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase)) return true;
+
+        string[] hosts =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            AppContext.BaseDirectory,
+        ];
+        return hosts.Any(host => WorkspacePath.IsWithin(host, full));
+    }
 
     /// <summary>The configured root, absolute, or null when the working directory is the answer.</summary>
     /// <exception cref="ArgumentException">The argument is present without a value.</exception>

@@ -1,23 +1,28 @@
 # skills
 
-The `visualmcp` skill is the product's front door — the REA-style packaging in which the
-skill carries the instructions and connects its own MCP server:
-
 | Skill | Installed by | What it does |
 |---|---|---|
-| `visualmcp` | `scripts\install.ps1` / `scripts/install.sh` (or copy the folder into `~/.zcode/skills/` / `~/.claude/skills/`) | Triggers on C#/.NET repository work. Carries the routing table (MCP tool instead of grep/cat/ls), the board and memory rules, and the connection ladder: installing the skill does not register the server, so when the `mcp__VisualMCP__*` tools are absent the session runs the installer itself, restarts the client, then proceeds. **Depends on REA** for binary and .NET decompilation, and the installers install it too (`scripts/install-rea.*`). See its [SKILL.md](visualmcp/SKILL.md) and [connection and recovery](visualmcp/references/connection-and-recovery.md) |
+| `visualmcp` | `scripts\install.ps1` / `scripts/install.sh`, the plugin, or a copy of the folder into `~/.zcode/skills/` or `~/.claude/skills/` | The front door, for C#/.NET repository work: which tool replaces which shell probe, the board and memory rules, and how to connect the server when its tools are absent. One [reference file](visualmcp/references/) per area (analysis, Razor and XAML, debugging, profiling, Docker and Kubernetes, GitHub, REA, connection), read only when needed. See its [SKILL.md](visualmcp/SKILL.md) |
+| `vs-init` | the plugin, or a copy | `/vs-init [solution]` writes or refreshes a short `VisualMCP` section in the project's `CLAUDE.md`, for a team that commits its routing |
+| `vs-load` | the plugin, or a copy | `/vs-load <solution or directory>` loads a solution and summarises its projects |
 
-Optional skills that are not installed by the installers:
+The `visualmcp` skill sends binary and .NET decompilation to **REA** (`rea-agents`). The script
+installers install it (`scripts/install-rea.*`); a plugin install cannot, so the skill names the one
+command that does.
 
-| Skill | Invocation | What it does |
-|---|---|---|
-| `predictive-coding` | model-invoked when the `Predicting` solution is in scope | Holds the six design invariants of the PCN (free-energy minimization, local Hebbian only, temporal continuity, energy gating, lazy FASTER persistence, SIMD via `System.Numerics.Tensors`); four of them are enforced by the `pcn` inspection pack (PCN0001–PCN0004) |
-| `vs-init` | `/vs-init [solution path]` | Writes or appends a `CLAUDE.md` section that instructs the agent to prefer the MCP tools over Grep/Bash for C#, and records the default solution path. Idempotent: it does not append twice |
-| `vs-load` | `/vs-load <solution \| directory>` | Calls `list_solutions` when given a directory, then `load_solution`, then `get_project_info` for each project, and summarises frameworks, source counts, packages and project references |
+## One source for the routing
 
-The `vs-init` template predates the routing guard: the guard blocks the wrong calls at the
-moment they happen, while the skill writes a static instruction block. `visualmcp` supersedes
-both — with it installed, the routing is already in every session and the server connects
-itself on first use. The plugin packaging (`.claude-plugin/plugin.json`) ships `visualmcp`
-together with its MCP server registration; a plugin install does not install REA, so the
-skill names the one command that does.
+The routing table and the rules are written once, in `visualmcp/SKILL.md`, between `shared:begin` and
+`shared:end`. `hooks/agents-block.md`, which the installers put in ZCode's `AGENTS.md`, is generated
+from that part: do not edit it. After changing the skill, regenerate it and run the checks:
+
+```powershell
+$env:VISUALMCP_UPDATE_AGENTS_BLOCK = '1'
+dotnet test src/VisualMCP.Tests --filter SkillDocumentTests
+Remove-Item Env:VISUALMCP_UPDATE_AGENTS_BLOCK
+```
+
+`SkillDocumentTests` fails when the block is out of date, when a skill names a tool this build does
+not have, when a link is broken, and when a document states the wrong number of tools. The guard
+(`hooks/pre-tool-use.ps1` and `RoutingGuard.cs`) is code, so a change to what it denies still goes
+there too.

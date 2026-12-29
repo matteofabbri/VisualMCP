@@ -6,7 +6,7 @@ reason: reading and changing C# through grep and file reads spends tokens on gue
 CodeMaid and Visual Studio answer the same questions in two clicks. This server puts those answers behind
 a tool call.
 
-**429 tools.** Of the codes it fixes automatically: **97 of the 126 Visual Studio code-style ids** (plus
+**423 tools.** Of the codes it fixes automatically: **97 of the 126 Visual Studio code-style ids** (plus
 **41 for Visual Basic**), **8 compiler diagnostics**, **19 ReSharper inspections** (16 with a code fix),
 **~800 analyzer inspection ids** from five packs (each with its own fix where the analyzer ships one),
 **54 context actions** and **60+ refactorings**. Every write is a Roslyn operation, compiler-gated,
@@ -239,7 +239,7 @@ The mechanical CS diagnostics no analyzer ships a fix for:
 
 ## Everything it supports
 
-**429 tools**, grouped by what you are trying to do. Every name is a tool; `docs/tools.md` gives the
+**423 tools**, grouped by what you are trying to do. Every name is a tool; `docs/tools.md` gives the
 one-line description of each, and `docs/reference/tool-arguments.md` its arguments. Scanners: 28 Razor
 rules, 15 XAML, 18 JS/TS, 16 HTML + 10 CSS, 15 YAML, 12 SQL, 10 F#, 23 Kubernetes manifest checks.
 
@@ -388,7 +388,7 @@ orientation call is a round trip.
 
 ## Safety
 
-Four invariants hold across all 429 tools:
+Four invariants hold across all 423 tools:
 
 - **Semantic, not textual.** Every write is a Roslyn operation on the real project, never a regex over
   files.

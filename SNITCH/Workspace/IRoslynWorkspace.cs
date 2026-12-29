@@ -24,6 +24,12 @@ public interface IRoslynWorkspace : IDisposable
     string WorkspaceRoot { get; }
 
     /// <summary>
+    /// True while the server has no workspace yet: the client launched it outside any project, and the
+    /// first solution loaded by path decides the root.
+    /// </summary>
+    bool IsAwaitingWorkspace => false;
+
+    /// <summary>
     /// Returns the active solution, opening the environment from the working directory if
     /// nothing is loaded yet. Returns null when no unambiguous solution can be found.
     /// </summary>

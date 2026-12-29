@@ -5,20 +5,20 @@ description: Load a .NET solution (.sln/.slnx) with VisualMCP and summarise its 
 
 # vs-load
 
-Load a Visual Studio solution and explore its projects.
+Load a solution and summarise its projects.
 
 ## Usage
 
-`/vs-load <path-to-solution>`
+- `/vs-load C:\REPOSITORY\MyApp\MyApp.sln`
+- `/vs-load C:\REPOSITORY\MyApp` (lists the solutions in the folder first)
 
-Examples:
-- `/vs-load C:\REPOSITORY\PredicitiveCoding\PrediciiveCoding.slnx`
-- `/vs-load C:\REPOSITORY` (scans for solutions)
+## Instructions
 
-## What it does
-
-1. Calls `VisualMCP__list_solutions` to find .sln/.slnx files if a directory is given
-2. Calls `VisualMCP__load_solution` to parse the solution
-3. Calls `VisualMCP__get_project_info` for each project
-4. Summarizes: target frameworks, source file counts, NuGet packages, project references
-5. Offers to drill into a specific project or search for a symbol
+1. Given a directory, call `list_solutions{rootPath}`. With several results, ask which one.
+2. Call `load_solution{path}` with the absolute path. If it is refused as outside the workspace, the
+   server belongs to another repository: say so, and that the client must be opened in that folder.
+   Do not retry.
+3. Call `solution_map` for the projects and how they reference each other, and `get_project_info`
+   only for a project whose packages or frameworks matter to the question.
+4. Summarise: target frameworks, source files, packages, references. Then offer to look into one
+   project or symbol.

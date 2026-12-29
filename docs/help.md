@@ -27,7 +27,8 @@ tools, the client that launched the old process still has the old list.
   it in, or the one given with `--root` / `VISUALMCP_ROOT`. If that is not the repository root,
   discovery can fail; start the server from the repo, or point it at the repo with `--root`.
 - Call `list_solutions` to see what is visible, then `load_solution` with an absolute `.sln`/`.slnx` path
-  **inside the workspace**. A path outside it is refused: start a second server for that repository.
+  **inside the workspace**. A path outside it is refused: start a second server for that repository. In the
+  Claude desktop app, which has no project folder, the first solution loaded chooses the workspace.
 - `check_solution` reports what is loaded right now, the workspace root, the store in use and the pid.
 
 ### `load_solution` says the path is outside this server's workspace
@@ -218,7 +219,7 @@ server binary itself (`VisualMCP --hook pre-tool-use`), so it needs no interpret
 
 **How many tools are there?**
 
-422 in this revision. The live list is `capability_report` (with per-area counts), `http://127.0.0.1:4677/tools`
+423 in this revision. The live list is `capability_report` (with per-area counts), `http://127.0.0.1:4677/tools`
 (everything, with schemas), or the [tool catalogue](tools.md).
 
 **How do I update?**

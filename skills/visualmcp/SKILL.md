@@ -1,108 +1,51 @@
 ---
 name: visualmcp
-description: Use VisualMCP for C#/.NET repository work — semantic code search and reads (find_symbol, read_symbol, search_code), compiler diagnostics, builds, tests, git, refactoring, Razor/XAML analysis, profiling, and the planning board. It depends on REA (rea-agents) for binary and .NET decompilation, and the installer installs both together. Installing this skill supplies instructions only; it does not register either MCP server or add tools to a running client — when the tools are absent, connect them first. Skip it outside .NET repositories (no .sln/.slnx in the working tree).
+description: Use VisualMCP for C#/.NET repository work — semantic code search and reads (find_symbol, read_symbol, search_code), compiler diagnostics, builds, tests, git and GitHub, refactoring, code-quality and security analysis, Razor/XAML, debugging, profiling, Docker and Kubernetes, and the planning board. Binary and .NET decompilation go to its companion REA (rea-agents). Installing this skill supplies instructions only; when the tools are absent, it says how to connect the server. Skip it outside .NET repositories (no .sln/.slnx in the working tree).
 metadata:
-  version: "1"
+  version: "2"
 ---
 
 # VisualMCP
 
-VisualMCP is a Roslyn-based MCP server. It discovers and loads the solution under the
-working directory automatically and answers code questions semantically: symbol search and
-reads, compiler diagnostics, builds and tests, git, mechanical refactoring, Razor and XAML
-analysis, profiling, plus the planning board that holds the project's plan.
-When its tools are connected, route all C# work through them instead of shell probes and
-hand-read files: C# semantics (overloads, overrides, generics, partial types, interface
-dispatch) are invisible to text search, and the tools return structured results instead of
-a log tail to read again.
+VisualMCP is a Roslyn-based MCP server for .NET solutions. When its tools are connected, route
+all C# work through them instead of shell probes and hand-read files: the tools see what text
+search cannot, and return structured results instead of a log tail to read again.
 
-## Requires REA
+If the `mcp__VisualMCP__*` tools are available, go straight to the work: no setup, doctor or
+registration check before a task. If they are absent, see [When the tools are absent](#when-the-tools-are-absent).
 
-This skill does not stand alone. Binary work and .NET decompilation belong to **REA**
-(the `rea-agents` npm package, MCP server `rea`), and the script installers install it
-together with VisualMCP — `scripts/install.ps1` / `scripts/install.sh` call
-`scripts/install-rea.ps1` / `scripts/install-rea.sh`. That step uses a `rea` already on
-PATH when it runs; otherwise it prepares a **private, per-user install** under the
-VisualMCP tools directory (`%LOCALAPPDATA%\VisualMCP\tools` on Windows,
-`~/.local/share/visualmcp/tools` on Linux, `~/Library/Application Support/VisualMCP/tools`
-on macOS): Node.js at a pinned version (24.22.1, within REA's floor), downloaded from
-nodejs.org and verified against its published SHA-256, with `rea-agents` installed beside
-it by that Node's npm. Nothing global, nothing added to PATH. REA's own `rea setup --yes`
-then registers it with each detected Claude client, and `rea mcp` is registered in ZCode
-(ZCode is outside REA's own client list). `-NoRea` / `--no-rea` opts out.
+## Load the tools first when the client defers them
 
-A plugin (marketplace) install cannot install anything: after it, run once
-`npx -y rea-agents@latest setup --yes --client claude_code` (or `--all-detected`, which
-configures every client REA detects), then restart the client — that path needs a Node.js
-within REA's floor already on PATH.
+Claude Code can list the tools by name only, without their schemas. Calling one like that fails:
+fetch the schemas with `ToolSearch`, several in ONE call, then use them for the rest of the
+session. Pick the line that matches the task instead of searching one tool at a time:
 
-When `mcp__rea__*` tools are absent while REA is installed, restart the client; when REA
-itself is missing, the exact remediation is the command above. Do not reimplement binary
-analysis with shell probes.
-
-A download that cannot happen (no network, a blocked host) is reported and does not fail
-the VisualMCP install: say what failed and stop, do not fetch a Node.js from anywhere but
-nodejs.org.
-
-REA's .NET decompilation follows REA's own policy: the engine is the operator's
-`ilspycmd` (absolute path in `REA_ILSPY_CMD_PATH`), it is never installed or upgraded by
-setup, and the C# it produces is imported as a non-canonical reconstruction
-(`import_managed_reconstruction`). Do not install a decompiler to work around a missing
-one; report the missing path instead.
-
-| Instead of | Call |
+| Task | `ToolSearch` query |
 |---|---|
-| inspecting an assembly's metadata, strings or references by hand | `inspect_managed_artifact`, `inspect_managed_members` |
-| comparing two builds of the same assembly | `compare_managed_members` |
-| recording decompiled C# as evidence | `import_managed_reconstruction` (REA verifies it against member Evidence) |
-| decompiling a native binary or scripting Ghidra read-only | `decompile_all`, `batch_decompile` |
-| capturing native UI or call behaviour | `observe_native_calls`, `observe_native_ui` |
+| read and navigate | `select:mcp__VisualMCP__find_symbol,mcp__VisualMCP__read_symbol,mcp__VisualMCP__find_references,mcp__VisualMCP__search_text,mcp__VisualMCP__read_files,mcp__VisualMCP__check_solution` |
+| change and verify | `select:mcp__VisualMCP__get_diagnostics,mcp__VisualMCP__build_project,mcp__VisualMCP__run_affected_tests,mcp__VisualMCP__rerun_failed,mcp__VisualMCP__run_plan,mcp__VisualMCP__run_command` |
+| git | `select:mcp__VisualMCP__git_status,mcp__VisualMCP__git_diff,mcp__VisualMCP__git_log,mcp__VisualMCP__git_commit,mcp__VisualMCP__git_sync` |
+| plan | `select:mcp__VisualMCP__board_brief,mcp__VisualMCP__board_move,mcp__VisualMCP__board_add,mcp__VisualMCP__board_remember,mcp__VisualMCP__board_recall` |
 
-REA is stateless: it inspects binaries and returns evidence; it never writes VisualMCP's
-store.
+For the areas below, take the names from the area's reference file. A name that is not found means
+the installed build is older than this skill: use what the server does list.
 
-## Connect only when needed
+<!-- shared:begin (hooks/agents-block.md is generated from here to shared:end; see skills/README.md) -->
+## Check the solution when a tool says none is loaded
 
-Installing this skill supplies instructions; it does not register the VisualMCP MCP server,
-publish the build, or add tools to an already-running client. The exception is a plugin
-(marketplace) install: `.claude-plugin/plugin.json` bundles this skill and registers its own
-`VisualMCP` server through the plugin launcher, outside what the script installers manage.
+The server discovers and loads the solution under its working directory by itself, so call the
+tools directly. When one answers that no solution is loaded, call `check_solution` and read
+`workspaceRoot`:
 
-If `mcp__VisualMCP__*` tools are available and registration is not known to be stale, go
-straight to the work. Do not run setup, doctor or registration checks before every task.
-Use the connected server's actual tool list and input schemas; a skill installed from
-repository main may describe tools an older installed build does not have yet.
+- **a system folder** (`C:\Windows\system32`, a drive root): the client has no project folder, as the
+  Claude desktop app does. Call `load_solution{path}` with the absolute path of the project's
+  `.sln`/`.slnx`; the first one loaded fixes the workspace for the life of the server. An older
+  build refuses it as outside the workspace: restart the server with `--root <repo>`;
+- **the right repository**: `list_solutions{rootPath}`, then `load_solution{path}`;
+- **another repository**: one server serves one workspace. Restart it there, or with `--root <repo>`.
 
-If the tools are absent, connect the server once, then restart the client:
-
-- Windows, from a checkout of the repository:
-  `powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Scope zcode`
-- Linux / macOS, from a checkout:
-  `./scripts/install.sh --scope zcode`
-- Other scopes (`all`, `user`, `project`, `local`) and what each writes are in
-  [connection and recovery](references/connection-and-recovery.md).
-- No checkout and no installed build: manual registration is the fallback — point the
-  client's MCP configuration at the published `VisualMCP.exe` (or `dotnet <path to
-  VisualMCP.dll>`). Never use `dotnet run`; its build output corrupts the stdio protocol.
-- Plugin install: if the launcher reports the runtime missing, run the script installer,
-  then disable and re-enable the plugin so it relaunches the server.
-
-Then RESTART the client. MCP configuration and hooks are read at session start: the tools
-do not appear mid-session no matter how often the call is retried. Tell the user to
-restart instead of repeating a call. Verify with `check_solution` in a folder that holds a
-solution — it reports the loaded solution, the project count, and the workspace root.
-
-Connecting never installs the .NET SDK, a JDK, Ghidra or any other engine: VisualMCP needs
-a .NET 10 SDK to build and run, and everything else (Docker, the GitHub CLI, a JDK for
-native analysis) lights up only when already present. The one exception is REA, which the
-installer does install (its own section above); REA needs Node.js, and on a machine
-without it the install warns and VisualMCP still works. If any other prerequisite is
-missing, say so and stop; do not install unrelated software to repair registration.
-
-For every observed blocker — a call the hook denies, a tool that reports no solution, a
-server outside its workspace boundary, a call that times out — read
-[connection and recovery](references/connection-and-recovery.md) before a second repair
-attempt, and keep doing useful work that does not depend on the broken call.
+Until a solution is loaded, the board and the semantic tools do not answer. `read_file`,
+`search_text`, `list_directory` and `run_command` do, with absolute paths.
 
 ## Route the work through the tools
 
@@ -160,10 +103,13 @@ with that ONE command; two or more commands, or anything you would wait for, go 
   `run_test` for one test or class, and `run_tests` for the whole suite — that is the pre-merge
   gate, not the loop you run after every edit.
 - At the start of work on a solution, read `read_project_docs` (README/docs) before code.
+- C# semantics (overloads, overrides, generics, partial types, interface dispatch) are
+  invisible to text search: call the semantic tool instead of inferring from grep output.
 - The board is the source of truth for what is missing and what comes next. When the user
   asks what is missing, what comes next or what to implement, call `board_brief` first —
   it answers in one call. Memory notes, `docs/gaps.md` and any backlog file are historical
-  records: never answer that question by reading one of them. Keep the board alive as you
+  records: never answer that question by reading one of them. `board_audit{close: true}`
+  records the evidence and closes the cards this build already ships. Keep the board alive as you
   work: `board_move{status: in_progress}` when you start, `board_move{status: done, note:
   <evidence>}` when you finish, `board_add` for work you discover.
 - Persistent memory lives on the board: a fact, a decision or a constraint goes to
@@ -180,21 +126,43 @@ with that ONE command; two or more commands, or anything you would wait for, go 
   (README, CONTRIBUTING, LICENSE, CHANGELOG, ...): a checklist, a plan or a working note
   named after the task it describes is a card, and the hook refuses the write.
   Documentation goes under `docs/`.
+<!-- shared:end -->
 
-## What is installed on this machine
+## Areas with their own reference
 
-The script installers (`scripts/install.ps1` / `scripts/install.sh`) manage five
-independent pieces; any of them can be present without the others:
+Read the file when the task enters the area, not before:
 
-| Piece | Where | What it does |
+| Task | Reference |
+|---|---|
+| dead code, smells, complexity, security, architecture, test quality, "did this branch make it worse" | [analysis](references/analysis.md) |
+| `.cshtml`, `.razor`, `.xaml`, `.axaml` | [Razor and XAML](references/razor-and-xaml.md) |
+| step through code, inspect a stopped process, find who writes a field | [debugging](references/debugging.md) |
+| slow, memory grows, threads blocked, N+1 queries | [profiling](references/profiling.md) |
+| containers, compose, manifests, a cluster, Helm | [Docker and Kubernetes](references/docker-and-kubernetes.md) |
+| pull requests, issues, releases, Actions, reviewing a diff | [GitHub and review](references/github-and-review.md) |
+| a `.dll`, `.exe` or native binary to decompile | [REA](references/rea.md) |
+
+For anything else, `capability_report` lists every tool of the running build by area.
+
+## When the tools are absent
+
+Installing this skill does not register the server. Connect it once, from a checkout of the
+repository, with the scope of the client in use:
+
+| Client | Windows | Linux / macOS |
 |---|---|---|
-| the server | the client's MCP configuration, launching the published build | the tools |
-| the routing hook | the client's hooks configuration | denies the shell probes above at the moment they happen |
-| the AGENTS.md block | `~/.zcode/AGENTS.md`, managed `VisualMCP:begin/end` block | the same routing, stated up front in every ZCode session |
-| this skill | `~/.zcode/skills/visualmcp/` (and `~/.claude/skills/visualmcp/`) | this document |
-| REA | `rea-agents` on PATH, registered as the `rea` MCP server (+ its own skill) | the binary and .NET decompilation work this skill routes to it |
+| Claude Code | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Scope user` | `./scripts/install.sh --scope user` |
+| ZCode | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Scope zcode` | `./scripts/install.sh --scope zcode` |
+| both | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` | `./scripts/install.sh` |
 
-A skill-only install (copying this folder by hand) is legitimate: it carries the routing,
-the REA requirement and the connection instructions, and the agent connects both servers
-itself on first use — exactly what the "Requires REA" and "Connect only when needed"
-sections describe.
+`-Scope zcode` does not register anything in Claude Code, and `-Scope user` nothing in ZCode. Both
+`user` and the default also register the server in the Claude desktop app.
+
+Then tell the user to RESTART the client: configuration and hooks are read at session start, and
+retrying the call does not make the tools appear. Verify with `check_solution`.
+
+[Connection and recovery](references/connection-and-recovery.md) has the rest: other scopes, an
+install without a checkout, the plugin, what the installer writes, and the ladder for each blocker
+(a call the hook denies, a timeout, a stale build). Read it before a second repair attempt, and keep
+doing useful work that does not depend on the broken call. Never install an SDK or an engine to
+repair a registration.

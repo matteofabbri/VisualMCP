@@ -1,6 +1,7 @@
 using Snitch;
 using Snitch.IO;
 using Snitch.Storage;
+using VisualMCP.Startup;
 using Xunit;
 
 namespace VisualMCP.Tests;
@@ -77,6 +78,51 @@ public sealed class WorkspaceBoundaryTests : IDisposable
         // move the store: it was resolved once.
         context.RefreshSolutions();
         Assert.Equal(first, store.EnsureDatabase());
+    }
+
+    [Fact]
+    public async Task A_server_without_a_project_takes_the_workspace_of_the_first_solution()
+    {
+        var repository = Path.Combine(_outside, "repo");
+        var nested = Path.Combine(repository, "src");
+        Directory.CreateDirectory(Path.Combine(repository, ".git"));
+        Directory.CreateDirectory(nested);
+        var solution = Path.Combine(nested, "App.sln");
+        File.WriteAllText(solution, string.Empty);
+
+        using var context = new SnitchContext(new SnitchOptions());
+        string? adopted = null;
+        context.WorkspaceAdopted += root => adopted = root;
+        context.AwaitWorkspace(_root);
+        var io = new IoService(context);
+
+        // The launch folder holds a solution, but it is not a project: nothing is discovered in it.
+        Assert.Empty(context.Solutions);
+        Assert.Contains("load_solution", io.CheckSolution().Message);
+        Assert.NotNull((await io.LoadAsync(typeof(IoService).Assembly.Location)).Error);
+        Assert.True(context.IsAwaitingWorkspace);
+
+        // The load itself needs MSBuild, which this host does not register; the workspace is decided before it.
+        await Record.ExceptionAsync(() => io.LoadAsync(solution));
+
+        Assert.Equal(repository, context.WorkspaceRoot);
+        Assert.Equal(repository, adopted);
+        Assert.False(context.IsAwaitingWorkspace);
+
+        // From here on it is a workspace like any other.
+        var second = await io.LoadAsync(Path.Combine(_root, "Root.sln"));
+        Assert.Contains("outside this server's workspace", second.Error);
+    }
+
+    [Fact]
+    public void Only_a_host_folder_without_a_solution_leaves_the_workspace_open()
+    {
+        Assert.True(WorkspaceRootOption.IsHostDirectory(Path.GetPathRoot(Path.GetTempPath())!));
+        Assert.False(WorkspaceRootOption.IsHostDirectory(_root));
+        Assert.False(WorkspaceRootOption.IsHostDirectory(Path.GetTempPath()));
+
+        if (OperatingSystem.IsWindows())
+            Assert.True(WorkspaceRootOption.IsHostDirectory(Environment.SystemDirectory));
     }
 
     private static string Temp(string prefix)

@@ -27,8 +27,14 @@ public sealed class IoService : IIoService
         // One process serves one workspace. Switching to a solution in another repository would
         // move the active solution, the store, the board and the edit history with it, silently:
         // that repository needs its own server, which is what the client already starts per session.
+        // The exception is a server launched outside any project, which takes its workspace from this call.
         var root = _workspace.WorkspaceRoot;
-        if (!WorkspacePath.IsWithin(root, path))
+        if (_workspace.IsAwaitingWorkspace)
+        {
+            if (Path.GetExtension(path).ToLowerInvariant() is not (".sln" or ".slnx"))
+                return new LoadSolutionResult { Error = $"'{path}' is not a .sln or .slnx file." };
+        }
+        else if (!WorkspacePath.IsWithin(root, path))
         {
             return new LoadSolutionResult
             {
@@ -119,7 +125,11 @@ public sealed class IoService : IIoService
             return new CheckSolutionResult
             {
                 IsLoaded = false,
-                Message = "No .NET solution is currently loaded. Load one inside this workspace (a .sln/.slnx under the workspace root), or start the server in the folder that contains it — or pass --root. If the workspace is not a .NET C# or Visual Basic project, there is nothing useful to offer outside of a .NET solution.",
+                Message = _workspace.IsAwaitingWorkspace
+                    ? $"The client started this server outside any project ('{_workspace.WorkspaceRoot}'), so there is no " +
+                      "workspace yet. Call load_solution with the absolute path of the project's .sln/.slnx: the first " +
+                      "solution loaded fixes the workspace, its board and its store for the life of this process."
+                    : "No .NET solution is currently loaded. Load one inside this workspace (a .sln/.slnx under the workspace root), or start the server in the folder that contains it — or pass --root. If the workspace is not a .NET C# or Visual Basic project, there is nothing useful to offer outside of a .NET solution.",
             };
         }
 

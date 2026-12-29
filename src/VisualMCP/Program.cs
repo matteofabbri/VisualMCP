@@ -404,7 +404,9 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
         "SETUP: One server process serves one workspace — the directory it was started in (or --root/VISUALMCP_ROOT). " +
         "That solution is auto-discovered and loaded on demand, so you can call any tool directly. Only call " +
         "load_solution to target a specific .sln/.slnx INSIDE the workspace; a path outside it is refused, because " +
-        "another repository is another server with its own database and board. Use list_analysis_tools for the full catalogue.";
+        "another repository is another server with its own database and board. If a tool says no solution is loaded, " +
+        "check_solution shows the root: a client with no project folder starts the server in a system folder, and there " +
+        "the first load_solution, with an absolute path, chooses the workspace. Use list_analysis_tools for the full catalogue.";
 
     // stdin wrapper: the eager load below uses it to tell a real client (initialize)
     // from the discovery probe ZCode spawns per session (server/discover + tools/list,
@@ -617,7 +619,31 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
     // session with the project as the working directory; making that explicit is what turns
     // "whichever solution is active" into "this workspace, for the life of the process".
     var environment = host.Services.GetRequiredService<SnitchContext>();
-    environment.PinWorkspace(workspaceRoot ?? Directory.GetCurrentDirectory());
+    // A host without a project (the desktop app) launches the server in a system folder: pinning that
+    // would refuse every solution, so the first load_solution decides the workspace instead.
+    if (workspaceRoot is null && WorkspaceRootOption.IsHostDirectory(Directory.GetCurrentDirectory()))
+    {
+        environment.WorkspaceAdopted += root =>
+        {
+            try
+            {
+                Directory.SetCurrentDirectory(root);
+                DiskPolicy.ApplyStartupPolicy(root);
+                logger.LogInformation("Workspace root: {Root}, taken from the first solution loaded.", root);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not move the process into the workspace {Root}.", root);
+            }
+
+            _ = Task.Run(() => ImportMemoryAsync(host.Services, logger));
+        };
+        environment.AwaitWorkspace(Directory.GetCurrentDirectory());
+    }
+    else
+    {
+        environment.PinWorkspace(workspaceRoot ?? Directory.GetCurrentDirectory());
+    }
 
     logger.LogInformation(
         "Workspace root: {Root}, pid {ProcessId}.",
@@ -680,20 +706,9 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
 
             // Import the project memory that sits in the clients' file stores onto the board. It needs no
             // solution, so it runs before the "nothing discovered" exit below.
-            try
-            {
-                var memory = await host.Services.GetRequiredService<IMemoryImporter>().RunAsync();
-                if (memory.HasSources)
-                {
-                    logger.LogInformation(
-                        "Memory import: {Sources} store(s), {Imported} topic(s) written to the board, {Present} already current.",
-                        memory.Sources.Count, memory.Imported.Count, memory.AlreadyPresent.Count);
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "The memory import failed; the environment load continues.");
-            }
+            // A server still waiting for its workspace does it when the workspace arrives.
+            if (!environment.IsAwaitingWorkspace)
+                await ImportMemoryAsync(host.Services, logger);
 
             var solutions = await environment.OpenEnvironmentAsync();
             if (solutions.Count == 0)
@@ -756,4 +771,22 @@ static async Task RunServerAsync(string[] args, string? workspaceRoot)
     });
 
     await host.RunAsync();
+}
+
+static async Task ImportMemoryAsync(IServiceProvider services, ILogger logger)
+{
+    try
+    {
+        var memory = await services.GetRequiredService<IMemoryImporter>().RunAsync();
+        if (memory.HasSources)
+        {
+            logger.LogInformation(
+                "Memory import: {Sources} store(s), {Imported} topic(s) written to the board, {Present} already current.",
+                memory.Sources.Count, memory.Imported.Count, memory.AlreadyPresent.Count);
+        }
+    }
+    catch (Exception ex)
+    {
+        logger.LogWarning(ex, "The memory import failed; the environment load continues.");
+    }
 }

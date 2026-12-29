@@ -24,6 +24,7 @@ public sealed class SnitchContext : IAsyncDisposable, IRoslynWorkspace
     private volatile DocsCache? _docsCache;
     private SnitchSolution? _activeSolution;
     private string? _pinnedRoot;
+    private bool _awaitingWorkspace;
     private bool _disposed;
 
     /// <summary>The docs cache as one immutable holder, swapped by reference (root + index together).</summary>
@@ -59,6 +60,15 @@ public sealed class SnitchContext : IAsyncDisposable, IRoslynWorkspace
 
     /// <inheritdoc/>
     public string WorkspaceRoot => _workingDirectory;
+
+    /// <inheritdoc/>
+    public bool IsAwaitingWorkspace => _awaitingWorkspace;
+
+    /// <summary>
+    /// Raised once, with the new root, when a server that was waiting for its workspace
+    /// (<see cref="AwaitWorkspace"/>) takes the one of the first solution it is asked to load.
+    /// </summary>
+    public event Action<string>? WorkspaceAdopted;
 
     /// <inheritdoc/>
     public async Task<Solution?> EnsureSolutionLoadedAsync(CancellationToken ct = default)
@@ -168,8 +178,24 @@ public sealed class SnitchContext : IAsyncDisposable, IRoslynWorkspace
         }
 
         // The setter is still free here: it refuses changes only once _pinnedRoot is set.
+        _awaitingWorkspace = false;
         WorkingDirectory = target;
         _pinnedRoot = target;
+    }
+
+    /// <summary>
+    /// The alternative to <see cref="PinWorkspace"/> for a host with no project folder (a desktop app
+    /// launches its servers in <c>C:\Windows\System32</c>): nothing is scanned there, and the first
+    /// solution loaded by path decides the workspace, which is then pinned like any other.
+    /// </summary>
+    public void AwaitWorkspace(string launchDirectory)
+    {
+        if (_pinnedRoot is not null)
+            throw new InvalidOperationException($"The workspace root is already pinned to '{_pinnedRoot}'.");
+
+        WorkingDirectory = Path.GetFullPath(launchDirectory);
+        _awaitingWorkspace = true;
+        _solutions = null;
     }
 
     /// <summary>
@@ -238,6 +264,9 @@ public sealed class SnitchContext : IAsyncDisposable, IRoslynWorkspace
             if (cached is not null && string.Equals(cached.Root, root, StringComparison.OrdinalIgnoreCase))
                 return cached.Docs;
 
+            // The launch folder of a host without a project is not a project: never index it.
+            if (_awaitingWorkspace) return [];
+
             var docs = IndexDocs(root);
             _docsCache = new DocsCache(root, docs);
             return docs;
@@ -247,6 +276,8 @@ public sealed class SnitchContext : IAsyncDisposable, IRoslynWorkspace
     /// <summary>Re-indexes the documentation under <see cref="WorkingDirectory"/>.</summary>
     public IReadOnlyList<SnitchDoc> RefreshDocs()
     {
+        if (_awaitingWorkspace) return [];
+
         var root = WorkingDirectory;
         var docs = IndexDocs(root);
         _docsCache = new DocsCache(root, docs);
@@ -354,6 +385,12 @@ public sealed class SnitchContext : IAsyncDisposable, IRoslynWorkspace
     {
         var full = Path.GetFullPath(path);
 
+        if (_awaitingWorkspace)
+        {
+            PinWorkspace(WorkspacePath.RepositoryRootOf(full));
+            WorkspaceAdopted?.Invoke(_workingDirectory);
+        }
+
         // The boundary the process was started with. A solution outside it belongs to another
         // repository, another database and another board: it is a second server, not a switch.
         if (!WorkspacePath.IsWithin(_workingDirectory, full))
@@ -423,7 +460,7 @@ public sealed class SnitchContext : IAsyncDisposable, IRoslynWorkspace
     private List<SnitchSolution> DiscoverSolutions()
     {
         var root = WorkingDirectory;
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+        if (_awaitingWorkspace || string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             return [];
 
         return SolutionDiscovery.Enumerate(root)

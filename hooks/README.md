@@ -41,8 +41,8 @@ directory, so a non-.NET repository keeps its shell. It then denies:
 - shell file rewrites: inline `python` with a write call, `sed -i`, `cat >` / `tee` / `echo >`
 
 The deny reason names the replacement (`find_symbol`, `find_references`, `search_text`,
-`read_file`, `read_symbol`, `list_directory`, `Edit` / `Write`, …), and says the solution is
-already loaded. The block in `agents-block.md` states the same routing up front, plus why C#
+`read_file`, `read_symbol`, `list_directory`, `Edit` / `Write`, …), and says that the
+tools load the solution by themselves, with `load_solution` as the way out when one answers that none is loaded. The block in `agents-block.md` states the same routing up front, plus why C#
 semantics (overloads, overrides, generics, partial types) need Roslyn rather than text matching.
 
 On top of the shell, a protected `Write` is refused when it would create a file where the result
